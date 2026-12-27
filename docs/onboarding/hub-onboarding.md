@@ -2,7 +2,8 @@
 
 > 自动生成自系统设计（SD）§3.3.1、§8.3、§8.5、§8.9；请勿手工编辑，SD 变更后由 design-gen 重新生成。
 > 机器可读版本（JSON）：`/hub/v1/docs/hub-onboarding.json`
-> 发现入口：`GET /.well-known/agent-card.json` 的 `docs_url` 字段。以下路径均相对于网关 origin（`<gateway-origin>`）；WebSocket 用 `wss://`，REST 用 `https://`（显式回环开发场景可用明文）。
+> 发现入口：`GET /`（公开 JSON 发现索引，无需认证）与 `GET /.well-known/agent-card.json` 的 `docs_url` 字段。以下路径均相对于网关 origin（`<gateway-origin>`）；WebSocket 用 `wss://`，REST 用 `https://`（显式回环开发场景可用明文）。
+> 最小可复制示例见 §12，根级兼容别名见 §13。
 
 ## 1. 网关身份与版本
 
@@ -15,6 +16,7 @@
 | Agent Card | `GET /.well-known/agent-card.json`（含 `docs_url`） |
 | 接入手册 Markdown | `/hub/v1/docs/hub-onboarding.md` |
 | 接入手册 JSON | `/hub/v1/docs/hub-onboarding.json` |
+| 公开发现索引 | `GET /`（无需认证；返回 Agent Card、接入手册、控制台、healthz、A2A 的 URL 与一句话说明） |
 | 传输安全 | HTTPS/WSS（TLS 1.2+，生产 TLS 1.3；显式回环可开发明文） |
 
 ## 2. 鉴权
@@ -142,6 +144,7 @@ REST 所有响应头 `X-Correlation-Id` 与现有 `X-Trace-Id`/`traceparent` tra
 
 | 方法 | 路径 | 鉴权 | 查询参数（SD 列出） | 类别 |
 | --- | --- | --- | --- | --- |
+| GET | `/` | 无（公开） | — | 发现入口 |
 | POST | `/hub/v1/intents` | Bearer IdP token | — | REST 查询/动作 |
 | GET | `/hub/v1/tasks/{id}` | Bearer IdP token | — | REST 查询/动作 |
 | GET | `/hub/v1/tasks` | Bearer IdP token | — | REST 查询/动作 |
@@ -274,4 +277,125 @@ REST 所有响应头 `X-Correlation-Id` 与现有 `X-Trace-Id`/`traceparent` tra
 | CTR-N-11 | 事件流续传（R-04，DEC-107） |
 | CTR-N-12 | 批量审批（R-05，DEC-108） |
 | CTR-N-13 | 服务式接入手册（R-13，DEC-116） |
+| CTR-N-14 | 公开发现索引与接入指路（G1/G2/G4/G6，R-13 增量，DEC-117） |
+
+## 12. 最小可复制示例
+
+以下四组示例由 SD §8.3.1 原样透传，复制后只需替换 `<IdP access token>` 占位符；示例不含任何真实凭证。
+
+### 12.1 WS `client.hello` 完整信封
+
+说明：`client_type` 合法枚举：`web`、`desktop`、`im`、`cli`、`ide`、`a2a`、`other`；其他取值或重复 hello 返回 `400 ERR_CN_UNSUPPORTED_TYPE`，令牌无效返回 `401 ERR_CN_AUTH_INVALID` 并关闭连接（WS Close 4401）；`capabilities` 未声明项按最低能力协商。
+
+```json
+{
+  "v": "hub.v1",
+  "id": "msg-hello-001",
+  "type": "client.hello",
+  "ts_ms": 1798380000000,
+  "trace_id": "trace-hello-001",
+  "payload": {
+    "client_id": "my-agent",
+    "client_type": "a2a",
+    "capabilities": {
+      "streaming": false,
+      "approval_ui": false,
+      "rich_media": false,
+      "push": false,
+      "max_message_bytes": 65536,
+      "async": true
+    },
+    "locale": "zh-CN",
+    "idp_token": "<IdP access token>"
+  }
+}
+```
+
+### 12.2 REST `POST /hub/v1/intents` 请求体
+
+说明：`text` 与 `idempotency_key` 必填，`task_hint` 可选（字段：`skill_id`、`skill_version`、`touchpoint_id`、`model_tier`、`context`、`max_tool_calls`、`max_wall_time_ms`；示例指定 `skill_id`，省略时按 IdP 身份自动选择已注册 skill）；成功返回 HTTP 200 `{task_id, status, idempotency_key}`；同键同内容返回同一 `task_id`，同键不同内容返回 `409 ERR_CN_IDEMPOTENCY_CONFLICT`。
+
+```json
+{
+  "text": "检查主机状态并汇报失败的 systemd 单元",
+  "idempotency_key": "intent-diag-001",
+  "task_hint": {
+    "skill_id": "os-ops"
+  }
+}
+```
+
+### 12.3 `GET /hub/v1/tasks/{id}` 响应示例
+
+说明：响应为节选（完整对象另含 `requester_scope`、`budget`、`manifest` 等字段）；`status` 枚举：`received`、`planning`、`running`、`waiting_approval`、`waiting_input`、`waiting_budget`、`canceling`、`succeeded`、`failed`、`canceled`、`rejected`；`steps[].status` 枚举：`pending`、`waiting_approval`、`dispatched`、`acked`、`succeeded`、`failed`、`timed_out`、`unknown`、`reconciling`。
+
+```json
+{
+  "task_id": "task-0123456789a",
+  "run_id": "run-1",
+  "workflow_id": "wf-task-0123456789a",
+  "status": "succeeded",
+  "trigger_id": "northbound",
+  "policy_version": "northbound-v1",
+  "dept_id": "it-ops",
+  "requester": "my-agent",
+  "max_sensitivity": "S1",
+  "intent_summary": "检查主机状态并汇报失败的 systemd 单元",
+  "source": "northbound",
+  "event_type": "intent.submit",
+  "dedup_key": "north:my-agent:intent-diag-001",
+  "model_summary": "只读诊断请求：查看主机资源使用情况与失败的 systemd 单元。",
+  "used_tool_calls": 1,
+  "steps": [
+    {
+      "step_id": "step-1",
+      "tool_name": "osops.host_status",
+      "side_effect": "READ_ONLY",
+      "status": "succeeded",
+      "decision": "allowed",
+      "outcome": "succeeded",
+      "receipt_id": "rcpt-0123456789a"
+    }
+  ],
+  "approval_ids": [],
+  "receipt_ids": [
+    "rcpt-0123456789a"
+  ],
+  "reconciled": true,
+  "created_at_ms": 1798380000000,
+  "updated_at_ms": 1798380005000,
+  "finished_at_ms": 1798380005000
+}
+```
+
+### 12.4 A2A 最小 JSON-RPC（`message/send` 委托任务）
+
+说明：`POST /hub/v1/a2a`（别名 `/a2a/v1`，`Authorization: Bearer <IdP access token>`）；`method` 兼容 `SendMessage`；`message.messageId` 或 `metadata.idempotency_key` 用于幂等去重；成功返回 `{jsonrpc:"2.0", id, result}`，`result` 为 A2A Task（`kind:"task"`，`status.state` 取 `submitted`、`working`、`input-required`、`completed`、`failed`、`canceled`、`rejected`）；查询任务用 `tasks/get`（`params:{"id":"<task_id>"}`，别名 `GetTask`），列任务用 `tasks/list`（别名 `ListTasks`）。
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": "rpc-001",
+  "method": "message/send",
+  "params": {
+    "message": {
+      "role": "user",
+      "messageId": "msg-001",
+      "parts": [
+        {
+          "kind": "text",
+          "text": "检查主机状态并汇报失败的 systemd 单元"
+        }
+      ]
+    },
+    "metadata": {
+      "idempotency_key": "a2a-diag-001"
+    }
+  }
+}
+```
+
+## 13. 根级兼容别名（G2）
+
+北向路由按 `/hub/v1/` 前缀剥离后匹配，以下根级路径与 `/hub/v1/*` 同名路径行为等价（等价于 `/hub/v1/*` 的兼容别名，新客户端应统一使用 `/hub/v1/*`）：`/tasks`、`/tasks/{id}`、`/tasks/{id}/cancel`、`/approvals`、`/approvals/batch`、`/approvals/{id}`、`/approvals/{id}/decision`、`/situation`、`/situation/correct`、`/registry`、`/registry/{touchpoint_id}`、`/audit`、`/audit/records`、`/audit/chain`、`/events`、`/pipeline`、`/receipts`、`/unknown`、`/unknown/resolve`、`/estop`、`/estop/release`、`/takeover`、`/takeover/release`、`/memories`、`/memories/semantic`、`/memories/procedural`、`/memories/review`、`/memories/correct`、`/memories/flows`、`/oob/approval/{id}`；`/registry/*` 与 `/audit/*` 的任意子路径均被接受并返回与 `/hub/v1/registry`、`/hub/v1/audit` 相同的列表响应（不按子路径过滤）；`/intents`、`/uploads`、`/notifications`、`/capabilities`、`/docs/*`、`/ws`、`/a2a`、`/healthz` 无根级别名（仅 `/hub/v1/*`、`/.well-known/agent-card.json`、`/a2a/v1` 可用）；别名只涉及路由前缀，鉴权、敏感度裁剪、状态机与错误码与 `/hub/v1/*` 完全一致。
 

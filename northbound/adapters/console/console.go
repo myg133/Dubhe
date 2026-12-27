@@ -25,6 +25,7 @@ func Handler(dir string) http.Handler {
 	root := strings.TrimSpace(dir)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		setSecurityHeaders(w)
+		w.Header().Set("Link", "</hub/v1/docs/hub-onboarding.md>; rel=\"describedby\"")
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			w.Header().Set("Allow", "GET, HEAD")
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)

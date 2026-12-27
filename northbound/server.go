@@ -357,6 +357,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Path
 	switch {
+	case path == "/" && r.Method == http.MethodGet:
+		s.handleDiscoveryIndex(w, r)
+		return
 	case path == "/hub/v1/healthz" && r.Method == http.MethodGet:
 		s.serveJSON(w, http.StatusOK, map[string]any{"status": "ok", "protocol": ProtocolVersion, "server_time_ms": s.nowMs()})
 		return
@@ -595,6 +598,40 @@ func decodeJSONBody(w http.ResponseWriter, r *http.Request, maxBytes int, v any)
 		return hub.NewError(hub.CodeUnsupportedType, "invalid JSON body: "+err.Error())
 	}
 	return nil
+}
+
+func (s *Server) handleDiscoveryIndex(w http.ResponseWriter, r *http.Request) {
+	s.serveJSON(w, http.StatusOK, map[string]any{
+		"name":        "Agent OS Hub",
+		"protocol":    ProtocolVersion,
+		"description": "Discovery index for the Agent OS northbound gateway (hub.v1); links are relative to this origin.",
+		"links": map[string]any{
+			"agent_card": map[string]any{
+				"url": "/.well-known/agent-card.json", "method": "GET", "auth": "none",
+				"description": "A2A Agent Card: identity, capabilities, endpoints and docs_url.",
+			},
+			"onboarding_md": map[string]any{
+				"url": "/hub/v1/docs/hub-onboarding.md", "method": "GET", "auth": "none",
+				"description": "Onboarding manual (Markdown): auth, protocols, endpoints and minimal JSON examples.",
+			},
+			"onboarding_json": map[string]any{
+				"url": "/hub/v1/docs/hub-onboarding.json", "method": "GET", "auth": "none",
+				"description": "Onboarding manual (JSON): machine-readable version of the same content.",
+			},
+			"console": map[string]any{
+				"url": "/console/", "method": "GET", "auth": "none",
+				"description": "Web console for tasks, approvals, situation and audit.",
+			},
+			"healthz": map[string]any{
+				"url": "/hub/v1/healthz", "method": "GET", "auth": "none",
+				"description": "Public health check.",
+			},
+			"a2a": map[string]any{
+				"url": "/hub/v1/a2a", "method": "POST", "auth": "bearer",
+				"description": "A2A JSON-RPC endpoint (message/send, tasks/get, tasks/list); alias /a2a/v1.",
+			},
+		},
+	})
 }
 
 func (s *Server) handleAgentCard(w http.ResponseWriter, r *http.Request) {

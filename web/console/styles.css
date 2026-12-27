@@ -99,6 +99,27 @@ code, .mono {
   line-height: 1.6;
 }
 
+.login-links {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.6;
+}
+
+.login-links a {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.login-links a:hover {
+  text-decoration: underline;
+}
+
+.login-links span {
+  margin: 0 8px;
+  color: var(--muted);
+}
+
 .brand-mark {
   width: 44px;
   height: 44px;
