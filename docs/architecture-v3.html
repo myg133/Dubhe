@@ -1,0 +1,1974 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Agent OS 架构基线 v3（企业 agent 中枢）</title>
+<style>
+:root{
+  --bg:#f3f5f8; --panel:#ffffff; --ink:#1f2937; --ink-strong:#0f172a; --muted:#64748b;
+  --line:#e2e8f0; --line-strong:#cfd8e3; --soft:#f8fafc; --accent:#1d4ed8; --accent-soft:#eff6ff;
+  --th:#f1f5f9; --code-bg:#0f172a; --code-ink:#e2e8f0; --inline-bg:#eef2f7;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:18px}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC","Source Han Sans SC",sans-serif;font-size:15.5px;line-height:1.78;-webkit-font-smoothing:antialiased}
+a{color:var(--accent);text-decoration:none}
+a:hover{text-decoration:underline}
+.layout{display:grid;grid-template-columns:300px minmax(0,1fr);align-items:start;min-height:100vh}
+/* sidebar */
+.sidebar{position:sticky;top:0;height:100vh;overflow-y:auto;background:var(--panel);border-right:1px solid var(--line);padding:22px 12px 46px}
+.sidebar::-webkit-scrollbar{width:8px}
+.sidebar::-webkit-scrollbar-thumb{background:#dbe2ea;border-radius:8px}
+.side-brand{padding:0 10px 12px;border-bottom:1px solid #eef2f7;margin-bottom:10px}
+.brand-title{display:block;font-size:15px;font-weight:700;color:var(--ink-strong);line-height:1.45}
+.brand-title:hover{text-decoration:none;color:var(--accent)}
+.brand-sub{font-size:12px;color:var(--muted);margin-top:4px}
+.toc{font-size:12.8px}
+.toc ul{list-style:none;margin:0;padding:0}
+.toc .toc-sub{margin-left:10px;padding-left:6px;border-left:1px solid #e8edf3}
+.toc a{display:block;padding:4px 9px;color:#475569;border-left:2px solid transparent;border-radius:5px;line-height:1.5;word-break:break-word}
+.toc a:hover{background:#f1f5f9;color:var(--ink-strong);text-decoration:none}
+.toc .toc-h2 > a{font-weight:650;color:var(--ink-strong);font-size:13.1px;margin-top:7px}
+.toc .toc-h3 > a{padding-left:12px}
+.toc .toc-h4 > a{padding-left:18px;font-size:12.1px;color:#5b6b80}
+.toc a.active{background:var(--accent-soft);color:var(--accent);border-left-color:#2563eb;font-weight:600}
+/* content */
+.content-col{padding:26px 34px 80px;min-width:0}
+.topbar{max-width:980px;margin:0 auto 14px;display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:12.5px;color:#475569;line-height:1.6}
+.chip{background:#fff;border:1px solid #dbe2ea;border-radius:999px;padding:3px 10px;white-space:nowrap}
+.chip.primary{background:#0f172a;color:#fff;border-color:#0f172a}
+.quick{margin-left:auto;color:var(--muted)}
+.quick a{font-weight:600}
+.page{max-width:980px;margin:0 auto;background:var(--panel);border:1px solid var(--line);border-radius:14px;box-shadow:0 10px 32px rgba(15,23,42,.06);padding:48px 62px 60px}
+article{min-width:0}
+h1,h2,h3,h4{color:var(--ink-strong);line-height:1.42;font-weight:700}
+h1{font-size:30px;margin:0 0 16px;letter-spacing:.2px;padding-bottom:16px;border-bottom:1px solid var(--line)}
+h2{position:relative;font-size:23px;margin:42px 0 14px;padding-top:20px;border-top:2px solid var(--line);scroll-margin-top:14px}
+h3{position:relative;font-size:18.5px;margin:28px 0 10px;scroll-margin-top:14px}
+h4{position:relative;font-size:15.8px;margin:20px 0 8px;color:#172554;scroll-margin-top:14px}
+h2:first-of-type{margin-top:26px}
+.anchor{position:absolute;left:-1.05em;top:0;color:#94a3b8;font-weight:400;opacity:0;transition:opacity .15s;text-decoration:none}
+h2:hover .anchor,h3:hover .anchor,h4:hover .anchor{opacity:1}
+.anchor:hover{text-decoration:none;color:var(--accent)}
+p{margin:9px 0}
+strong{color:var(--ink-strong);font-weight:680}
+article ul,article ol{margin:8px 0 12px;padding-left:1.55em}
+article li{margin:5px 0}
+article li > ul,article li > ol{margin:4px 0 6px}
+article ul{list-style:disc}
+article ul ul{list-style:circle}
+article hr{border:0;border-top:1px solid var(--line);margin:34px 0}
+article blockquote{margin:14px 0 18px;padding:12px 18px;background:var(--soft);border-left:4px solid #64748b;border-radius:0 8px 8px 0;color:#334155}
+article blockquote p{margin:3px 0;font-size:14px;line-height:1.7}
+article blockquote:first-of-type{background:#f1f5f9;border-left-color:#334155}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono","Courier New",monospace;font-size:.88em;background:var(--inline-bg);color:#0f172a;padding:1px 5px;border-radius:4px;border:1px solid #e2e8f0;word-break:break-word}
+pre{margin:14px 0 18px;padding:16px 18px;background:var(--code-bg);color:var(--code-ink);border-radius:9px;overflow-x:auto;line-height:1.58;font-size:13px}
+pre code{background:transparent;border:none;color:inherit;padding:0;font-size:13px;white-space:pre}
+.table-wrap{margin:12px 0 18px;overflow-x:auto;border:1px solid var(--line-strong);border-radius:9px;background:#fff}
+table{border-collapse:collapse;width:100%;margin:0;font-size:13.3px;line-height:1.62}
+thead th{background:var(--th);color:var(--ink-strong);font-weight:700;text-align:left;padding:9px 11px;border-bottom:2px solid var(--line-strong);border-right:1px solid var(--line);vertical-align:top}
+thead th:last-child{border-right:none}
+tbody td{padding:8px 11px;border-top:1px solid var(--line);border-right:1px solid var(--line);vertical-align:top;word-break:break-word}
+tbody td:last-child{border-right:none}
+tbody tr:nth-child(even){background:#fafcfe}
+tbody tr:hover{background:#f5f9ff}
+tbody td:first-child{color:var(--ink-strong)}
+.mermaid-fallback{margin:14px 0 18px}
+.mermaid-note{font-size:13px;color:#92400e;background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:8px 12px;margin:0 0 8px}
+.footer-note{max-width:980px;margin:16px auto 0;text-align:center;color:#7b8a9c;font-size:12px;line-height:1.7}
+.back-top{position:fixed;right:22px;bottom:22px;border:1px solid #cbd5e1;background:#0f172a;color:#fff;font-size:12.5px;padding:8px 12px;border-radius:999px;cursor:pointer;opacity:0;pointer-events:none;transition:opacity .2s;box-shadow:0 6px 18px rgba(15,23,42,.22)}
+.back-top.show{opacity:.92;pointer-events:auto}
+.back-top:hover{opacity:1}
+@media (max-width:1080px){
+  .layout{display:block}
+  .sidebar{position:static;height:auto;max-height:360px;border-right:none;border-bottom:1px solid var(--line);padding:16px 14px 18px}
+  .content-col{padding:18px 12px 64px}
+  .page{padding:28px 20px 38px;border-radius:10px}
+  .topbar{padding:0 4px}
+  .quick{margin-left:0;width:100%}
+  h1{font-size:25px}
+  h2{font-size:20.5px}
+  h3{font-size:17.2px}
+  .anchor{display:none}
+  table{font-size:12.8px}
+  thead th,tbody td{padding:7px 8px}
+}
+@media print{
+  @page{margin:14mm 12mm}
+  body{background:#fff;font-size:10.5pt;line-height:1.62;color:#000}
+  .layout{display:block}
+  .sidebar,.topbar,.back-top,.footer-note{display:none!important}
+  .content-col{padding:0}
+  .page{max-width:none;border:none;border-radius:0;box-shadow:none;padding:0;margin:0}
+  article{max-width:none}
+  h1{font-size:20pt;border-bottom:1pt solid #999;padding-bottom:8pt}
+  h2{font-size:15pt;margin:20pt 0 8pt;padding-top:10pt;border-top:1pt solid #bbb}
+  h3{font-size:12.5pt;margin:14pt 0 6pt}
+  h4{font-size:11pt;margin:10pt 0 4pt}
+  h2,h3,h4{break-after:avoid;page-break-after:avoid}
+  .anchor{display:none!important}
+  a{color:#000;text-decoration:none}
+  code{background:#f2f2f2;border:.5pt solid #ccc}
+  pre{background:#f5f5f5;color:#000;border:.5pt solid #ccc;white-space:pre-wrap;word-break:break-word}
+  pre code{color:#000}
+  .table-wrap{overflow:visible;border:.75pt solid #666;border-radius:0}
+  table{font-size:8.8pt;line-height:1.45}
+  thead{display:table-header-group}
+  thead th{background:#eee!important;border-bottom:1pt solid #666;padding:4pt 5pt;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+  tbody td{padding:3.5pt 5pt;border-top:.5pt solid #999}
+  tbody tr:nth-child(even){background:#fafafa!important;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+  tr,blockquote{break-inside:avoid;page-break-inside:avoid}
+  blockquote{background:#f7f7f7!important;border-left:2pt solid #666}
+  hr{margin:12pt 0}
+}
+</style>
+</head>
+<body>
+<div class="layout">
+  <aside class="sidebar" aria-label="目录">
+    <div class="side-brand">
+      <a class="brand-title" href="#top">Agent OS 架构基线 v3</a>
+      <div class="brand-sub">企业 agent 中枢 · 完整目录</div>
+    </div>
+    <nav class="toc" id="toc" aria-label="章节导航"><ul class="toc-list"><li class="toc-item toc-h2"><a href="#sec-0">0. 相对 v2 的变更</a><ul class="toc-list"><li class="toc-item toc-h3"><a href="#sec-0-1">0.1 本版主要变化（已定）</a></li><li class="toc-item toc-h3"><a href="#sec-0-2">0.2 v2 表述在本版的处理（已定）</a></li></ul></li><li class="toc-item toc-h2"><a href="#sec-1">1. 定位与范围（已定）</a><ul class="toc-list"><li class="toc-item toc-h3"><a href="#sec-1-1">1.1 定位</a></li><li class="toc-item toc-h3"><a href="#sec-1-2">1.2 中枢做什么（范围内）</a></li><li class="toc-item toc-h3"><a href="#sec-1-3">1.3 暂不做与回归条件（已定）</a></li><li class="toc-item toc-h3"><a href="#sec-1-4">1.4 与公司现有基础设施的关系（已定）</a></li><li class="toc-item toc-h3"><a href="#sec-1-5">1.5 实现语言与关键组件选型（已定）</a></li></ul></li><li class="toc-item toc-h2"><a href="#sec-2">2. 核心原则（已定）</a></li><li class="toc-item toc-h2"><a href="#sec-3">3. 语义层（已定）</a><ul class="toc-list"><li class="toc-item toc-h3"><a href="#sec-3-1">3.1 名词表</a></li><li class="toc-item toc-h3"><a href="#sec-3-2">3.2 部署单元与信任域（已定）</a></li><li class="toc-item toc-h3"><a href="#sec-3-3">3.3 态势层：企业状态模型（已定：必须有；粒度与更新方式待定 Q11；模型细节提议 P11）</a></li><li class="toc-item toc-h3"><a href="#sec-3-4">3.4 记忆（已定：三类记忆必须区分；保留期与纠错流程待定 Q12；模型细节提议 P12）</a></li><li class="toc-item toc-h3"><a href="#sec-3-5">3.5 连接勘察与能力矩阵：零改造五级接入（已定：五级与写默认审批；勘察负责方待定 Q13；字段提议 P13）</a></li></ul></li><li class="toc-item toc-h2"><a href="#sec-4">4. 协议（已定：语义自定、双向常驻、当前统一 gRPC 双向流、原生优先、北向客户端兼容；MCP 目标绑定 D40；提议：消息集与适配映射 P1/P2）</a><ul class="toc-list"><li class="toc-item toc-h3"><a href="#sec-4-1">4.1 协议栈总览与立场（已定）</a></li><li class="toc-item toc-h3"><a href="#sec-4-2">4.2 南向：Touchpoint Protocol（触点协议）（已定：语义自定、设计原则与统一 gRPC 双向流当前绑定；目标 MCP 绑定见 D40；提议：消息集与机制 P1）</a><ul class="toc-list"><li class="toc-item toc-h4"><a href="#sec-4-2-1">4.2.1 设计原则（已定）</a></li><li class="toc-item toc-h4"><a href="#sec-4-2-2">4.2.2 连接对象与生命周期（提议，P1）</a></li><li class="toc-item toc-h4"><a href="#sec-4-2-3">4.2.3 上行消息（触点 → 星核）（提议，P1；字段级 schema 待定）</a></li><li class="toc-item toc-h4"><a href="#sec-4-2-4">4.2.4 下行消息（星核 → 触点）（提议，P1；字段级 schema 待定）</a></li><li class="toc-item toc-h4"><a href="#sec-4-2-5">4.2.5 游标、有序、去重、续传、背压与确认（已定原则；算法提议 P1；投递保证为自定 profile，不随 MCP 变化，D40）</a></li><li class="toc-item toc-h4"><a href="#sec-4-2-6">4.2.6 物理传输：统一 gRPC 双向流（已定，D24；实现细节提议 P1；当前绑定，不随 MCP 目标绑定改变）</a></li><li class="toc-item toc-h4"><a href="#sec-4-2-7">4.2.7 请求人上下文、PEP 与回执安全（已定原则；签名回执与对账为自定 profile，不随 MCP 变化，D40）</a></li><li class="toc-item toc-h4"><a href="#sec-4-2-8">4.2.8 MCP 的定位：工具层标准接口 + 南向一等目标绑定（已定，D31、D40）</a></li><li class="toc-item toc-h4"><a href="#sec-4-2-9">4.2.9 协议版本与兼容（已定：原则；细节提议 P1）</a></li><li class="toc-item toc-h4"><a href="#sec-4-2-10">4.2.10 能力清单（CapabilityManifest）与 Skill 包远程加载（已定；字段级 schema 提议 P1）</a></li></ul></li><li class="toc-item toc-h3"><a href="#sec-4-3">4.3 北向：中枢接入协议（双向；员工 ↔ 星核；客户端为感官输入）（已定：双向统一入口与客户端兼容适配层；提议：消息集与适配映射 P2）</a><ul class="toc-list"><li class="toc-item toc-h4"><a href="#sec-4-3-1">4.3.1 客户端适配层与能力降级（已定：必须兼容与降级原则，D26；形态映射细节提议 P2）</a></li></ul></li><li class="toc-item toc-h3"><a href="#sec-4-4">4.4 分阶段兼容：原生优先（已定，D25）</a></li></ul></li><li class="toc-item toc-h2"><a href="#sec-4a">4A. 星核的进程结构与推理层（已定：D27–D39）</a><ul class="toc-list"><li class="toc-item toc-h3"><a href="#sec-4a-1">4A.1 设计原则：大脑就是大脑（已定，D27）</a></li><li class="toc-item toc-h3"><a href="#sec-4a-2">4A.2 进程结构：逻辑一个心智，物理一组进程池（已定，D28）</a></li><li class="toc-item toc-h3"><a href="#sec-4a-3">4A.3 推理 agent 池（已定，D29）</a></li><li class="toc-item toc-h3"><a href="#sec-4a-4">4A.4 确定性程序：五组（已定，D30）</a></li><li class="toc-item toc-h3"><a href="#sec-4a-5">4A.5 模型如何使用工具与 Skill（已定，D31–D39）</a></li><li class="toc-item toc-h3"><a href="#sec-4a-6">4A.6 与既有条文的关系（已定）</a></li></ul></li><li class="toc-item toc-h2"><a href="#sec-5">5. 触点（提议，P3）</a><ul class="toc-list"><li class="toc-item toc-h3"><a href="#sec-5-1">5.1 组成</a></li><li class="toc-item toc-h3"><a href="#sec-5-2">5.2 生命周期</a></li><li class="toc-item toc-h3"><a href="#sec-5-3">5.3 部署形态</a></li><li class="toc-item toc-h3"><a href="#sec-5-4">5.4 模型分层</a></li><li class="toc-item toc-h3"><a href="#sec-5-5">5.5 共享触点与部门私有触点</a></li></ul></li><li class="toc-item toc-h2"><a href="#sec-6">6. 任务执行与恢复（已定：D5、D6；细节提议：P4）</a><ul class="toc-list"><li class="toc-item toc-h3"><a href="#sec-6-1">6.1 三段式：意图 → 执行 → 回执（已定）</a></li><li class="toc-item toc-h3"><a href="#sec-6-2">6.2 Task 状态机（状态集合见 P4）</a></li><li class="toc-item toc-h3"><a href="#sec-6-3">6.3 TaskRun / Step 状态机与审批挂起（提议，P4）</a></li><li class="toc-item toc-h3"><a href="#sec-6-4">6.4 幂等键（已定）</a></li><li class="toc-item toc-h3"><a href="#sec-6-5">6.5 失败、超时与对账（已定：对账层；流程见 P4；签名回执与对账为自定 profile，D40）</a></li><li class="toc-item toc-h3"><a href="#sec-6-6">6.6 持久执行引擎复用与自研边界（已定）</a></li><li class="toc-item toc-h3"><a href="#sec-6-7">6.7 与北向接入 / 触点协议的任务状态映射（已定：见表格）</a></li></ul></li><li class="toc-item toc-h2"><a href="#sec-7">7. 指挥权与数据敏感度（已定：D3；分级与强隔离舱段：提议 P5）</a><ul class="toc-list"><li class="toc-item toc-h3"><a href="#sec-7-1">7.1 指挥权模型（已定；指挥权为自定 profile，MCP 无对应项，D40）</a></li><li class="toc-item toc-h3"><a href="#sec-7-2">7.2 数据敏感度分级与态势可见性（提议，P5）</a></li><li class="toc-item toc-h3"><a href="#sec-7-3">7.3 保留的隔离：凭证、配额与运行时（已定）</a></li><li class="toc-item toc-h3"><a href="#sec-7-4">7.4 泄漏与滥用防线（已定）</a></li></ul></li><li class="toc-item toc-h2"><a href="#sec-8">8. 星核资产注册表与 Context Manifest（已定：D7 修订；细节见 P6）</a><ul class="toc-list"><li class="toc-item toc-h3"><a href="#sec-8-1">8.1 资产类型与标识（已定）</a></li><li class="toc-item toc-h3"><a href="#sec-8-2">8.2 生命周期与治理（已定：必须有审核）</a></li><li class="toc-item toc-h3"><a href="#sec-8-3">8.3 跨业务线复用与可见性（已定）</a></li><li class="toc-item toc-h3"><a href="#sec-8-4">8.4 版本、摘要与签名（已定）</a></li><li class="toc-item toc-h3"><a href="#sec-8-5">8.5 注册表服务与检索（提议，P6）</a></li><li class="toc-item toc-h3"><a href="#sec-8-6">8.6 Context Manifest（已定：必须产出；字段见 P6）</a></li><li class="toc-item toc-h3"><a href="#sec-8-7">8.7 审计与重放边界（已定：可审计；重放语义见 P6）</a></li></ul></li><li class="toc-item toc-h2"><a href="#sec-9">9. 常驻感知与事件触发（已定：D8；字段与口径见 P7；§9.6 另有 P14）</a><ul class="toc-list"><li class="toc-item toc-h3"><a href="#sec-9-1">9.1 事件预筛漏斗与感知链路（已定）</a></li><li class="toc-item toc-h3"><a href="#sec-9-2">9.2 Trigger Policy（提议，P7；作为资产类型）</a></li><li class="toc-item toc-h3"><a href="#sec-9-3">9.3 每任务预算（已定：必须有；数值待填）</a></li><li class="toc-item toc-h3"><a href="#sec-9-4">9.4 唤醒配额与背压（已定：机制；数值待填）</a></li><li class="toc-item toc-h3"><a href="#sec-9-5">9.5 成本与延迟度量（已定：要度量；口径与数值待填）</a></li><li class="toc-item toc-h3"><a href="#sec-9-6">9.6 注意力与目标管理（已定：机制与原则；主动性档位待定 Q14；细则提议 P14）</a></li></ul></li><li class="toc-item toc-h2"><a href="#sec-10">10. 安全（已定：D9；条目与规则见 P7、P15）</a><ul class="toc-list"><li class="toc-item toc-h3"><a href="#sec-10-1">10.1 信任模型与身份（已定）</a></li><li class="toc-item toc-h3"><a href="#sec-10-2">10.2 威胁模型清单与防线（提议，P7；本版保持不变）</a></li><li class="toc-item toc-h3"><a href="#sec-10-3">10.3 模型访问与 anspire（已定：唯一入口；细节待定）</a></li><li class="toc-item toc-h3"><a href="#sec-10-4">10.4 审批与人工介入（已定：按副作用分级；规则见 P7）</a></li><li class="toc-item toc-h3"><a href="#sec-10-5">10.5 急停、手动接管与失陷隔离（已定：必须有；细则提议 P15；急停与手动接管为自定 profile，MCP 无对应项，D40）</a></li></ul></li><li class="toc-item toc-h2"><a href="#sec-11">11. 评测与可观测（已定：D10；口径与格式见 P8）</a><ul class="toc-list"><li class="toc-item toc-h3"><a href="#sec-11-1">11.1 评测闭环（已定：流程）</a></li><li class="toc-item toc-h3"><a href="#sec-11-2">11.2 指标（已定：要采集；阈值见 §12.1）</a></li><li class="toc-item toc-h3"><a href="#sec-11-3">11.3 审计记录格式（提议，P8）</a></li><li class="toc-item toc-h3"><a href="#sec-11-4">11.4 Trace 与监控（提议，P8）</a></li></ul></li><li class="toc-item toc-h2"><a href="#sec-12">12. 待填数字、待定事项与演进（待定；§12.3 为提议 P9）</a><ul class="toc-list"><li class="toc-item toc-h3"><a href="#sec-12-1">12.1 待填数字表（由标注角色填）</a></li><li class="toc-item toc-h3"><a href="#sec-12-2">12.2 待定问题</a></li><li class="toc-item toc-h3"><a href="#sec-12-3">12.3 演进与迁移路径：单舱段闭环（提议，P9）</a></li></ul></li><li class="toc-item toc-h2"><a href="#sec-13">13. 决议状态（单一事实来源）</a><ul class="toc-list"><li class="toc-item toc-h3"><a href="#sec-已定">已定</a></li><li class="toc-item toc-h3"><a href="#sec-提议待确认">提议待确认</a></li><li class="toc-item toc-h3"><a href="#sec-待定">待定</a></li></ul></li><li class="toc-item toc-h2"><a href="#sec-14">14. 最小验证路线：单舱段闭环（提议，P10）</a></li><li class="toc-item toc-h2"><a href="#sec-appendix">附：外部依据（沿用 v2 的 2026 现状核对）</a></li></ul></nav>
+  </aside>
+  <div class="content-col">
+    <div class="topbar">
+      <span class="chip primary">完整版 · 未删改</span>
+      <span class="chip">17 章</span>
+      <span class="chip">26 张表</span>
+      <span class="chip">决议 D1–D40</span>
+      <span class="chip">提议 P1–P17</span>
+      <span class="chip">待定 19 项</span>
+      <span class="quick">快速跳转：<a href="#sec-4a">§4A 推理层</a> · <a href="#sec-12-1">待填数字</a> · <a href="#sec-12-2">待定问题</a> · <a href="#sec-13">决议状态</a> · <a href="#sec-14">最小验证</a></span>
+    </div>
+    <main class="page" id="top">
+      <article id="doc">
+<h1 id="doc-title">Agent OS 架构基线 v3（企业 agent 中枢）</h1>
+<blockquote>
+<p>状态：草案 v3 · 2026-12-25</p>
+<p>定位：企业 agent 中枢——一个常驻的智能内核（星核），通过触点感知并指挥公司各系统</p>
+<p>关系：取代 v2（<code>architecture-v2.md</code>）与 2026-12-22 草案（<code>docs/architecture.md</code>）作为讨论基线；v2 与原文件保留不动，冲突处以本文为准</p>
+<p>本版追加（2026-12-25）：协议与 agent 架构重定义——双向通信与事件触发是中枢核心，南向 Touchpoint Protocol、北向中枢接入协议均为自定语义，传输复用现成；MCP 是工具层标准接口，同时把「触点 = MCP server、星核 = MCP client」作为一等目标形态（§4.2.8、D40）</p>
+<p>立场调整（2026-12-25，D40）：MCP 是工具层标准接口；南向当前实现是 gRPC 双向流，同时把「触点 = MCP server、星核 = MCP client」作为一等目标形态——MCP 的服务器主动事件、Tasks、渐进式披露落地后，事件、命令与回执、三级披露优先经 MCP 原语承载；同一套自定语义、两种绑定（gRPC 双向流 / MCP），不是两套语义；不依赖 MCP 路线图的交付时间，首个舱段不等它；投递保证、签名回执与对账、指挥权三块为自定 profile（§4.2.8、§13 D40）</p>
+<p>本版决定（2026-12-25，原 Q16–Q18 转正）：南向<strong>统一 gRPC 双向流</strong>（命令 / 回执 / 事件全部走 gRPC 双向流，§4.2.6、D24）；分阶段兼容原生优先（§4.4、D25）；北向提供客户端兼容适配层并按能力降级（§4.3.1、D26）</p>
+<p>决定修订（2026-12-25）：南向当前传输为统一 gRPC 双向流（命令 / 回执 / 事件），不再设第二种并行传输；MCP 目标绑定见 D40（切换前不并行）；原 Q19（跨传输实现约束）一并取消（§4.2.6、§12.2）</p>
+<p>本版追加（2026-12-25）：星核进程结构与推理层——大脑就是大脑；逻辑一个心智、物理进程池；工具全部 MCP 化；Skill 在触点侧（skill + MCP 包）与运行时注册；三级渐进式披露（§4A、D27–D39）</p>
+<p>标注约定：<strong>已定</strong> = 本版确认的决策；<strong>提议</strong> = 架构建议，待评审确认；<strong>待定</strong> = 尚未决定，带负责角色；<strong>〔待填：角色〕</strong> = 需要填入的参数或数字，由标注角色填写</p>
+<p>一致性规则：各节状态标注与 §13「决议状态」一致；不一致时以 §13 为准并修订正文</p>
+</blockquote>
+<hr>
+<h2 id="sec-0">0. 相对 v2 的变更<a class="anchor" href="#sec-0" aria-hidden="true">#</a></h2>
+<h3 id="sec-0-1">0.1 本版主要变化（已定）<a class="anchor" href="#sec-0-1" aria-hidden="true">#</a></h3>
+<ul><li>定位从"内部 agent 中台（多部门共享编排）"改为<strong>企业 agent 中枢</strong>：星核是唯一的 agent，触点是它的神经和手脚；不是各部门各跑自己 agent 的共享编排平台。</li><li>§3.1 星核定义加回<strong>全局记忆</strong>；新增<strong>态势层</strong>（§3.3）、<strong>记忆</strong>（§3.4）、<strong>连接勘察与能力矩阵（零改造五级接入）</strong>（§3.5）。</li><li>§7 从"部门即租户、互相看不见"改为<strong>指挥权模型 + 数据敏感度分级</strong>：态势全局可见；明细留源系统、按请求人权限取；操作只以请求人身份、在其权限内执行；高危动作人工确认；保留凭证按部门隔离与配额。</li><li><strong>§4 协议整章重做（2026-12-25 追加决定）</strong>：双向通信与事件触发是中枢核心，不是扩展。南向以<strong>双向常驻通道</strong>为中心（Touchpoint Protocol：上行事件 / 心跳 / 能力清单变更 / 审批请求 / 回执，下行意图与命令 / 订阅 / 触发策略与预算 / 背压 / 确认；工具调用只是下行命令的一种，回执是上行消息的一种）；北向为<strong>双向中枢接入协议</strong>（客户端 → 中枢：意图、上下文、审批决定、感官输入；中枢 → 客户端：进度、审批请求、主动告知、感知订阅推送）；语义自定、传输复用现成；<strong>MCP 是工具层标准接口</strong>，南向当前实现是 gRPC 双向流，同时把「触点 = MCP server、星核 = MCP client」作为一等目标形态——MCP 的服务器主动事件、Tasks、渐进式披露落地后，事件、命令与回执、三级披露优先经 MCP 原语承载；这是同一套自定语义、两种绑定，不依赖 MCP 路线图的交付时间，首个舱段不等它；投递保证、签名回执与对账、指挥权三块为自定 profile；A2A 可作为北向接入协议的一部分（§4.2.8、D40）。</li><li><strong>三项待定转正（2026-12-25，D24 同日修订）</strong>：Q16 南向传输定为<strong>统一 gRPC 双向流</strong>（D24，§4.2.6；南向只保留 gRPC 双向流，原混合方案与 Q19 取消）、Q17 原生协议优先（D25，§4.4）、Q18 北向客户端兼容适配层（D26，§4.3.1）；原 Q 列表中的 Q16–Q18 移除。</li><li><strong>§4A 新增「星核的进程结构与推理层」（2026-12-25，D27–D39）</strong>：大脑就是大脑（星核只做推理、护栏、调度与支撑它们的数据管道，不持有系统操作知识、工具与操作流程）；逻辑一个心智、物理进程池（接入层、事件与漏斗池、推理 agent 池、任务执行池），态势与记忆是存储；推理池无状态、一次运行 = 一个决策单元、任务状态在持久工作流、决策留痕由程序记录；确定性程序五组（管道、过滤与关联、治理、编排、态势与记忆）；工具全部 MCP 化、Skill 在触点侧与 MCP 强绑定成包、星核不留持久目录（运行时注册在内存 / Redis）、三级渐进式披露、注册契约校验、冷启动窗口、治理关口、注入防护、调用链路、跨系统流程临时编排。</li><li><strong>agent 架构按「大脑 + 神经系统 + 手脚」重述</strong>：星核（态势、记忆、注意力与目标、指挥权、规划）+ 双向协议 + 触点（感知与执行）；事件触发归入感知链路：感知器产生事件 → 漏斗 → 触发策略 → 意图 → 任务（§4、§9.1）。</li><li>§4.3 北向从多 agent 的 A2A 接入改为<strong>统一入口</strong>：员工对中枢说话，客户端是感官输入（客户端触点）；其他内部 agent 视为被连接系统，不构成对等网络。</li><li>§9.6 新增<strong>注意力与目标管理</strong>：触发策略、优先级队列、预算、主动性分级。</li><li>§10.5 新增<strong>急停、手动接管、不可逆动作双人、触点失陷不连带中枢</strong>。</li><li>§12.3 / §14 路线改为<strong>单舱段闭环</strong>：先完整接管一个域（建议 IT 运维，待用户确认），跑透感知—决策—执行—审批—对账并量出漏斗与成本真实数字，再扩下一个舱段。</li><li>不变：§5 触点、§6 任务三段式与对账、§8 资产注册表与 Context Manifest（按 §4A.5 同步：只保留星核自有资产）、§9 事件漏斗与预算、§10.1–10.4 与 §10.2 威胁模型，以及 §1.5 选型（Go + Temporal + WASM 沙箱）。v2 的「§4.2 MCP 2026-07-28 + Touchpoint Profile」作废；MCP 是工具层标准接口，也是南向一等目标绑定（§4.2.8、D40）。</li></ul>
+<h3 id="sec-0-2">0.2 v2 表述在本版的处理（已定）<a class="anchor" href="#sec-0-2" aria-hidden="true">#</a></h3>
+<div class="table-wrap"><table>
+<thead><tr>
+<th>v2 表述</th>
+<th>v3 处理</th>
+</tr></thead><tbody>
+<tr>
+<td>内部 agent 中台</td>
+<td>改为「企业 agent 中枢」；星核是唯一 agent，触点是神经与手脚（§1.1）</td>
+</tr>
+<tr>
+<td>租户 = 部门；数据、索引互相看不见</td>
+<td>改为指挥权模型 + 数据敏感度分级；态势全局可见、明细留源系统按权限取；凭证按部门隔离、配额按部门/域（§7）</td>
+</tr>
+<tr>
+<td>多 agent / 部门助手经 A2A 接入</td>
+<td>改为统一入口：员工对中枢说话，客户端是感官输入；北向为双向中枢接入协议，A2A 可作为其中一部分（§4.3）</td>
+</tr>
+<tr>
+<td>南向「MCP 2026-07-28 + Touchpoint Profile」</td>
+<td>作废；改为自定的 Touchpoint Protocol（双向常驻通道，语义自定、传输复用）；当前绑定 gRPC 双向流，MCP 绑定为一等目标形态（触点 = MCP server、星核 = MCP client）；同一套语义、两种绑定（§4、§4.2.8、D40）</td>
+</tr>
+<tr>
+<td>事件推送作为 MCP Profile 扩展</td>
+<td>作废「作为临时扩展」的旧写法；事件与命令同属 Touchpoint Protocol 语义；MCP 目标绑定下事件优先经 Events 扩展（服务器主动事件 / 订阅 / webhook）承载，但投递保证为自定 profile，不依赖 MCP 路线图交付时间（§4.2.3、§4.2.5、§4.2.8、D40）</td>
+</tr>
+<tr>
+<td>北向「A2A 1.0 接入」</td>
+<td>改为双向中枢接入协议：客户端 → 中枢（意图、上下文、审批决定、感官输入）；中枢 → 客户端（进度、审批请求、主动告知、感知订阅推送）；A2A 可作为一部分（§4.3）</td>
+</tr>
+<tr>
+<td>隔离等级 L1 / L2 / L3</td>
+<td>降为部署档位与「强隔离舱段」（提议），不再作为部门租户边界（§7.2–7.3）</td>
+</tr>
+<tr>
+<td>部门私有 / 共享触点</td>
+<td>保留触点 owner 与 scope；共享触点按 <code>dept_id</code> 映射凭证与授权（§5.5）</td>
+</tr>
+<tr>
+<td>阶段 0「L1 逻辑隔离、不接共享池」</td>
+<td>改为「单舱段闭环」，先完整接管一个域（§12.3、§14）</td>
+</tr>
+<tr>
+<td>客户端触点（v2 删除）</td>
+<td>以「客户端触点（感官输入）」恢复（§3.1、§4.3）</td>
+</tr>
+<tr>
+<td>部门上下文</td>
+<td>改为「请求人上下文」：<code>sub</code> = 请求人、<code>act</code> = 星核（§4.2.7）</td>
+</tr>
+<tr>
+<td>MCP 降为触点适配器之一</td>
+<td>改为「MCP 是工具层标准接口，也是南向一等目标绑定（触点 = MCP server、星核 = MCP client）；当前实现 gRPC 双向流，同一套语义、两种绑定；三块 profile 不随 MCP 变化」（§4.2.8、D31、D40）</td>
+</tr>
+<tr>
+<td>Skill / Tool 元数据作为星核侧资产，登记在资产注册表</td>
+<td>改为「Skill 在触点侧、与 MCP 强绑定成包；星核只在内存 / Redis 做运行时注册，不持久持有」（§4A.5、§8.1、D32–D34）</td>
+</tr>
+<tr>
+<td>星核持久化持有索引 / 挂载引用</td>
+<td>改为「星核不留持久目录；运行时注册易失；Context Manifest 只记录任务级引用」（§3.1、§4A.5、D33）</td>
+</tr>
+<tr>
+<td>程序记忆沉淀为 Skill / Policy 资产</td>
+<td>改为「单系统流程由触点在 skill 包固化；跨系统流程只入记忆；通用规则可沉淀为 Policy」（§3.4、§4A.5 第 10 条）</td>
+</tr>
+</tbody></table></div>
+<hr>
+<h2 id="sec-1">1. 定位与范围（已定）<a class="anchor" href="#sec-1" aria-hidden="true">#</a></h2>
+<h3 id="sec-1-1">1.1 定位<a class="anchor" href="#sec-1-1" aria-hidden="true">#</a></h3>
+<p>Agent OS 是公司的<strong>企业 agent 中枢</strong>：一个常驻的智能内核（星核），通过部署在各系统的触点感知并指挥公司各系统。</p>
+<ul><li>类比：<strong>飞船上的智能机器人</strong>——一个心智（星核）、遍布全船的感觉神经（触点感知）、手脚（触点执行）、全船仪表（态势层）、航行日志与经验（记忆）。船员各自下指令，机器人按指令人的权限做事，危险操作先请人确认。</li><li><strong>架构公式（大脑 + 神经系统 + 手脚）</strong>：星核（态势、记忆、注意力与目标、指挥权、规划）+ 双向协议（南向 Touchpoint Protocol、北向中枢接入协议）+ 触点（感知与执行）。</li><li><strong>星核就是那一个 agent</strong>；触点是它的神经和手脚，是星核与外部世界唯一的界面。</li><li><strong>不是</strong>各部门各跑自己 agent 的共享编排平台；其他内部 agent（如部门已有 bot）如需接入，作为被连接系统经触点接入，不与星核并列成群（§4.3）。</li><li><strong>服务对象</strong>：公司内部业务线，<strong>包括不愿改造老系统的归属部门</strong>（零改造五级接入，§3.5）；不嵌入公司对外产品，不做商业产品，不做开源标准。</li><li><strong>权限边界（已定）</strong>：<strong>全局感知 + 分级指挥</strong>。态势全局可见；操作只能以请求人的身份、在其权限内执行；高危动作人工确认（§7）。</li><li><strong>统一入口</strong>：员工对中枢说话；客户端是感官输入（§4.3）。</li><li>中枢要定义的是：<strong>一个常驻智能体与公司一切系统之间的连接、感知、态势、记忆、指挥与治理</strong>，不是多 agent 编排框架，也不是模型调用或提示词编排。</li></ul>
+<h3 id="sec-1-2">1.2 中枢做什么（范围内）<a class="anchor" href="#sec-1-2" aria-hidden="true">#</a></h3>
+<ol><li><strong>统一入口</strong>：员工经内部 AI 客户端（IM / Web / 桌面 / CLI / 语音）与星核对话（客户端触点，§4.3）。</li><li><strong>双向常驻协议</strong>：南向 Touchpoint Protocol（触点上行的感知/事件与星核下行的指挥/命令，同一常驻连接）；北向中枢接入协议（员工意图/审批决定与星核的进度/审批请求/主动告知/感知订阅推送）（§4）。</li><li><strong>连接各系统（含老系统）</strong>：零改造五级接入、能力矩阵、系统触点感知与执行（§3.5、§5）。</li><li><strong>全局态势</strong>：企业状态模型——有哪些系统、归谁、关键实体、当前状态、异常、依赖关系，由触点事件持续更新（§3.3）。</li><li><strong>全局记忆</strong>：情景记忆、语义记忆、程序记忆；可过期、可纠错、可审计（§3.4）。</li><li><strong>跨系统任务</strong>：意图理解、目标与注意力管理、资产装配、审批、回执与对账（§6、§9.6）。</li><li><strong>星核资产注册表、运行时注册与 Context Manifest</strong>：资产注册表只保留星核自有资产；触点 Skill / MCP 包做运行时注册（内存 / Redis，易失）（§8、§4A.5）。</li><li><strong>统一治理</strong>：指挥权、数据敏感度、策略、审批、配额、审计、评测（§7、§10、§11）。</li><li><strong>统一模型访问</strong>：星核与触点的模型调用经公司现有 <strong>anspire 模型网关</strong>（§10.3）。</li></ol>
+<h3 id="sec-1-3">1.3 暂不做与回归条件（已定）<a class="anchor" href="#sec-1-3" aria-hidden="true">#</a></h3>
+<ol><li><strong>星海 / 星桥 / 跨组织联邦 / 跨星委托</strong>：中枢近期没有多实例跨组织委托需求，删除。<ul><li>重新评估条件（任一出现）：<ul><li>C1：公司出现法律独立、数据驻留要求不同的多个实例（如境内外多区域部署），且存在经合规批准的跨实例业务流程；</li><li>C2：集团 / 子公司或并购整合需要跨法人实体的 agent 委托；</li><li>C3：外部合作伙伴（供应商 / 客户）需要通过 agent 委托访问内部能力，且安全合规批准。</li></ul></li><li>重新拿回时：不新造"星桥协议"，按 A2A 任务委托 + OAuth 令牌交换（RFC 8693）/ 受众绑定 + 审计链做 A2A 扩展，并先补数据主权与多跳委托威胁模型。</li></ul></li><li><strong>嵌入公司对外产品 / 对外多租户 / 商业化计费</strong>：不做。若将来公司要求把 agent 能力嵌进对外产品（条件 P1），另立产品线评估，不把外部客户塞进中枢。</li><li><strong>开源标准 / 公开协议 / 第三方开发者生态</strong>：不做。内部协议只做内部实现；若某协议语义被证明通用，是否贡献给社区另行决策〔待定：架构组〕。</li><li><strong>自建持久执行引擎、自建模型推理</strong>：不做（§6.6、§10.3）。</li><li><strong>多 agent 对等编排平台 / 各部门各跑自己的 agent</strong>：不做；内部已有 agent 作为被连接系统接入（§4.3）。</li></ol>
+<h3 id="sec-1-4">1.4 与公司现有基础设施的关系（已定）<a class="anchor" href="#sec-1-4" aria-hidden="true">#</a></h3>
+<ul><li><strong>anspire 模型网关</strong>：唯一模型访问出口，承担认证、配额、审计透传、脱敏 / DLP 与多模型路由（能力清单〔待定：平台组〕）。</li><li><strong>公司 IdP</strong>：员工身份与客户端身份来源；中枢不另建用户体系。</li><li><strong>现有运行时 / 容器平台</strong>：TaskRun 的沙箱执行优先落在公司现有容器 / 私有云上；具体载体〔待定：平台组〕。</li><li><strong>现有监控 / SIEM</strong>：审计与可观测数据对接现有平台（§11.4）。</li><li><strong>现有存储 / 消息 / KMS</strong>：态势层、记忆库、幂等表等优先复用公司已有数据库与密钥设施（具体选型〔待定：平台组〕）。</li></ul>
+<h3 id="sec-1-5">1.5 实现语言与关键组件选型（已定）<a class="anchor" href="#sec-1-5" aria-hidden="true">#</a></h3>
+<div class="table-wrap"><table>
+<thead><tr>
+<th>组件</th>
+<th>选型</th>
+<th>理由</th>
+<th>替换条件（可替换性）</th>
+</tr></thead><tbody>
+<tr>
+<td>星核（Core）</td>
+<td><strong>Go</strong></td>
+<td>Temporal 服务端本身以 Go 编写、Go SDK 为一等 SDK；gRPC 双向流、WebSocket 与 MCP / A2A 适配均有成熟 Go 生态；单二进制部署、并发模型适合常驻双向通道与编排；交付与招人快</td>
+<td>语言是可替换选型，不是架构不变量：若团队主力语言与 Go 差异过大且交接成本高于收益，或 profiling 证明核心瓶颈 Go 无法解决，可在<strong>不改协议语义（Touchpoint Protocol / 中枢接入协议）、Task / Manifest / 审计格式</strong>的前提下替换核心语言</td>
+</tr>
+<tr>
+<td>触点（Touchpoint）</td>
+<td><strong>Go</strong>（默认）</td>
+<td>与星核同栈、复用 MCP / A2A Go SDK、易招聘与交付；交叉编译适配内网 Linux / Windows 主机</td>
+<td>仅<strong>嵌入式或边缘场景</strong>（需嵌入宿主进程、资源受限、依赖 Rust 驱动 / 嵌入式运行时或 WASI 组件模型生态）允许用 <strong>Rust</strong> 实现触点；必须实现同一 Touchpoint Protocol 语义并通过 conformance 用例，对星核与资产层无感</td>
+</tr>
+<tr>
+<td>持久执行</td>
+<td><strong>Temporal + Go SDK</strong>（<code>go.temporal.io/sdk</code>）</td>
+<td>durable execution 成熟：事件历史、重试、定时器、长时挂起（审批可等数天）、worker 故障回放；Go SDK 与星核同语言；不自建工作流内核</td>
+<td>只有出现公司强制标准或合规限制不允许 Temporal 时才替换为等价持久执行引擎；替换不得改变 Task / TaskRun / Step 状态机与回执语义，自研范围仍只限远程调用对账层</td>
+</tr>
+<tr>
+<td>触点脚本沙箱</td>
+<td><strong>WebAssembly 运行时：wazero 或 Wasmtime</strong>（最终〔待定：平台组〕基准后定）</td>
+<td>Skill 自带脚本 / 胶水代码是不可信代码，必须在触点内受限执行；WASM 提供能力式隔离、低启动开销、多语言编译产物、资源计量</td>
+<td><strong>wazero</strong>：纯 Go、零依赖、无 cgo，随触点二进制交付最简单（主选）；<strong>Wasmtime</strong>：需要 WASI 0.2 / 组件模型或更高计算性能时用（独立进程或 Go 绑定调用）。两者只要通过同一套沙箱安全与能力用例即可替换</td>
+</tr>
+<tr>
+<td>嵌入式 / 边缘触点</td>
+<td><strong>Rust</strong>（仅此场景）</td>
+<td>资源受限、需嵌入宿主进程或复用 Rust 嵌入式生态</td>
+<td>仅当 Go 触点在资源、集成或启动指标上不满足时才用；仍须实现同一 Touchpoint Protocol 语义、PEP、回执签名与审计格式</td>
+</tr>
+</tbody></table></div>
+<p>补充约束：</p>
+<ul><li><strong>语言可替换</strong>：协议语义（Touchpoint Protocol、中枢接入协议）、Task / Manifest / 审计格式是架构不变量；语言、框架与传输实现（南向 gRPC 双向流；北向适配层可用 WebSocket 等）是可替换选型，替换须通过 conformance 用例。</li><li><strong>默认单一语言（Go）</strong>：星核、触点、对账层、Temporal 工作流 / Activity 均用 Go；Rust 只在嵌入式 / 边缘触点例外，不引入第二门核心语言。</li><li><strong>WASM 沙箱规则</strong>：默认无网络、无文件系统（除显式挂载）、资源上限（CPU / 内存 / 执行时间〔待填：平台组〕）、宿主函数白名单；脚本只能经白名单宿主函数回调触点能力，不能绕过 PEP；写操作仍走 §4.2.7 回执与 §6 幂等。</li><li><strong>不做</strong>：自建工作流 / 持久执行内核、自建模型推理。</li></ul>
+<hr>
+<h2 id="sec-2">2. 核心原则（已定）<a class="anchor" href="#sec-2" aria-hidden="true">#</a></h2>
+<ol><li><strong>被连接系统对象化</strong>：系统不是裸 tool 函数，而是有所有者、能力清单、权限边界与健康状态的连接（经触点暴露）。</li><li><strong>感知常驻、传输按源能力</strong>：触点的订阅关系、游标与健康是常驻的；传输 push 优先，源不支持时轮询 / CDC 兜底。不把"常驻感知"等同于"实时推送"。</li><li><strong>全局感知、按权限指挥</strong>：态势全局可见（按敏感度裁剪）；明细数据留在源系统，按请求人权限取；操作只以请求人身份、在其权限内执行；高危动作人工确认；凭证按部门隔离，配额按部门 / 域（§7）。</li><li><strong>治理内建</strong>：策略、审批、审计、配额是运行时的一部分，不是外挂。</li><li><strong>数据重力（能贴近则贴近）</strong>：过滤、脱敏、规范化尽量在触点完成；SaaS 托管连接器为同域例外（§5.3）。</li><li><strong>故障局部化</strong>：单触点故障降级到相关能力，不影响星核与其他触点，也不影响已提交任务的对账；触点失陷不连带中枢（§10.5）。</li><li><strong>零信任</strong>：内网不等于可信；星核与触点、触点与被连接系统之间默认双向认证与最小权限。</li><li><strong>资产化而非文件化</strong>：星核自有 AI 资料是资产，经资产注册表、查询与上下文装配组织；Skill 与 MCP 包归触点侧（§4A.5）；文件 / 目录只作打包与交换格式。</li><li><strong>语义自定、传输复用、事件优先</strong>：南向 Touchpoint Protocol 与北向中枢接入协议的语义自己定义（双向、常驻、事件优先、有背压与游标）；<strong>同一套语义、两种绑定</strong>——南向当前统一 gRPC 双向流（命令 / 回执 / 事件全部走 gRPC 双向流，D24），同时把「触点 = MCP server、星核 = MCP client」作为一等目标形态：MCP 的服务器主动事件、Tasks、渐进式披露落地后，事件、命令与回执、三级披露优先经 MCP 原语承载；不依赖 MCP 路线图的交付时间，首个舱段不等它；投递保证、签名回执与对账、指挥权在任何绑定下都由本基线定义为 MCP 之上的 profile（§4.2.8、D40）。北向经客户端兼容适配层；MCP 是工具层标准接口（§4、§4A.5）。</li><li><strong>先复用再自研</strong>：持久执行、模型访问、密钥管理优先复用公司现有或成熟开源组件；自研只做远程调用的对账层与中枢特有语义（资产、Manifest、态势、记忆、策略、感知漏斗）。</li><li><strong>一个 agent、统一入口</strong>：星核是唯一 agent；客户端是感官输入；其他 agent 作为系统接入，不做多 agent 对等编排（§1.1、§4.3）。</li><li><strong>主动但可控</strong>：授权范围内自己动手，超出范围先建议并请人确认；急停与手动接管随时可用（§9.6、§10.5）。</li><li><strong>事件是一等公民</strong>：事件触发是感知链路的结果（感知器 → 漏斗 → 触发策略 → 意图 → 任务），不是工具调用的副作用；工具调用只是下行命令的一种，回执是上行消息的一种（§4.2、§9.1）。</li><li><strong>大脑就是大脑</strong>：星核只做推理（理解、判断、决定），以及护栏（权限、预算、审批）、调度和支撑它们的数据管道；不持有任何系统的操作知识、工具和操作流程（§4A.1）。</li></ol>
+<hr>
+<h2 id="sec-3">3. 语义层（已定）<a class="anchor" href="#sec-3" aria-hidden="true">#</a></h2>
+<h3 id="sec-3-1">3.1 名词表<a class="anchor" href="#sec-3-1" aria-hidden="true">#</a></h3>
+<div class="table-wrap"><table>
+<thead><tr>
+<th>术语</th>
+<th>英文</th>
+<th>定义</th>
+</tr></thead><tbody>
+<tr>
+<td>中枢</td>
+<td>Hub</td>
+<td>Agent OS 的本体：星核 + 触点 + 态势层 + 记忆 + 资产注册表 + 运行时注册 + 任务运行时 + 治理 / 审计 / 评测</td>
+</tr>
+<tr>
+<td>星核</td>
+<td>Core</td>
+<td>中枢<strong>唯一</strong>的 agent、常驻智能内核：只做推理（理解、判断、决定），以及护栏（权限、预算、审批）、调度和支撑它们的数据管道；向员工提供统一对话入口。不直接操作外部系统；<strong>不持有任何系统的操作知识、工具与操作流程</strong>（Skill 与 MCP 包在触点侧，§4A.5）；持久化状态全部外置（§4A.2）：态势层、记忆、任务日志、事件日志与游标水位、Context Manifest、审计与星核自有资产；工具 / 技能索引只是内存或 Redis 中的<strong>运行时注册（易失）</strong>，随触点连接重建（§4A.5）。承担重推理——"不持有实现"不等于"计算轻量"</td>
+</tr>
+<tr>
+<td>触点</td>
+<td>Touchpoint</td>
+<td>星核的神经与手脚：可部署的边缘单元，一条「连接 + 感知 + 执行」通道；有 owner、能力清单、PEP 与独立身份；通过 Touchpoint Protocol 常驻双向通道连接星核（§4.2）；是 Skill 与 MCP 包的唯一事实来源（§4A.5）。分系统触点与客户端触点</td>
+</tr>
+<tr>
+<td>客户端触点</td>
+<td>Client Touchpoint</td>
+<td>员工使用的内部 AI 客户端 / IM / Web / 桌面 / CLI，是星核的感官输入与对话界面（§4.3）；经中枢接入协议双向通信；携带请求人身份；不是独立 agent，不持有业务权限</td>
+</tr>
+<tr>
+<td>Touchpoint Protocol</td>
+<td>触点协议</td>
+<td>南向自定协议：星核 ↔ 触点的常驻双向通道语义——上行事件 / 心跳 / 能力清单变更 / 审批请求 / 回执，下行命令 / 订阅 / 策略与预算 / 背压 / 确认；同一套语义、两种绑定：当前绑定 gRPC 双向流，目标绑定 MCP（触点 = MCP server、星核 = MCP client）（§4.2、§4.2.8、D40）</td>
+</tr>
+<tr>
+<td>中枢接入协议</td>
+<td>Hub Access Protocol（暂名）</td>
+<td>北向自定协议：客户端 ↔ 星核的双向消息语义——意图 / 上下文 / 审批决定 / 感官输入 ↔ 进度 / 审批请求 / 主动告知 / 感知订阅推送；A2A 可作为一部分（§4.3）</td>
+</tr>
+<tr>
+<td>上行 / 下行</td>
+<td>Uplink / Downlink</td>
+<td>以星核为参照：触点到星核为上行，星核到触点为下行（§4.2）</td>
+</tr>
+<tr>
+<td>游标</td>
+<td>Cursor</td>
+<td>每 <code>(touchpoint_id, source)</code> 单调递增的事件位置，用于续传与去重（§4.2.5）</td>
+</tr>
+<tr>
+<td>感知链路</td>
+<td>Perception Chain</td>
+<td>感知器产生事件 → 漏斗 → 触发策略 → 意图 → 任务（§9.1）</td>
+</tr>
+<tr>
+<td>被连接系统</td>
+<td>Target</td>
+<td>触点背后的业务系统、数据库、SaaS、终端或内部已有 agent</td>
+</tr>
+<tr>
+<td>请求人</td>
+<td>Requester</td>
+<td>发起本次对话 / 任务的员工；操作以请求人身份、在其权限内执行</td>
+</tr>
+<tr>
+<td>指挥权</td>
+<td>Command Authority</td>
+<td>星核可执行的操作范围 = 请求人权限 ∩ 域策略 ∩ 数据敏感度规则 ∩ 预算；星核没有独立的业务执行权（§7）</td>
+</tr>
+<tr>
+<td>部门</td>
+<td>Department</td>
+<td>组织单位；用于资产归属、凭证隔离与配额，<strong>不再是租户 / 可见性边界</strong></td>
+</tr>
+<tr>
+<td>态势层</td>
+<td>Situation Layer</td>
+<td>企业状态模型：系统 / 归属 / 关键实体 / 当前状态 / 异常 / 依赖；由触点事件持续更新，结构化、低熵，不堆原始数据（§3.3）</td>
+</tr>
+<tr>
+<td>记忆</td>
+<td>Memory</td>
+<td>星核的全局记忆：情景记忆、语义记忆、程序记忆；可过期、可纠错、可审计（§3.4）</td>
+</tr>
+<tr>
+<td>注意力与目标管理</td>
+<td>Attention &amp; Goal Management</td>
+<td>触发策略、优先级队列、预算与主动性分级（§9.6）</td>
+</tr>
+<tr>
+<td>连接勘察 / 能力矩阵</td>
+<td>Connection Survey / Capability Matrix</td>
+<td>对系统做零改造接入评估并登记能力矩阵：接入级别、读写、事件源、敏感度、owner（§3.5）</td>
+</tr>
+<tr>
+<td>舱段</td>
+<td>Compartment</td>
+<td>一个可被中枢端到端接管的业务域（系统集合 + 流程 + 责任人）；是推广单位，不是隔离租户</td>
+</tr>
+<tr>
+<td>能力</td>
+<td>Capability</td>
+<td>被连接系统可做之事与可读状态，由触点写入能力清单（含 skill 索引，§4.2.10）并经 Touchpoint Protocol 登记</td>
+</tr>
+<tr>
+<td>工具</td>
+<td>Tool</td>
+<td>能力中可执行的部分（参数 schema、副作用等级、权限域、审批要求）；全部以 MCP 工具暴露（§4A.5），实现留在触点并在触点本地执行；星核不持有工具实现与描述</td>
+</tr>
+<tr>
+<td>技能</td>
+<td>Skill</td>
+<td>某类任务的做法（知识、步骤、策略）；<strong>在触点侧由系统归属方定义操作流程，与 MCP 强绑定成 skill 包（操作流程 + 绑定的 MCP server 与工具集 + 版本）一起由触点发布；星核不持有、不拆开用，按任务经 Touchpoint Protocol 远程加载</strong>（§4A.5）</td>
+</tr>
+<tr>
+<td>Skill 包</td>
+<td>Skill Package</td>
+<td>触点发布的操作流程 + 绑定的 MCP server 与工具集 + 版本；skill 与 MCP 强绑定，星核不拆开用（§4A.5）</td>
+</tr>
+<tr>
+<td>资产</td>
+<td>Asset</td>
+<td>一等治理对象：Prompt / Rule、Policy、通用知识引用、Model Profile、Eval Set、Trigger Policy 等<strong>星核自有</strong>资料；有稳定标识、版本、摘要、所有者（部门 / 团队）与可见范围。<strong>Skill、Tool 元数据与实现不属于星核资产</strong>（§4A.5）</td>
+</tr>
+<tr>
+<td>资产注册表</td>
+<td>Asset Registry</td>
+<td>星核自有资产元数据、版本、摘要、可见性与生命周期状态的唯一登记处；v1 的 Catalog 并入此概念，仅作为检索视图；<strong>不含 Skill / 工具</strong></td>
+</tr>
+<tr>
+<td>运行时注册</td>
+<td>Runtime Registry</td>
+<td>星核内保存触点能力清单与 skill 索引的易失注册（内存 / Redis），随触点连接和清单变更更新；触点是唯一事实来源，重启后靠触点重连重建（§4A.5）</td>
+</tr>
+<tr>
+<td>上下文装配</td>
+<td>Context Assembly</td>
+<td>星核按任务从资产注册表（星核自有资产）与运行时注册（触点 skill 索引）解析所需内容、按预算组成上下文的过程</td>
+</tr>
+<tr>
+<td>上下文清单</td>
+<td>Context Manifest</td>
+<td>一次 TaskRun 装配结果的不可变快照与审计证据（§8.6）</td>
+</tr>
+<tr>
+<td>任务</td>
+<td>Task</td>
+<td>一个意图从接收到终态的全过程，对外对应一个北向接入任务（A2A 兼容时为 A2A Task）</td>
+</tr>
+<tr>
+<td>任务运行</td>
+<td>TaskRun</td>
+<td>Task 的一次计划执行实例（重新规划 / 重试产生新 run，旧 run 保留）；Skill / 资产的临时加载作用域、预算、审批挂起绑定到 TaskRun；TaskRun 终止即释放（星核不留持久副本）</td>
+</tr>
+<tr>
+<td>推理 agent 池</td>
+<td>Inference Agent Pool</td>
+<td>星核内的无状态推理进程池；一次运行 = 一个决策单元：输入上下文包，输出结构化决策（§4A.3）</td>
+</tr>
+<tr>
+<td>上下文包</td>
+<td>Context Package</td>
+<td>一次推理运行的输入：态势快照、记忆、任务状态、权限与预算（§4A.3）</td>
+</tr>
+<tr>
+<td>确定性程序</td>
+<td>Deterministic Programs</td>
+<td>星核内管道、过滤与关联、治理、编排、态势与记忆五组；推理池只经接口调用，不直接碰存储（§4A.4）</td>
+</tr>
+<tr>
+<td>步骤</td>
+<td>Step</td>
+<td>TaskRun 中的一次逻辑动作（一次工具调用 / 一次模型调用 / 一次子任务）</td>
+</tr>
+<tr>
+<td>回执</td>
+<td>Receipt</td>
+<td>触点对 Step 执行结果的签名结构化凭证；对账层据此确认副作用是否发生（§6）</td>
+</tr>
+<tr>
+<td>事件</td>
+<td>Event</td>
+<td>被连接系统发生的变化，由触点规范化后上报</td>
+</tr>
+<tr>
+<td>触发策略</td>
+<td>Trigger Policy</td>
+<td>「事件 → 任务」的过滤、目标、预算、审批与配额配置；本身是资产</td>
+</tr>
+<tr>
+<td>连接</td>
+<td>Connection</td>
+<td>触点访问某系统的一套配置与凭证绑定；共享触点可按部门映射不同凭证</td>
+</tr>
+<tr>
+<td>功能模型</td>
+<td>Functional Model</td>
+<td>触点内可选加载的窄任务模型（脱敏、分类、抽取等）；调用经 anspire 或本地部署</td>
+</tr>
+<tr>
+<td>请求人上下文</td>
+<td>Requester Context</td>
+<td>请求所属请求人、<code>dept_id</code>、角色、敏感度上限与令牌声明，随每次调用传递（§4.2.7）</td>
+</tr>
+<tr>
+<td>数据敏感度</td>
+<td>Sensitivity</td>
+<td>S0–S3 四级（§7.2）</td>
+</tr>
+<tr>
+<td>强隔离舱段</td>
+<td>Isolated Compartment</td>
+<td>S3 域可选的独立运行时 / 凭证 / KMS / 审计域（提议，§7.2）</td>
+</tr>
+</tbody></table></div>
+<h3 id="sec-3-2">3.2 部署单元与信任域（已定）<a class="anchor" href="#sec-3-2" aria-hidden="true">#</a></h3>
+<div class="table-wrap"><table>
+<thead><tr>
+<th>域</th>
+<th>组成</th>
+<th>运营方</th>
+<th>信任要点</th>
+</tr></thead><tbody>
+<tr>
+<td>中枢服务域</td>
+<td>星核、连接管理（连接对象 / 游标水位 / 路由）、资产注册表、运行时注册（内存 / Redis）、态势层、记忆库、任务库、策略、审计、评测</td>
+<td>平台组</td>
+<td>全公司共享；态势层全局可读（按敏感度裁剪）；执行必须带请求人 + <code>act</code> = 星核</td>
+</tr>
+<tr>
+<td>运行时域</td>
+<td>执行 TaskRun 的沙箱运行时</td>
+<td>平台组</td>
+<td>每任务 / 每会话隔离；强隔离舱段可用专属池</td>
+</tr>
+<tr>
+<td>触点域</td>
+<td>系统触点与客户端触点</td>
+<td>部门或平台组</td>
+<td>每触点独立身份与凭证；系统触点经 Touchpoint Protocol 常驻通道、客户端触点经中枢接入协议连接星核；共享触点按 <code>dept_id</code> 做授权与凭证映射；客户端触点只采集与呈现</td>
+</tr>
+<tr>
+<td>模型域</td>
+<td>anspire 模型网关</td>
+<td>平台组</td>
+<td>唯一模型出口，禁止绕过</td>
+</tr>
+<tr>
+<td>身份域</td>
+<td>公司 IdP + 工作负载身份</td>
+<td>安全 / IT</td>
+<td>员工、客户端、服务、触点分别有身份</td>
+</tr>
+</tbody></table></div>
+<h3 id="sec-3-3">3.3 态势层：企业状态模型（已定：必须有；粒度与更新方式待定 Q11；模型细节提议 P11）<a class="anchor" href="#sec-3-3" aria-hidden="true">#</a></h3>
+<p><strong>目的</strong>：给星核一张"全船仪表盘"/ 企业世界模型，回答五个问题：<strong>有哪些系统、归谁、关键实体、当前状态、异常与依赖关系</strong>。全局可读（按敏感度裁剪），结构化、低熵、不堆原始数据。</p>
+<p><strong>内容（提议）</strong>：</p>
+<ol><li><strong>系统</strong>：<code>system_id</code>、名称、归属部门、owner、接入级别（§3.5）、触点 id、能力摘要、健康与新鲜度、敏感度。</li><li><strong>关键实体</strong>：按舱段定义实体类型（例：IT 运维——服务、实例、工单、变更、告警；财务——单据、供应商、合同）；只存 ID、类型、简称、状态量、源系统指针，不存明细字段。</li><li><strong>状态</strong>：每实体 / 系统的关键状态量（健康、积压数、SLA 风险、异常计数、版本 / 变更窗口）。</li><li><strong>异常</strong>：<code>anomaly_id</code>、影响实体、严重度、开始时间、来源、状态（open / ack / resolved）、置信度。</li><li><strong>依赖关系</strong>：系统间、实体间、流程链路（边：<code>a → b</code>、类型、来源、置信度、更新时间）。</li><li><strong>能力矩阵</strong>：每系统读 / 写能力、接入方式、事件源、写操作审批要求（§3.5）。</li></ol>
+<p><strong>更新方式（提议；选项与频率待定 Q11）</strong>：</p>
+<ul><li><strong>事件增量（主）</strong>：触点事件经 §9.1 漏斗更新实体、异常与依赖。</li><li><strong>定期对账（辅）</strong>：按域周期〔待填：平台组 + 域 owner〕与源系统快照对账，修正漂移。</li><li><strong>新鲜度与置信度</strong>：每条态势带 <code>source, updated_at, confidence, sensitivity, ttl</code>；过期字段标 <code>stale</code>，不静默保留旧值。</li><li><strong>冲突</strong>：以源系统为准；态势层不是"第二真相源"。</li><li><strong>写入控制</strong>：只有星核（经事件漏斗与对账）写态势；触点只上报事件 / 快照；人工可纠错（追加更正，审计）。</li></ul>
+<p><strong>可见性与明细</strong>：</p>
+<ul><li>态势全局可读（已定原则；细则见 §7.2）：S0 / S1 展示摘要；S2 / S3 只展示存在 / 健康 / 异常计数，不展示内容；明细不落态势层，按权限经触点实时取。</li><li>粒度与刷新频率：待定 Q11；建议先按首个舱段定义实体类型与状态字段，事件增量为主，刷新频率按域 SLO〔待填：平台组 + 域 owner〕。</li></ul>
+<h3 id="sec-3-4">3.4 记忆（已定：三类记忆必须区分；保留期与纠错流程待定 Q12；模型细节提议 P12）<a class="anchor" href="#sec-3-4" aria-hidden="true">#</a></h3>
+<p>星核的<strong>全局记忆</strong>由<strong>态势层（当前状态）+ 记忆（跨时间经验）</strong>构成；做法与知识中，单系统操作流程在触点侧的 skill 包里（§4A.5），星核自有的规则 / 策略可沉淀为 Policy 等资产；相关引用进入 Context Assembly 的清单。</p>
+<div class="table-wrap"><table>
+<thead><tr>
+<th>类型</th>
+<th>记什么</th>
+<th>形态</th>
+<th>写入</th>
+</tr></thead><tbody>
+<tr>
+<td>情景记忆（Episodic）</td>
+<td>发生了什么、怎么处理的</td>
+<td>Task / TaskRun / 回执 / 审批 / 结果的摘要与引用（<code>task_id</code>、<code>manifest_id</code>、<code>receipt_id</code>），不复制明细</td>
+<td>任务结束、人工纠正自动生成</td>
+</tr>
+<tr>
+<td>语义记忆（Semantic）</td>
+<td>规律、偏好、术语、系统与组织知识</td>
+<td>条目 + 来源 + 置信度 + 有效期</td>
+<td>任务/人工/评测回流产生候选，审核或规则入库</td>
+</tr>
+<tr>
+<td>程序记忆（Procedural）</td>
+<td>做法</td>
+<td>跨系统流程<strong>只留在记忆</strong>（不固化为固定资产，§4A.5 第 10 条）；确需固化的单系统操作流程由系统归属方在触点侧发布为 <strong>skill 包</strong>（§4A.5 第 2 条）；通用规则可沉淀为 <strong>Policy 资产</strong>；记忆只存引用 <code>id@version#digest</code>，不另存正文</td>
+<td>人工 / 资产或 skill 包发布流程</td>
+</tr>
+</tbody></table></div>
+<p><strong>属性（已定）</strong>：</p>
+<ul><li><strong>可过期</strong>：按类型设置 TTL / 复核期；到期归档或清理〔待定 Q12：安全 / 合规 + 平台组〕。</li><li><strong>可纠错</strong>：追加更正记录，不就地修改；冲突条目标注并仲裁；错误记忆可追溯到来源任务。</li><li><strong>可审计</strong>：记录来源、写入者、引用与使用记录（哪次任务检索了哪条记忆，写入 Context Manifest）。</li><li><strong>按敏感度分级</strong>：敏感明细不入记忆正文，只存引用 / 摘要；个人偏好与部门 / 全局知识作用域分开。</li></ul>
+<h3 id="sec-3-5">3.5 连接勘察与能力矩阵：零改造五级接入（已定：五级与写默认审批；勘察负责方待定 Q13；字段提议 P13）<a class="anchor" href="#sec-3-5" aria-hidden="true">#</a></h3>
+<p><strong>目的</strong>：对每个舱段 / 系统做零改造勘察，登记"能怎么接、能读什么、能写什么、事件从哪来、归谁"，形成<strong>能力矩阵</strong>，作为态势层与触点的输入。老系统不改代码，也能被中枢感知和指挥。</p>
+<div class="table-wrap"><table>
+<thead><tr>
+<th>级别</th>
+<th>接入方式</th>
+<th>读</th>
+<th>写</th>
+<th>感知</th>
+<th>备注</th>
+</tr></thead><tbody>
+<tr>
+<td>G1</td>
+<td>只读库 / CDC</td>
+<td>只读账号或副本；CDC 捕获变更</td>
+<td>无（写走其他级别）</td>
+<td>CDC / 增量 / 轮询</td>
+<td>首选；不碰生产写路径</td>
+</tr>
+<tr>
+<td>G2</td>
+<td>现有 API</td>
+<td>现有 REST / SOAP / GraphQL 读接口</td>
+<td>现有 API 写接口（默认审批）</td>
+<td>webhook / 轮询</td>
+<td>次选</td>
+</tr>
+<tr>
+<td>G3</td>
+<td>网关代理</td>
+<td>系统前加网关 / 代理做认证映射、审计、限流、协议转换</td>
+<td>经代理转发（默认审批）</td>
+<td>代理 / webhook</td>
+<td>系统不改，网络前置</td>
+</tr>
+<tr>
+<td>G4</td>
+<td>UI 自动化</td>
+<td>浏览器 / 桌面自动化读取</td>
+<td>自动化操作（高风险，默认审批 + 限速 + 人工确认）</td>
+<td>定时巡检 / 变更检测</td>
+<td>无 API、不可改；脆弱，仅兜底，需单独评审</td>
+</tr>
+<tr>
+<td>G5</td>
+<td>中枢出指令、人执行</td>
+<td>生成操作单 / 脚本 / 邮件指令</td>
+<td>由系统 owner 或值班执行并回填回执</td>
+<td>无（人回填）</td>
+<td>最保守兜底；"人在回路执行"</td>
+</tr>
+</tbody></table></div>
+<ul><li><strong>写操作默认审批（已定）</strong>：任何级别下的写操作默认进入审批（§10.4）；只读在请求人权限内可自动；高危 / 不可逆强制双人（§10.5）。</li><li><strong>能力矩阵字段（提议）</strong>：<code>system_id</code>、归属部门、owner、接入级别（G1–G5，可多级并存）、读能力、写能力（副作用等级、审批要求）、事件源（push / CDC / poll / 无）、敏感度 S0–S3、SLA、已知限制、勘察日期与复核日期。</li><li><strong>勘察流程（提议）</strong>：域 owner 提供系统清单与联系人 → 平台组给方法与工具 → 联合访谈与只读探查 → 产出能力矩阵 → 写入注册表 / 态势 → 域 owner 确认。</li><li><strong>负责方</strong>：待定 Q13（建议：平台组出方法与工具 + 域归属部门出系统清单、owner 与权限，联合小组完成；每个舱段目标 1–2 周〔待定〕）。</li><li><strong>持续维护</strong>：新系统 / 新能力登记进注册表与能力矩阵；变更随触点状态与复核日期管理。</li><li><strong>与协议的关系</strong>：G1–G3 由系统触点经 Touchpoint Protocol 实现；系统工具全部 MCP 化，既有 MCP server 经触点 MCP 工具层接入（§4.2.8）；G4 / G5 是兜底接入，不改变协议语义。</li></ul>
+<hr>
+<h2 id="sec-4">4. 协议（已定：语义自定、双向常驻、当前统一 gRPC 双向流、原生优先、北向客户端兼容；MCP 目标绑定 D40；提议：消息集与适配映射 P1/P2）<a class="anchor" href="#sec-4" aria-hidden="true">#</a></h2>
+<h3 id="sec-4-1">4.1 协议栈总览与立场（已定）<a class="anchor" href="#sec-4-1" aria-hidden="true">#</a></h3>
+<div class="table-wrap"><table>
+<thead><tr>
+<th>层</th>
+<th>协议</th>
+<th>形态与职责</th>
+<th>状态</th>
+</tr></thead><tbody>
+<tr>
+<td>北向</td>
+<td>中枢接入协议（暂名 Hub Access Protocol）</td>
+<td>双向：客户端 ↔ 星核；客户端→中枢（意图、上下文、审批决定、用户侧感官输入），中枢→客户端（进度、审批请求、主动告知、感知订阅推送）；A2A 可作为其中一部分；在自定语义之下提供<strong>客户端兼容适配层</strong>（§4.3.1）</td>
+<td>已定（语义自定 + 客户端兼容适配层，D26）；消息集与映射提议 P2</td>
+</tr>
+<tr>
+<td>南向</td>
+<td><strong>Touchpoint Protocol（触点协议）</strong></td>
+<td>语义层：双向常驻通道：星核 ↔ 触点；上行（事件、心跳、能力清单变更、审批请求、回执），下行（意图与命令、订阅 / 取消订阅、触发策略与预算、背压 / 限流、确认）；<strong>同一套语义、两种绑定</strong>：当前绑定 gRPC 双向流（命令、回执、事件全部走 gRPC 双向流，D24）；一等目标绑定 MCP（触点 = MCP server、星核 = MCP client；原语成熟后事件 / 命令与回执 / 三级披露优先经 MCP 原语承载，D40）</td>
+<td>已定（语义自定 + 当前 gRPC 绑定 D24 + MCP 目标绑定 D40）；消息集与 MCP 映射提议 P1</td>
+</tr>
+<tr>
+<td>工具层</td>
+<td>MCP（标准工具接口，当前核 2026-07-28，扩展按能力协商）＋ OpenAPI / gRPC / DB / MQ / CLI / UI 自动化 / 人工指令（G5）适配</td>
+<td>星核自身不加系统级工具；系统工具全部 MCP 化，由触点在本地执行；非 MCP 协议在触点内映射为 MCP 工具；<strong>同一套语义、两种绑定</strong>：当前传输与感知经 Touchpoint Protocol 的 gRPC 绑定，MCP 绑定为目标一等形态（触点 = MCP server、星核 = MCP client），原语成熟后事件、命令与回执、三级披露优先经 MCP 原语承载（§4.2.8、D31、D40）</td>
+<td>已定（D31、D40）</td>
+</tr>
+<tr>
+<td>模型访问</td>
+<td>anspire 网关 API</td>
+<td>星核 / 触点 → 模型</td>
+<td>已定</td>
+</tr>
+</tbody></table></div>
+<ul><li><strong>双向通信与事件触发是中枢的核心，不是扩展</strong>。南向不以「请求 / 响应 + 工具调用」为中心，而以「常驻连接 + 事件流 + 命令流」为中心；工具调用只是下行命令的一种，回执是上行消息的一种。</li><li><strong>语义层自己定义，传输层复用现成</strong>：Touchpoint Protocol 与中枢接入协议的消息语义由本基线定义；南向当前<strong>统一走 gRPC 双向流</strong>（命令 / 回执 / 事件全部经同一条常驻双向流，§4.2.6、D24），同时把 MCP 绑定作为一等目标形态（触点 = MCP server、星核 = MCP client，§4.2.8、D40）；北向经<strong>客户端兼容适配层</strong>（§4.3.1、D26）。</li><li><strong>北向客户端不确定</strong>：无法预知接入方使用什么客户端，因此北向在自定语义之下提供适配层，覆盖 IM 机器人、Web 与桌面端、IDE / CLI、已有内部 agent 平台等形态，并按客户端能力降级（§4.3.1）。</li><li><strong>MCP 的定位（D40）</strong>：MCP 是工具层标准接口（系统工具全部 MCP 化，由触点在本地执行），同时是南向的<strong>一等目标绑定</strong>——把「触点 = MCP server、星核 = MCP client」作为目标形态；MCP 的服务器主动事件、Tasks、渐进式披露落地后，事件、命令与回执、三级披露优先经 MCP 原语承载；不依赖 MCP 路线图的交付时间，首个舱段不等它（§4.2.8、§4A.5）。</li><li><strong>同一套语义、两种绑定</strong>：Touchpoint Protocol 定义语义（消息、状态、游标、回执、PEP、治理）；gRPC 双向流与 MCP 只是两种承载（binding），不是两套语义。当前与首舱段只运行 gRPC 绑定（D24）；MCP 绑定在原语成熟并满足切换触发条件（§12.2 Q22）后整体替换，<strong>不并行运行</strong>，不改变语义，也不改变三块自定 profile（§4.2.5、§4.2.7、§7、§10.5）；映射见 §4.2.3、§4.2.4。</li><li><strong>一个逻辑连接</strong>：事件、命令、回执、心跳走同一条 gRPC 双向流，共用一个连接对象、一套游标与回执；不定义第二条南向传输通道（§4.2.1、§4.2.2）。</li><li><strong>不新造模型访问协议</strong>；模型调用统一经 anspire。</li></ul>
+<h3 id="sec-4-2">4.2 南向：Touchpoint Protocol（触点协议）（已定：语义自定、设计原则与统一 gRPC 双向流当前绑定；目标 MCP 绑定见 D40；提议：消息集与机制 P1）<a class="anchor" href="#sec-4-2" aria-hidden="true">#</a></h3>
+<h4 id="sec-4-2-1">4.2.1 设计原则（已定）<a class="anchor" href="#sec-4-2-1" aria-hidden="true">#</a></h4>
+<ol><li><strong>常驻双向</strong>：触点启动即与星核建立逻辑连接（连接对象），下行可主动推命令 / 策略 / 背压，上行可持续推事件 / 心跳 / 回执；不是一次性 RPC，也不是"工具调用时才连接"。</li><li><strong>事件优先</strong>：事件是感知链路的产物（感知器 → 事件上行 → 漏斗 → 触发策略 → 意图 → 任务），不由工具调用副作用产生；事件触发与工具调用解耦（§9.1）。</li><li><strong>异步</strong>：上下行消息异步；命令可长时执行（回执后置）；星核不阻塞等待单条命令。</li><li><strong>游标与续传</strong>：上行事件带每源单调游标 <code>cursor</code>；连接断开重连后从最后确认（acked）游标续传；游标与未确认队列在触点持久化。</li><li><strong>按源有序、去重</strong>：同一事件源内严格按 <code>cursor</code> 有序；跨源不保证全局序，由星核合并；<code>dedup_key</code> + 去重窗口幂等。</li><li><strong>背压</strong>：星核按消费能力发放信用窗口（gRPC 流控 + 应用层 credit）；触点只在 credit 内发送 <code>Event</code>；触点本地未确认队列有界；星核侧接收缓冲与分发队列有界；超限按 §9.4 处理（暂停、丢弃可重建低优先级、上报 lag）。</li><li><strong>至少一次 + 幂等</strong>：投递 at-least-once；写操作靠 <code>idempotency_key</code> + 触点幂等表防重复副作用（§6.4）。</li><li><strong>一个连接对象、一条流（当前 gRPC 绑定）</strong>：事件、命令、回执、心跳全部走同一条 gRPC 双向流，共用连接身份、协议版本、能力清单版本、游标与回执关联；不定义第二条并行传输或第二套状态；MCP 绑定切换后按 §4.2.3 / §4.2.4 映射承载同一套语义（D40）。</li><li><strong>安全内建</strong>：连接 mTLS + 工作负载身份；下行命令携带请求人令牌与审批凭证；PEP 在触点执行；回执签名（§4.2.7、§10）。</li></ol>
+<h4 id="sec-4-2-2">4.2.2 连接对象与生命周期（提议，P1）<a class="anchor" href="#sec-4-2-2" aria-hidden="true">#</a></h4>
+<p>连接对象字段：<code>connection_id</code>、<code>touchpoint_id</code>、<code>owner_dept</code>、<code>scope</code>（dept-private / shared / platform）、<code>protocol_version</code>、<code>capability_manifest_version</code>、状态、建立时间、最后心跳、每源 <code>acked_cursor</code>、<code>acked_command_seq</code>、背压窗口。</p>
+<div class="table-wrap"><table>
+<thead><tr>
+<th>状态</th>
+<th>进入条件</th>
+<th>星核动作</th>
+<th>触点 / 通道行为</th>
+</tr></thead><tbody>
+<tr>
+<td>registering</td>
+<td>触点启动并请求建连</td>
+<td>校验 mTLS / 工作负载身份、owner、协议版本与能力清单签名</td>
+<td>协商版本、上报能力清单与初始游标</td>
+</tr>
+<tr>
+<td>active</td>
+<td>版本协商成功、能力清单登记、订阅确认</td>
+<td>正常下发命令 / 策略 / 背压；接收事件 / 回执</td>
+<td>心跳、按订阅上行事件</td>
+</tr>
+<tr>
+<td>degraded</td>
+<td>错误率 / lag / 队列水位超阈值</td>
+<td>降级（只读或部分能力）；缩订阅；限流</td>
+<td>继续心跳；上报 lag；丢弃可重建低优先级事件</td>
+</tr>
+<tr>
+<td>disconnected</td>
+<td>心跳超时或通道断开</td>
+<td>能力标不可用；未闭环 Step 对账</td>
+<td>本地有界队列缓存；重连后从 <code>acked_cursor</code> 续传</td>
+</tr>
+<tr>
+<td>draining</td>
+<td>运维下线</td>
+<td>停止新命令，等待在途回执</td>
+<td>上报剩余回执后退出</td>
+</tr>
+<tr>
+<td>retired</td>
+<td>注销</td>
+<td>移除连接；保留游标与幂等记录至保留期</td>
+<td>不再连接</td>
+</tr>
+</tbody></table></div>
+<ul><li><strong>重连</strong>：同一 <code>touchpoint_id</code> + 连接恢复凭证重连；星核返回每源 <code>acked_cursor</code>；触点从该游标续传，重复事件按 <code>dedup_key</code> 丢弃。</li><li><strong>心跳</strong>：触点定时上行 <code>Heartbeat</code>；星核可按需下行 <code>Ping</code>；超时判 <code>disconnected</code>。</li></ul>
+<h4 id="sec-4-2-3">4.2.3 上行消息（触点 → 星核）（提议，P1；字段级 schema 待定）<a class="anchor" href="#sec-4-2-3" aria-hidden="true">#</a></h4>
+<blockquote>
+<p><strong>MCP 映射列说明（D40）</strong>：MCP 映射只在 MCP 目标绑定下生效；当前 gRPC 绑定仍按「关键字段 / 语义」承载。核对基准为 MCP 2026-07-28 规范、官方扩展 Events（<code>io.modelcontextprotocol/events</code>，Beta，SEP-3415 Final）、Tasks（<code>io.modelcontextprotocol/tasks</code>，Beta，SEP-2663 Final）、Skills（<code>io.modelcontextprotocol/skills</code>，Beta，SEP-2640 Final）与官方路线图（2026-08-22 发布、2026-11-27 更新，页面标注 Last updated 2026-11-16；下版规范目标 2027-03-30，声明不承诺）。<strong>已核对</strong> = 官方页面明确；<strong>待观察</strong> = 尚无定论、仅路线图方向或未核对到。</p>
+</blockquote>
+<div class="table-wrap"><table>
+<thead><tr>
+<th>消息</th>
+<th>关键字段</th>
+<th>语义</th>
+<th>MCP 目标绑定映射（核心 2026-07-28 / 官方扩展；核对状态）</th>
+</tr></thead><tbody>
+<tr>
+<td><code>Event</code></td>
+<td><code>event_id</code>、<code>source</code>、<code>schema_id</code> + <code>schema_version</code>、<code>cursor</code>、<code>dedup_key</code>、<code>priority</code>、<code>sensitivity</code>（S0–S3）、<code>occurred_at</code>、<code>payload</code>（脱敏或引用）、<code>trace_id</code></td>
+<td>感知结果；进入 §9.1 漏斗；<code>cursor</code> 按源单调递增；<code>priority</code> 与 <code>sensitivity</code> 决定路由与背压</td>
+<td><strong>Events 扩展</strong>（Beta）：<code>events/list</code> 发现事件类型（<code>inputSchema</code>、<code>payloadSchema</code>、<code>delivery</code>）；<code>events/poll</code>（轮询）/ <code>events/stream</code>（推送流）/ <code>events/subscribe</code>（webhook，HTTPS + Standard Webhooks HMAC + TTL）；事件 <code>{eventId, name, timestamp, data, cursor}</code>；<code>notifications/events/event</code>、<code>notifications/events/heartbeat</code>、<code>notifications/events/terminated</code>。<strong>已核对</strong>；<code>priority</code> / <code>sensitivity</code> / 跨源去重 / 信用背压属自定 profile（§4.2.5）。<strong>待观察</strong>：Events 仍为 Beta；路线图「channels + subscriptions」的最终核心原语形态未定。</td>
+</tr>
+<tr>
+<td><code>Heartbeat</code></td>
+<td><code>connection_id</code>、<code>timestamp</code>、<code>lag</code>、<code>queue_depth</code>、<code>last_cursor_by_source</code>、<code>status</code></td>
+<td>健康、lag 与背压反馈</td>
+<td><strong>部分对应（Events 扩展）</strong>：推送流 <code>events/stream</code> 用 <code>notifications/events/heartbeat</code>（带 cursor、协商 <code>heartbeatMs</code>）保活并推进游标（Beta，<strong>已核对</strong>）；核心 2026-07-28 已移除 <code>ping</code>，<code>subscriptions/listen</code> 无周期心跳、仅在优雅关闭时给结束结果；<code>lag</code> / <code>queue_depth</code> / 背压反馈无对应项，属自定 profile。<strong>待观察</strong>：SEP-3415 Open Question 6 提出 stream liveness 是否上移核心。</td>
+</tr>
+<tr>
+<td><code>CapabilityManifestChanged</code></td>
+<td><code>manifest_version</code>、<code>added / removed / changed</code>、<code>signature</code></td>
+<td>能力 / 工具 / <strong>skill 索引</strong> / 事件源变化；星核刷新运行时注册与态势（§4.2.10）</td>
+<td><strong>组合对应</strong>：<code>server/discover</code> 返回协议版本 / 能力 / 身份（可缓存 <code>ttlMs</code>、<code>cacheScope</code>）；列表变更用 <code>subscriptions/listen</code>（<code>toolsListChanged</code> / <code>promptsListChanged</code> / <code>resourcesListChanged</code> / <code>resourceSubscriptions</code>）→ <code>notifications/*/list_changed</code>；Events 扩展加 <code>eventsListChanged</code> → <code>notifications/events/list_changed</code>；<code>skills/list</code> 可缓存、可按 TTL 刷新。<strong>已核对</strong>；无单一「清单变更」原语，触点 owner / SLA / 敏感度 / skill 绑定版本等字段由 profile 承载。<strong>待观察</strong>：Skills 扩展未规定 <code>list_changed</code> 通知，需轮询 / 按 TTL 刷新。</td>
+</tr>
+<tr>
+<td><code>SkillSummary</code></td>
+<td><code>skill_id</code>、<code>version</code>（请求指定的版本；缺省为当前版本，历史版本按需指定）、<code>summary</code>（适用场景、输入输出、副作用、绑定的 MCP server / 工具集）、<code>digest</code>、<code>touchpoint_signature</code></td>
+<td>回答 <code>DescribeSkill</code>：指定版本的二级摘要（§4.2.10、§4A.5 L2）；历史版本用于审批恢复 / 审计重放（D39）</td>
+<td><strong>Skills 扩展</strong>（Beta）：<code>skills/list</code> 返回 <code>{uri, frontmatter, resources}</code>（<code>resources</code> 为逐文件 <code>uri</code> + <code>sha256</code> + <code>size</code> 的完整清单，或 <code>"dynamic"</code>）；<code>skills/get</code> 按 URI 返回单条 entry（可刷新、可读未列出 skill）；<code>skills/list</code> 带 <code>ttlMs</code> / <code>cacheScope</code>。<strong>已核对</strong>；L2 的适用场景 / 输入输出 / 副作用 / 绑定工具集 / 版本 / 触点签名不是标准字段（可放 <code>frontmatter</code> 扩展字段或 profile）；Skills 以 <code>(server identity, uri)</code> 为身份，无内建历史版本语义（D39 由 profile 承载）。<strong>待观察</strong>：Skills 仍为 Beta、destination not stated；<code>skills/get</code> 缓存字段在 overview 与 SEP 文本间不一致。</td>
+</tr>
+<tr>
+<td><code>SkillDocument</code></td>
+<td><code>skill_id</code>、<code>version</code>（指定版本；历史版本必须显式指定）、<code>content</code>（操作流程全文）、<code>tool_schemas[]</code>、<code>file_digests[]</code>、<code>touchpoint_signature</code></td>
+<td>回答 <code>FetchSkill</code>：指定版本的三级全文与工具 schema（含历史版本，D39）；星核按数据对待、校验摘要与签名，任务级临时使用不持久留存（§4A.5 L3）</td>
+<td><strong>Skills 扩展 + 核心 Resources</strong>：<code>resources/read</code> 按需读取 <code>SKILL.md</code> 与支持文件（<code>skill://</code> URI；禁止预取；校验逐文件 SHA-256 与字节数、frontmatter 与 entry 一致）；<code>resources/directory/read</code> 可选（<code>directoryRead</code>）；工具 schema 由 <code>tools/list</code> 提供。<strong>已核对</strong>；<code>tools/list</code> 是否算 L3 强绑定包、历史版本按 <code>version</code> 拉取、触点签名、<code>expected_digest</code> 属自定 profile（D39）；Skills 明确 digest 只证一致性、不是信任边界，需本基线签名与 allowlist 补强。<strong>待观察</strong>：progressive discovery 尚无规范方法。</td>
+</tr>
+<tr>
+<td><code>ApprovalRequest</code></td>
+<td><code>approval_id</code>、<code>command_id</code>、<code>request_summary</code>、<code>risk</code>、<code>args_digest</code>、<code>expires_at</code></td>
+<td>触点侧 PEP 需要人确认时上行（星核也可在下发前预判并直接挂起）</td>
+<td><strong>MRTR 征询 / Tasks 输入请求</strong>：核心 <code>tools/call</code>（及 <code>resources/read</code>、<code>prompts/get</code>）可返回 <code>resultType:"input_required"</code> + <code>inputRequests{ elicitation/create }</code>（<code>form</code> / <code>url</code>；<code>requestState</code> 须完整性保护），客户端重试并附 <code>inputResponses</code>；长任务用 Tasks：<code>tasks/get</code> 返回 <code>status:"input_required"</code> + <code>inputRequests</code>，客户端经 <code>tasks/update</code> 提交，<code>notifications/tasks</code> 可推完整状态。<strong>已核对</strong>；<code>approval_id</code> / <code>command_id</code> / <code>risk</code> / <code>args_digest</code> / <code>expires_at</code> / 审批票据与对账无对应项，属自定 profile（§4.2.7、§6、§7）；<code>notifications/progress</code> 不是审批原语，且 Tasks 明确不支持 progress / message 通知。<strong>待观察</strong>：agent 身份与委托（DPoP、WIF、ID-JAG、RFC 8693）仍是路线图方向。</td>
+</tr>
+<tr>
+<td><code>Receipt</code></td>
+<td><code>receipt_id</code>、<code>command_id</code>、<code>task_id</code>、<code>run_id</code>、<code>step_id</code>、<code>idempotency_key</code>、<code>decision</code>（<code>allowed / denied / needs_approval</code>）、<code>policy_version</code>、<code>args_digest</code>、<code>result_digest</code>、<code>side_effect</code>、<code>outcome</code>（<code>succeeded / failed / unknown</code>）、<code>started_at</code>、<code>finished_at</code>、<code>touchpoint_signature</code></td>
+<td>命令执行结果；对账依据（§6.5）</td>
+<td><strong>部分对应</strong>：同步 <code>tools/call</code> → <code>CallToolResult</code>（<code>content</code> / <code>structuredContent</code> / <code>isError</code>）；长任务 <code>resultType:"task"</code> → <code>tasks/get</code> 返回 <code>completed</code> + <code>result</code> 或 <code>failed</code> + <code>error</code>，<code>notifications/tasks</code> 可推完整任务状态；<code>tasks/cancel</code> 协作式、只保证 ack。<strong>已核对</strong>；回执签名、<code>policy_version</code>、<code>args_digest</code> / <code>result_digest</code>、<code>idempotency_key</code>、<code>outcome:"unknown"</code> 与对账属自定 profile（§4.2.7、§6），不随 MCP 变化。<strong>待观察</strong>：路线图「Tool result shape」对 <code>tools/call</code> 返回形状的重设计。</td>
+</tr>
+<tr>
+<td><code>Ack</code></td>
+<td><code>acked_event_seq</code> / <code>acked_cursor</code>（可批量）</td>
+<td>确认收到下行消息（与 <code>Receipt</code> 分离：Ack 表示收到，Receipt 表示执行结果）</td>
+<td><strong>部分对应</strong>：Events 无独立 ack RPC——客户端持久化最新 <code>cursor</code>，下次 <code>events/poll</code> / 重连 <code>events/stream</code> / 刷新 <code>events/subscribe</code> 时回传；<code>subscriptions/listen</code> 首帧 <code>notifications/subscriptions/acknowledged</code>；<code>tasks/update</code> 以空结果确认；<code>notifications/events/heartbeat</code> 推进游标。<strong>已核对</strong>；持久 <code>acked_cursor</code> 水位、去重窗口、批量确认属自定 profile（§4.2.5）。<strong>待观察</strong>：Events 跨重连 / 跨订阅的确认语义是否足够承载基线水位。</td>
+</tr>
+</tbody></table></div>
+<h4 id="sec-4-2-4">4.2.4 下行消息（星核 → 触点）（提议，P1；字段级 schema 待定）<a class="anchor" href="#sec-4-2-4" aria-hidden="true">#</a></h4>
+<blockquote>
+<p>MCP 映射列口径与 §4.2.3 表前说明相同：只在 MCP 目标绑定下生效；<strong>已核对</strong> = 官方页面明确；<strong>待观察</strong> = 尚无定论、仅路线图方向或未核对到。</p>
+</blockquote>
+<div class="table-wrap"><table>
+<thead><tr>
+<th>消息</th>
+<th>关键字段</th>
+<th>语义</th>
+<th>MCP 目标绑定映射（核心 2026-07-28 / 官方扩展；核对状态）</th>
+</tr></thead><tbody>
+<tr>
+<td><code>Command</code></td>
+<td><code>command_id</code>、<code>command_seq</code>、<code>intent_id</code>、<code>task_id</code>、<code>run_id</code>、<code>step_id</code>、<code>action</code>（<code>tool_call</code> / <code>read</code> / <code>write</code> / <code>reconcile</code> / <code>replay</code> / <code>cancel</code> / 其他）、<code>params</code>、<code>idempotency_key</code>、请求人令牌（<code>sub</code> = 请求人、<code>act</code> = 星核、<code>dept_id</code>、<code>scope</code>、受众 = 本触点）、<code>approval_credential</code>（可选）、<code>deadline</code>、<code>trace_id</code></td>
+<td><strong>工具调用只是 <code>Command</code> 的 <code>action = tool_call</code> 一种</strong>；写操作必带幂等键；缺权限 / 缺审批由 PEP 拒绝（§4.2.7）</td>
+<td><strong><code>tools/call</code> 或 Tasks 扩展</strong>：同步工具执行走 <code>tools/call</code>（<code>name</code> / <code>arguments</code> / <code>_meta</code>）；长任务由 server 决定返回 <code>CreateTaskResult</code>（<code>resultType:"task"</code> + <code>taskId</code>、<code>status</code>、<code>ttlMs</code>、<code>pollIntervalMs</code>），随后 <code>tasks/get</code> / <code>tasks/update</code> / <code>tasks/cancel</code>；支持 MRTR 在创建任务前同步征询。<strong>已核对</strong>；<code>Command</code> 的 <code>action</code> 分类、请求人令牌、<code>approval_credential</code>、<code>idempotency_key</code>、<code>command_seq</code>、<code>deadline</code>、<code>reconcile</code> / <code>replay</code> 无对应标准字段（MCP authorization 与路线图 agent 身份 / 委托是相邻机制，不等价）→ 自定 profile（§4.2.7、§7）。<strong>待观察</strong>：Tasks 仍为 Beta、拟并入核心，方法名与能力声明可能演进。</td>
+</tr>
+<tr>
+<td><code>DescribeSkill</code></td>
+<td><code>skill_id</code>、<code>version</code>（可选；缺省当前版本，历史版本按需指定）、<code>trace_id</code></td>
+<td>拉取指定版本的二级摘要（适用场景、输入输出、副作用、绑定的 MCP server / 工具集）；选中候选后加载（§4A.5 L2）；审批恢复 / 审计重放可指定历史版本（D39）</td>
+<td><strong>Skills 扩展</strong>：<code>skills/get</code>（按 URI 取 entry、刷新、读取未列出 skill）与 <code>skills/list</code>（枚举目录）；entry = <code>frontmatter</code>（全部 YAML，含 <code>name</code> / <code>description</code> 与作者自定义字段）+ <code>resources</code> 清单（<code>uri</code> / SHA-256 / size）。<strong>已核对</strong>；适用场景 / 输入输出 / 副作用 / 绑定工具集 / 版本 / 触点签名为本基线 L2 字段，无标准对应（可放 <code>frontmatter</code> 扩展字段或 profile）。<strong>待观察</strong>：路线图 progressive discovery 仍在「starting」/ 实验性阶段，尚无方法；是否提供独立摘要原语未定。</td>
+</tr>
+<tr>
+<td><code>FetchSkill</code></td>
+<td><code>skill_id</code>、<code>version</code>（缺省当前版本；历史版本必须显式指定版本号）、<code>expected_digest</code>（可选）、<code>trace_id</code></td>
+<td>拉取指定版本的三级全文与工具 schema（含逐文件摘要与签名）；真正执行前加载（§4A.5 L3）；审批恢复时按审批票据绑定的版本重新拉取并校验（§6.3、D39）；星核临时使用，不持久留存</td>
+<td><strong>Skills 扩展 + Resources</strong>：<code>resources/read</code> 按需读取 <code>SKILL.md</code> 与支持文件（<code>skill://</code>；禁止预取；逐文件校验 SHA-256 与字节数、frontmatter 与 entry 一致）；<code>skills/get</code> 刷新 entry；可选 <code>resources/directory/read</code>；工具 schema 由 <code>tools/list</code> 提供。<strong>已核对</strong>；历史版本按 <code>version</code> 拉取（D39）、触点签名、<code>expected_digest</code> 为自定 profile；Skills 以 <code>(server, uri)</code> + manifest digest 为身份，无内建历史版本；规范明确 digest 只是同源一致性、不是信任边界。<strong>待观察</strong>：Skills 仍为 Beta、destination not stated。</td>
+</tr>
+<tr>
+<td><code>Subscribe</code> / <code>Unsubscribe</code></td>
+<td><code>subscription_id</code>、<code>source</code>、过滤条件、<code>cursor_start</code>、<code>priority</code>、<code>quota</code></td>
+<td>订阅 / 取消订阅事件源；星核按 Trigger Policy 与配额下发</td>
+<td><strong>Events 扩展 + 核心订阅</strong>：任意上游事件用 <code>events/list</code> 发现，<code>events/poll</code> / <code>events/stream</code> / <code>events/subscribe</code> 订阅（<code>name</code> + <code>arguments</code> + <code>cursor</code>）；取消：<code>events/unsubscribe</code>（webhook）/ 取消 <code>events/stream</code>（关闭连接或 <code>notifications/cancelled</code>）/ 停止 <code>events/poll</code>。核心 <code>subscriptions/listen</code> 只订阅 <code>toolsListChanged</code> / <code>promptsListChanged</code> / <code>resourcesListChanged</code> / <code>resourceSubscriptions</code>（扩展可加 <code>eventsListChanged</code>、<code>taskIds</code>），取消用关闭流或 <code>notifications/cancelled</code>。<strong>已核对</strong>；<code>priority</code> / <code>quota</code> / 本基线 <code>subscription_id</code> 持久身份与跨源游标属 profile。<strong>待观察</strong>：<code>events/subscribe</code> 重订阅 / 刷新与跨重启恢复依赖 TTL 与上游持久化。</td>
+</tr>
+<tr>
+<td><code>TriggerPolicy</code> / <code>BudgetUpdate</code></td>
+<td><code>policy_version</code>、触发条件、<code>budget</code>（tokens / cost / wall_time / wakeups）、<code>effective_at</code></td>
+<td>把触发策略与预算下发到触点，供本地 L1 / L2 预筛与背压使用（§9.2、§9.3）</td>
+<td><strong>部分对应</strong>：Events 的 <code>inputSchema</code> / <code>arguments</code> 可表达行内过滤（如 <code>severity=P1</code>、<code>service=X</code>、<code>deduplicate_window_seconds</code>，SEP-3415 示例），但不含触发策略、唤醒配额、tokens / cost / wall_time 预算；这些属本基线漏斗与治理语义（§9.2、§9.3），MCP 无对应项 → 自定 profile。<strong>待观察</strong>：路线图 agentic messaging 的 composition review 是否统一事件过滤与触发策略未定。</td>
+</tr>
+<tr>
+<td><code>Backpressure</code> / <code>RateLimit</code></td>
+<td>窗口、最大速率、队列上限、信用额度、<code>retry_after</code>、动作（<code>slow / drop_low_priority / pause</code>）</td>
+<td>星核 → 触点的背压与限流信号（§9.4）</td>
+<td><strong>MCP 路线图无对应项</strong>：核心 2026-07-28 未定义应用层信用背压 / 限流原语；Events 扩展只有 <code>nextPollMs</code>（轮询节流建议）、订阅数限制（<code>ResourceExhausted</code>）与 webhook TTL，不等于本基线 <code>credit</code> 窗口与队列水位反馈 → 归入自定 profile「投递保证」（§4.2.5），不随 MCP 变化。<strong>已核对</strong>。</td>
+</tr>
+<tr>
+<td><code>ApprovalDecision</code></td>
+<td><code>approval_id</code>、<code>decision</code>（approved / rejected）、审批人、审批票据、<code>args_digest</code></td>
+<td>对上行 <code>ApprovalRequest</code> 的答复；或星核侧审批完成后随新 <code>Command</code> 携带审批凭证</td>
+<td><strong>MRTR / Tasks 输入响应</strong>：对 <code>input_required</code> 的 <code>inputRequests</code>，核心由客户端重试原请求并附 <code>inputResponses</code>（<code>elicitation/create</code> 结果 <code>accept</code> / <code>decline</code> / <code>cancel</code>，并回传 <code>requestState</code>）；Tasks 由 <code>tasks/update</code> 提交 <code>inputResponses</code>。<strong>已核对</strong>；审批票据、审批人身份与 <code>args_digest</code> 绑定、双人复核、审批不可由模型代签均为本基线 profile（§7、§10.4、§10.5）；MCP elicitation 只解决「向用户要输入」，不解决本基线审批语义。<strong>待观察</strong>：agent 身份与委托（DPoP、WIF、ID-JAG、RFC 8693）仍是路线图方向。</td>
+</tr>
+<tr>
+<td><code>Ack</code> / <code>Ping</code></td>
+<td><code>acked_cursor</code>、<code>acked_event_seq</code>、<code>server_time</code></td>
+<td>确认上行事件（推进游标水位与清理）并保活</td>
+<td><strong>部分对应</strong>：<code>subscriptions/listen</code> 首帧 <code>notifications/subscriptions/acknowledged</code>；Events 扩展用 cursor 回传与 <code>notifications/events/heartbeat</code> 保活（push 流）；<code>tasks/update</code> 空结果确认；核心 2026-07-28 已移除 <code>ping</code>，服务端无通用 <code>Ping</code>。<strong>已核对</strong>；<code>acked_cursor</code> 水位持久化、<code>server_time</code>、保活超时判定属自定 profile（§4.2.5）。<strong>待观察</strong>：stream liveness 是否上移核心（SEP-3415 Open Question 6）。</td>
+</tr>
+<tr>
+<td><code>Cancel</code></td>
+<td>目标 <code>command_id</code> / <code>task_id</code>、原因</td>
+<td>取消长任务 / 命令；最终以回执与对账为准</td>
+<td><strong>Tasks + 核心取消</strong>：任务取消 <code>tasks/cancel</code>（协作式，只保证 ack；可能仍到达非 <code>cancelled</code> 终态）；请求 / 流取消用 <code>notifications/cancelled</code> 或关闭流（<code>subscriptions/listen</code> / <code>events/stream</code>）；<code>events/unsubscribe</code> 终止 webhook。<strong>已核对</strong>；取消与 <code>Command</code> / 回执 / 对账的绑定（最终以 <code>Receipt</code> 与 §6.5 对账为准）为自定 profile。<strong>待观察</strong>：<code>tasks/cancel</code> 协作式语义不提供强取消保证，是否演进未定。</td>
+</tr>
+</tbody></table></div>
+<h4 id="sec-4-2-5">4.2.5 游标、有序、去重、续传、背压与确认（已定原则；算法提议 P1；<strong>投递保证为自定 profile，不随 MCP 变化，D40</strong>）<a class="anchor" href="#sec-4-2-5" aria-hidden="true">#</a></h4>
+<blockquote>
+<p><strong>MCP 边界（D40，自定 profile）</strong>：本节的投递保证——游标续传、按源有序、去重、持久 ack 水位、重放窗口与信用背压——属于「<strong>MCP 路线图无对应项，自定为 MCP 之上的 profile</strong>」，在任何绑定下由本节定义，不随 MCP 变化。核对：Events 扩展（Beta，SEP-3415）已提供部分机制——opaque <code>cursor</code>、<code>eventId</code> 去重（限同一订阅）、同订阅内 poll / push 有序（webhook 为 best-effort，按 <code>timestamp</code> 排序）、可选重放与 <code>truncated</code> 缺口标记、push 流 <code>notifications/events/heartbeat</code>；但<strong>不提供</strong>信用背压、跨源合并、持久 ack 水位、重放窗口 / 容量与命令顺序；这些仍按本节由本基线补齐。</p>
+</blockquote>
+<ul><li><strong>游标</strong>：每 <code>(touchpoint_id, source)</code> 一条单调递增 <code>cursor</code>；星核持久化 <code>acked_cursor</code> 水位；触点持久化未确认事件队列；重连后在同一 gRPC 流上从此水位续传。</li><li><strong>有序</strong>：单源内严格有序（同一 gRPC 流按 <code>cursor</code> 顺序发送）；跨源由星核按优先级 / 时间 / 触发策略合并；命令按 <code>command_seq</code> 排序，乱序到达则拒绝或缓冲（〔待定：架构组〕）。</li><li><strong>去重</strong>：<code>dedup_key = H(source, entity_id, version 或 event_id)</code>；星核保留去重窗口〔待填：平台组〕；触点幂等表按 <code>idempotency_key</code> 防重复执行（§6.4）。</li><li><strong>投递语义</strong>：at-least-once；允许重复事件，不允许丢失已 Ack 事件；状态以星核 <code>acked_cursor</code> 为准。</li><li><strong>背压</strong>：信用 / 窗口（星核按消费能力通过 <code>Backpressure</code> / <code>RateLimit</code> 下发 credit，gRPC / HTTP/2 流控兜底）+ 水位；触点本地未确认队列有界；星核侧接收缓冲、事件日志与分发队列有界；星核按来源限流；超限按 §9.4 处理（暂停 / 丢弃低优先级 / 上报 lag / 熔断）。</li><li><strong>确认两段</strong>：<code>Ack</code>（收到）与 <code>Receipt</code>（执行结果）分离；<code>Ack</code> 驱动游标与清理，<code>Receipt</code> 驱动任务状态与对账。</li><li><strong>重放</strong>：触点按 <code>(source, cursor)</code> 持久化事件并可按游标范围重放（星核以下行 <code>Command</code> 的 <code>action = replay</code> 请求，保留期 / 容量〔待填：平台组〕）；星核收到事件后也写入自身事件日志，供内部多消费者重放（§4.2.6）；重放复用 <code>cursor</code> 与 <code>dedup_key</code>，幂等消费；星核不依赖"恰好一次"。</li></ul>
+<h4 id="sec-4-2-6">4.2.6 物理传输：统一 gRPC 双向流（已定，D24；实现细节提议 P1；<strong>当前绑定</strong>，不随 MCP 目标绑定改变）<a class="anchor" href="#sec-4-2-6" aria-hidden="true">#</a></h4>
+<blockquote>
+<p><strong>与 MCP 绑定的关系（D40）</strong>：本节定义的是<strong>当前绑定与首舱段唯一在线的传输</strong>——南向现在只运行 gRPC 双向流（D24）；MCP 绑定（触点 = MCP server、星核 = MCP client，§4.2.8）是同一套语义的目标绑定，待 MCP 原语成熟并满足 §12.2 Q22 触发条件后<strong>整体切换</strong>，不并行运行第二套在线传输，不改变协议语义与三块 profile。</p>
+</blockquote>
+<p><strong>决定</strong>：南向当前只有一种传输——<strong>gRPC 双向流</strong>。命令、回执、事件、心跳、审批、订阅 / 取消订阅、触发策略与预算、背压 / 限流、确认全部走同一条常驻 gRPC 双向流；<strong>不设第二套传输，也不引入外部消息中间件</strong>。</p>
+<p><strong>理由</strong>：</p>
+<ul><li><strong>低延迟、强类型、点对点可靠</strong>：gRPC 双向流提供 HTTP/2 多路复用、mTLS、内建流控、protobuf 强类型与 Go 一等支持；命令、回执与事件共用一条流，命令低延迟直达，事件流式上行。</li><li><strong>与连接对象和请求人令牌绑定</strong>：每条流对应一个连接对象（<code>connection_id</code> + mTLS 工作负载身份），下行 <code>Command</code> 携带请求人令牌与审批凭证；传输身份、权限与审计天然对齐。</li><li><strong>单流按源有序</strong>：同一 <code>(touchpoint_id, source)</code> 的事件在同一流内按 <code>cursor</code> 单调发送；<code>Ack</code> / <code>acked_cursor</code>、断线续传、去重只有一套语义，不会出现跨传输的位点 / 顺序 / 背压分裂。</li><li><strong>运维面只维护一种传输</strong>：不再为此运维一套消息中间件；代价是削峰、重放与多消费者由协议自身和星核承担（见下）。</li></ul>
+<p><strong>协议自承载能力（削峰、重放、多消费者由协议与星核承担，不依赖外部消息中间件）</strong>：</p>
+<ol><li><strong>削峰（峰值缓冲）</strong>：<ul><li><strong>信用背压</strong>：星核按消费能力通过 <code>Backpressure</code> / <code>RateLimit</code> 下发 credit 窗口（可发送事件数 / 字节），触点只在 credit 内上行 <code>Event</code>；gRPC / HTTP/2 流控作为传输层兜底。</li><li><strong>触点本地未确认队列</strong>：按 <code>(source, priority)</code> 分级、有界、持久化；credit 用尽时留在本地；队列满时合并或丢弃可重建的低优先级事件，保留高优先级并上报 <code>lag</code> / <code>queue_depth</code>（§9.4）。</li><li><strong>星核侧接收缓冲与分发队列</strong>：每连接 / 每来源有界；消费变慢 → 减少 credit → 反压回触点，不把压力放进无界内存。</li></ul></li><li><strong>重放（游标重放）</strong>：<ul><li><strong>触点事件日志</strong>：触点按 <code>(source, cursor)</code> 持久化已产生事件至保留期 / 容量上限〔待填：平台组〕；星核以下行 <code>Command</code>（<code>action = replay</code>，携带 <code>source</code> / <code>from_cursor</code> / <code>to_cursor</code>）请求重放；<code>Ack</code> 之后仍保留一段重放窗口。</li><li><strong>星核事件日志</strong>：星核收到事件后按 <code>(source, cursor)</code> 持久化（保留期〔待填：平台组 + 安全〕）；离线回放、评测重算、审计追溯从星核日志读取，不回压触点。</li><li><strong>幂等重放</strong>：重放与实时流复用同一 <code>cursor</code> 与 <code>dedup_key</code>，星核按去重窗口丢弃重复；重放不推进（或按 P1 单独维护）<code>acked_cursor</code> 水位。</li></ul></li><li><strong>多消费者（漏斗、审计、离线回放）</strong>：<ul><li>触点的唯一订阅者是星核（单收件人）；星核收到事件后写入事件日志，再由<strong>星核侧分发器</strong>按消费者游标 fan-out：<ul><li><code>consumer_situation</code>：更新态势层（§3.3）；</li><li><code>consumer_funnel</code>：执行 L0–L3 漏斗与 Trigger Policy（§9.1）；</li><li><code>consumer_audit</code>：按审计要求落库 / 转发 SIEM（§11.3）；</li><li><code>consumer_replay</code>：离线回放、评测与回归（按保留期读取历史日志）。</li></ul></li><li>每个消费者独立维护 <code>consumer_cursor</code>，互不阻塞；分发为 at-least-once + 幂等；单个消费者滞后不影响其他消费者，也不直接改变触点的 credit（除非整体积压触发限流）。</li><li>新增消费者只是新增星核侧消费者与游标，不需要触点增加连接或订阅。</li></ul></li><li><strong>高吞吐源在触点侧先处理</strong>：日志、高频指标等事件量特别大的源，不得原样灌入星核；触点在本地先聚合、过滤、降采样或批量，只上行业务需要的事件 / 摘要（规则见 §9.1，事件量预估与触点侧处理能力写入能力清单）。</li></ol>
+<p><strong>容量与实现（提议 P1）</strong>：单条 gRPC 流达到吞吐上限时，可在同一连接对象下开多条同构 gRPC 流（按 <code>source</code> 分片，仍属同一 <code>connection_id</code>、同一游标与回执体系），或对高吞吐触点独立建连；不引入第二类传输。credit、队列上限、事件日志容量 / 保留期数值见 §12.1。</p>
+<h4 id="sec-4-2-7">4.2.7 请求人上下文、PEP 与回执安全（已定原则；<strong>签名回执与对账为自定 profile，不随 MCP 变化，D40</strong>）<a class="anchor" href="#sec-4-2-7" aria-hidden="true">#</a></h4>
+<blockquote>
+<p><strong>MCP 边界（D40，自定 profile）</strong>：请求人上下文、PEP、审批票据与 <code>args_digest</code> 绑定、签名回执与对账属于「<strong>MCP 路线图无对应项，自定为 MCP 之上的 profile</strong>」，在任何绑定下由本节与 §6 定义，不随 MCP 变化。MCP 有 OAuth 授权框架、MRTR 征询（<code>elicitation/create</code>）与 Tasks 的输入 / 结果形状，路线图也把 agent 身份与委托（DPoP、WIF、ID-JAG、RFC 8693）列为优先方向，但这些均不提供本节的 <code>sub</code> / <code>act</code> 请求人上下文、分级指挥、PEP 本地复核、签名回执与对账；<code>tools/call</code> / Tasks 的返回不替代 <code>Receipt</code>。</p>
+</blockquote>
+<ul><li>下行 <code>Command</code> 令牌：<code>sub</code> = 请求人、<code>act</code> = 星核、<code>dept_id</code>、<code>scope</code> = 请求人权限子集、受众 = 目标触点、短 TTL、逐任务签发；随消息带请求人上下文与敏感度上限；<strong>不得把请求人 / 部门 / 权限作为模型可编造的参数直接信任</strong>。</li><li>共享触点按 <code>(dept_id, principal)</code> 查授权表与凭证映射，禁止跨部门复用凭证；无请求人上下文或令牌校验失败 fail-closed 并审计。</li><li>PEP 在触点本地：验令牌、限流、数据分类检查、脱敏、审批要求检查、参数校验；<code>needs_approval</code> 返回审批票据，星核把 TaskRun 置 <code>waiting_approval</code>（§6.3），批准后携带审批凭证重发 <code>Command</code>，触点校验票据与 <code>args_digest</code> 一致才执行。</li><li><code>denied</code> 与 <code>failed</code> 都算 <code>Receipt</code>；无回执 / 超时 / 签名不合法进入 <code>reconciling</code>（§6.5），不得当成成功或失败。</li><li>触点对 <code>Receipt</code> 签名；星核验证签名、<code>args_digest</code>、<code>result_digest</code> 与任务绑定关系。</li></ul>
+<h4 id="sec-4-2-8">4.2.8 MCP 的定位：工具层标准接口 + 南向一等目标绑定（已定，D31、D40）<a class="anchor" href="#sec-4-2-8" aria-hidden="true">#</a></h4>
+<p><strong>立场（2026-12-25 调整，D40）</strong>：</p>
+<ul><li><strong>MCP 是工具层标准接口</strong>：星核自身不加任何系统级工具，要用的工具全部 MCP 化；MCP 承担工具描述、参数 schema、调用与返回，并在目标形态下承载事件、命令与回执、三级披露。</li><li><strong>南向当前实现是 gRPC 双向流</strong>：当前与首舱段仍走 Touchpoint Protocol 的 gRPC 双向流（D24、D25），不依赖 MCP 路线图的交付时间，首个舱段不等它。</li><li><strong>同时把「触点 = MCP server、星核 = MCP client」作为一等目标形态</strong>：MCP 的服务器主动事件、Tasks、渐进式披露落地后，事件、命令与回执、三级披露<strong>优先经 MCP 原语承载</strong>。</li><li><strong>同一套自定语义、两种绑定（gRPC 双向流 / MCP），不是两套语义</strong>：Touchpoint Protocol 定义消息、状态、游标、回执、PEP 与治理语义；gRPC 与 MCP 只是承载（binding），逐条映射见 §4.2.3、§4.2.4。任一时刻只有一个绑定在线——当前 / 首舱段是 gRPC；MCP 绑定在原语成熟并满足切换触发条件（§12.2 Q22）后整体替换，不并行运行。</li><li><strong>不依赖 MCP 路线图的交付时间</strong>：路线图自己声明反映当前思路而非承诺；下一版规范目标 2027-03-30（2026-08-22 发布、2026-11-27 更新），不在关键路径上。</li></ul>
+<p><strong>已核对的官方现状（2026-12-25 核对）</strong>：</p>
+<div class="table-wrap"><table>
+<thead><tr>
+<th>能力</th>
+<th>官方状态与可用原语</th>
+<th>对目标绑定的意义</th>
+<th>成熟度 / 待观察</th>
+</tr></thead><tbody>
+<tr>
+<td>核心 2026-07-28</td>
+<td>无状态核心：<code>server/discover</code>；<code>tools/list</code> / <code>tools/call</code>；<code>resources/read</code>；<code>subscriptions/listen</code>（tools / prompts / resources 列表与资源更新）；MRTR <code>resultType:"input_required"</code> + <code>elicitation/create</code>（form / url）；<code>notifications/progress</code>；移除 <code>initialize</code> / 会话 / <code>ping</code> / SSE 续传</td>
+<td>承接工具调用、资源读取、征询与基础订阅</td>
+<td>已发布稳定规范（2026-07-28）</td>
+</tr>
+<tr>
+<td>扩展框架</td>
+<td><code>io.modelcontextprotocol/*</code> 官方扩展，<code>_meta</code> 的 <code>clientCapabilities</code> 与 <code>server/discover</code> 协商，显式 opt-in；Experimental → Beta → Stable 或并入核心</td>
+<td>目标绑定的扩展能力按协商启用，不默认假设对端支持</td>
+<td>已正式化（2026-07-28 起）；扩展生态早期</td>
+</tr>
+<tr>
+<td>Events（服务器主动事件）</td>
+<td>官方扩展 <code>io.modelcontextprotocol/events</code>，Beta，SEP-3415 Final；需 2026-07-28+：<code>events/list</code>、<code>events/poll</code>、<code>events/stream</code>、<code>events/subscribe</code>（webhook，HTTPS + Standard Webhooks HMAC + TTL）、<code>events/unsubscribe</code>、<code>notifications/events/*</code>（event / heartbeat / terminated / list_changed）；事件 <code>{eventId, name, timestamp, data, cursor}</code>；opaque cursor、<code>eventId</code> 去重、可选重放、<code>truncated</code></td>
+<td>对应目标绑定下的 <code>Event</code>、<code>Subscribe</code> / <code>Unsubscribe</code>、推送流保活；路线图称 channels + subscriptions（含 webhook）</td>
+<td>已是 Beta 扩展；路线图继续做 composition review 与融入核心；客户端矩阵显示支持仍稀疏；<strong>待观察</strong></td>
+</tr>
+<tr>
+<td>Tasks（长时命令与回执）</td>
+<td>官方扩展 <code>io.modelcontextprotocol/tasks</code>，Beta（destination: Core，拟并入核心），SEP-2663 Final：<code>tools/call</code> 返回 <code>resultType:"task"</code>（<code>CreateTaskResult</code>），<code>tasks/get</code>、<code>tasks/update</code>、<code>tasks/cancel</code>；<code>notifications/tasks</code> 经 <code>subscriptions/listen</code>（<code>taskIds</code>）；状态 <code>working / input_required / completed / failed / cancelled</code>；<code>inputRequests</code> / <code>inputResponses</code>；取消协作式</td>
+<td>对应目标绑定下的长时 <code>Command</code> / <code>Receipt</code> / 审批输入 / <code>Cancel</code>；同步工具调用走 <code>tools/call</code></td>
+<td>已是 Beta 扩展，路线图继续推进并入核心；<strong>待观察</strong></td>
+</tr>
+<tr>
+<td>Skills（三级披露 / skill 包）</td>
+<td>官方扩展 <code>io.modelcontextprotocol/skills</code>，Beta，SEP-2640 Final：<code>skills/list</code>、<code>skills/get</code>、<code>resources/read</code>（<code>skill://</code> + 支持文件）、可选 <code>resources/directory/read</code>；entry = <code>frontmatter</code>（原样 YAML）+ <code>resources[]</code>（SHA-256 + size 的完整清单，或 <code>"dynamic"</code>）；按需读取、禁止预取；<code>ttlMs</code> / <code>cacheScope</code> 缓存</td>
+<td>对应目标绑定下的 L1 / L2 / L3：<code>skills/list</code> / <code>skills/get</code> 对应索引与摘要，<code>resources/read</code> 对应全文与支持文件</td>
+<td>已是 Beta 扩展，无内建版本 / 历史版本 / 触点签名；<strong>待观察</strong></td>
+</tr>
+<tr>
+<td>渐进式披露（progressive discovery）</td>
+<td>路线图（2026-11-27 更新）列为优先方向：「starting a dedicated effort … define what an experimental server-side discovery mechanism would look like」；尚无规范方法</td>
+<td>对应三级披露的 L1 / L2 按需发现；目前由 Skills 扩展 + 本基线 <code>DescribeSkill</code> / <code>FetchSkill</code> 语义承载</td>
+<td>仅路线图方向，<strong>待观察</strong></td>
+</tr>
+<tr>
+<td>Agent 身份与委托</td>
+<td>路线图优先方向：DPoP、Workload Identity Federation（SEP-1933）、ID-JAG、RFC 8693 token exchange；核心已有 OAuth 2.1 加固</td>
+<td>与指挥权相邻（身份 / 授权），但不提供本基线的请求人上下文 + PEP + 分级指挥 + 急停 / 手动接管</td>
+<td>路线图方向，<strong>待观察</strong></td>
+</tr>
+<tr>
+<td>Agentic messaging 组合性</td>
+<td>路线图 Tasks &amp; Events WG 做 composition review（Tasks、<code>subscriptions/listen</code>、progress 的生命周期 / 取消 / 错误面统一）；非新方法名</td>
+<td>影响 <code>Event</code> / <code>Receipt</code> / 心跳映射的长期稳定性</td>
+<td>仅路线图方向，<strong>待观察</strong></td>
+</tr>
+</tbody></table></div>
+<p><strong>目标绑定映射总览</strong>：事件 → Events 扩展（<code>events/poll</code> / <code>events/stream</code> / <code>events/subscribe</code>）；命令与回执 → 同步 <code>tools/call</code>、长时 Tasks（<code>tasks/get</code> / <code>tasks/update</code> / <code>tasks/cancel</code>）；三级披露 → <code>skills/list</code> / <code>skills/get</code> + <code>resources/read</code> + <code>tools/list</code>；审批请求 / 决定 → MRTR <code>elicitation/create</code> + <code>inputResponses</code>，或 Tasks <code>input_required</code> + <code>tasks/update</code>；心跳 → Events push 流 <code>notifications/events/heartbeat</code>（Beta，待观察是否上移核心）；能力发现 → <code>server/discover</code> + <code>subscriptions/listen</code> 的 list_changed 族。逐条映射与「待观察」标注见 §4.2.3、§4.2.4。</p>
+<p><strong>三块 MCP 路线图无对应项，自定为 MCP 之上的 profile（任何绑定下都由本基线定义，不随 MCP 变化）</strong>：</p>
+<div class="table-wrap"><table>
+<thead><tr>
+<th>profile 块</th>
+<th>内容</th>
+<th>章节</th>
+<th>MCP 对照</th>
+<th>不变性</th>
+</tr></thead><tbody>
+<tr>
+<td>投递保证</td>
+<td>每源单调游标、持久 <code>acked_cursor</code>、按源有序、<code>dedup_key</code> 去重、信用背压、重放窗口与多消费者</td>
+<td>§4.2.5、§4.2.6</td>
+<td><strong>MCP 路线图无对应项（整体）</strong>；Events 扩展 Beta 已提供部分原语（opaque cursor、<code>eventId</code> 去重、订阅内顺序、可选重放 / <code>truncated</code>、push heartbeat），但无信用背压、无持久 ack 水位、无跨源合并、重放按事件类型可选</td>
+<td>在任何绑定下由本基线定义，不随 MCP 变化；MCP 绑定只复用其原语并补齐差额</td>
+</tr>
+<tr>
+<td>签名回执与对账</td>
+<td>回执签名、<code>policy_version</code>、<code>args_digest</code> / <code>result_digest</code>、<code>idempotency_key</code> 绑定、<code>outcome:"unknown"</code> 与 §6.5 对账 / 补偿</td>
+<td>§4.2.7、§6</td>
+<td><strong>MCP 路线图无对应项</strong>；MCP 仅有 <code>CallToolResult</code> 与 Tasks 终态 <code>result</code> / <code>error</code>，无签名、幂等键、审批票据绑定与对账协议</td>
+<td>同上</td>
+</tr>
+<tr>
+<td>指挥权</td>
+<td>请求人上下文（<code>sub</code> / <code>act</code>）、PEP 本地复核、分级指挥、数据敏感度、审批票据、双人复核、急停与手动接管</td>
+<td>§7、§10.5</td>
+<td><strong>MCP 路线图无对应项</strong>；MCP 有 OAuth 授权框架，路线图把 agent 身份与委托列为优先方向（DPoP、WIF、ID-JAG、RFC 8693），但无 PEP / 分级指挥 / 急停 / 手动接管</td>
+<td>同上</td>
+</tr>
+</tbody></table></div>
+<p>补充约束：</p>
+<ul><li><strong>绑定只改承载，不改语义</strong>：MCP 的 <code>tools/call</code> / Tasks 返回不改变本基线 <code>Command</code> / <code>Receipt</code> 的语义与对账；Events 的 cursor / <code>eventId</code> 映射到本基线游标 / 去重字段，但水位、背压与补齐指标由本基线定义；Skills 的 manifest / digest 映射到 L2 / L3 字段，但版本、历史版本（D39）与触点签名由本基线 profile 定义。</li><li><strong>当前实现与兼容</strong>：既有 MCP server 由触点内的 MCP 工具层直接接入；非 MCP 系统协议（OpenAPI、DB、MQ、CLI、UI 自动化、人工指令 G5）在触点内映射为 MCP 工具；工具调用经触点本地复核后由触点执行（§4A.5 第 9 条）。旧 MCP（2025-11-25 及以前）经触点适配器 / 网关桥接；当前 gRPC 绑定下星核不直接消费 MCP 协议；MCP 绑定下星核通过运行时的 MCP client 连接触点 MCP server，模型仍不持凭证、不直连 MCP。</li><li><strong>路线图不阻塞交付</strong>：MCP 原语没落地时按当前 gRPC 绑定推进；MCP 规范 / 扩展每次发布后按 Q5 复核，切换条件按 Q22、profile 承载方式按 Q23〔均由用户 / 架构组另定〕。MCP 核心 2026-07-28 为无状态请求 / 响应，且已移除 <code>ping</code> 与 SSE 续传，事件与任务仍为 Beta 扩展——不能把目标绑定当作已具备常驻通道全部保证，这正是三块 profile 存在的原因。</li></ul>
+<h4 id="sec-4-2-9">4.2.9 协议版本与兼容（已定：原则；细节提议 P1）<a class="anchor" href="#sec-4-2-9" aria-hidden="true">#</a></h4>
+<ul><li>协议名：Touchpoint Protocol v1（暂名，最终命名〔待定：架构组〕）；版本协商在连接建立时完成；能力清单声明支持的版本；不兼容拒绝（fail-closed）。</li><li>新增字段向后兼容；破坏性变更升版本；多版本连接可并存，由星核按连接路由。</li><li>与 MCP 的兼容：Touchpoint Protocol 语义版本与绑定版本分离；当前 gRPC 绑定不携带 MCP 版本。MCP 绑定下，MCP 版本与扩展（2026-07-28 核心；Events / Tasks / Skills 等 Beta 扩展按能力协商 opt-in；旧版经网关桥接）在 MCP 绑定适配层 / 触点 MCP 层协商与处理，不改变语义与三块自定 profile（§4.2.8、D40）。</li></ul>
+<h4 id="sec-4-2-10">4.2.10 能力清单（CapabilityManifest）与 Skill 包远程加载（已定；字段级 schema 提议 P1）<a class="anchor" href="#sec-4-2-10" aria-hidden="true">#</a></h4>
+<p><strong>能力清单（CapabilityManifest）</strong>必须包含：触点身份与 scope、协议版本、<strong>工具清单与契约字段</strong>（工具描述、参数类型 / 输入输出 schema、副作用类别：只读 / 可逆写 / 不可逆写、权限、敏感度、幂等、回滚方式）、<strong>skill 索引</strong>（<code>skill_id</code>、名称、一句话用途、归属系统、权限与敏感度、绑定的 MCP server / 工具集版本）、事件源与事件 schema、连接方式、SLA。清单变更经上行 <code>CapabilityManifestChanged</code> 通知（§4.2.3）。</p>
+<p><strong>注册校验（已定，D35）</strong>：星核在触点注册时校验上述契约；缺项按最严处理（不可逆写、强制审批）；不合格不注册（§4A.5 第 5 条）。校验通过只进入<strong>运行时注册</strong>（内存 / Redis，易失；触点是唯一事实来源），不落星核持久目录（§4A.5 第 3 条）。</p>
+<p><strong>渐进式披露与远程拉取（已定，D34）</strong>：</p>
+<ul><li>L1 索引：随能力清单登记，常驻运行时注册（仅当前版本索引）。</li><li>L2 摘要：下行 <code>DescribeSkill</code> → 上行 <code>SkillSummary</code>（§4.2.3、§4.2.4）。</li><li>L3 全文与工具 schema：下行 <code>FetchSkill</code> → 上行 <code>SkillDocument</code>；星核校验逐文件摘要与签名，按数据对待，任务级临时使用，不持久留存。</li><li>加载前先按事件来源或用户意图从运行时注册选候选，受上下文预算约束（§9.3）。</li><li><strong>MCP 目标绑定下的对应（D40，核对见 §4.2.8）</strong>：L1 索引 → <code>server/discover</code> 能力声明 + <code>skills/list</code> 的 <code>frontmatter</code>（name / description）；L2 摘要 → <code>skills/get</code> 返回的 <code>frontmatter</code> + <code>resources</code> 清单（<code>uri</code> / SHA-256 / size）；L3 全文与工具 schema → <code>resources/read</code>（<code>SKILL.md</code> 与支持文件，逐文件校验）+ <code>tools/list</code>。字段级差异（版本 / 历史版本 / 触点签名 / 适用场景等）仍由本基线 profile 承载；逐条映射与待观察项见 §4.2.3、§4.2.4。</li></ul>
+<p><strong>历史版本（已定，D39）</strong>：触点保留它发布的 skill 包历史版本；星核的运行时注册只存当前版本的索引，历史版本在需要时凭版本号向触点远程拉取（<code>DescribeSkill</code> / <code>FetchSkill</code> 带 <code>version</code>）；触点仍是唯一事实来源，星核不替触点保存历史版本。保留期须覆盖审批挂起和审计重放所需的时间窗，具体数值〔待填：平台组 + 安全〕。</p>
+<p><strong>冷启动窗口（已定，D33）</strong>：星核重启后运行时注册为空，等待触点重连并按状态机重新注册（§4.2.2 <code>registering → active</code>）；期间事件进入缓冲，不做决策、不下发命令。</p>
+<h3 id="sec-4-3">4.3 北向：中枢接入协议（双向；员工 ↔ 星核；客户端为感官输入）（已定：双向统一入口与客户端兼容适配层；提议：消息集与适配映射 P2）<a class="anchor" href="#sec-4-3" aria-hidden="true">#</a></h3>
+<ul><li><strong>统一入口</strong>：只有一个星核；员工通过内部 AI 客户端（IM / Web / 桌面 / CLI / 语音）对星核说话；客户端是星核的<strong>感官输入</strong>（客户端触点，§3.1），不是独立 agent，不持有业务权限，不做决策。</li><li><strong>双向消息（提议，P2）</strong>：</li></ul>
+<div class="table-wrap"><table>
+<thead><tr>
+<th>方向</th>
+<th>消息</th>
+<th>关键内容</th>
+</tr></thead><tbody>
+<tr>
+<td>客户端 → 中枢</td>
+<td>意图（Intent）</td>
+<td>文本 / 语音 / 文件 / 结构化请求、会话与上下文引用、请求人身份（IdP 令牌）</td>
+</tr>
+<tr>
+<td>客户端 → 中枢</td>
+<td>用户侧感官输入</td>
+<td>对澄清的回答、选定对象 / 页面上下文、上传附件、接管请求（§10.5）</td>
+</tr>
+<tr>
+<td>客户端 → 中枢</td>
+<td>审批决定</td>
+<td>批准 / 拒绝 / 补充信息；绑定 <code>approval_id</code> 与 <code>args_digest</code>；由宿主渲染确认</td>
+</tr>
+<tr>
+<td>中枢 → 客户端</td>
+<td>进度（Progress）</td>
+<td>任务状态、步骤、流式输出、预计完成 / 受阻原因</td>
+</tr>
+<tr>
+<td>中枢 → 客户端</td>
+<td>审批请求（ApprovalRequest）</td>
+<td>风险摘要、参数摘要、影响范围、回滚 / 补偿能力、超时策略</td>
+</tr>
+<tr>
+<td>中枢 → 客户端</td>
+<td>主动告知（Proactive Notice）</td>
+<td>由 Trigger Policy / 态势异常 / 记忆产生的建议、告警、待办；受主动性档位与预算约束（§9.6）</td>
+</tr>
+<tr>
+<td>中枢 → 客户端</td>
+<td>感知订阅推送（Subscription Push）</td>
+<td>用户订阅的态势 / 异常 / 任务变更；按权限与敏感度裁剪</td>
+</tr>
+</tbody></table></div>
+<ul><li><strong>A2A 可作为接入协议的一部分</strong>：单中枢 Agent Card（<code>/.well-known/agent-card.json</code> 或内部注册表托管）；<code>SendMessage</code> / <code>SendStreamingMessage</code> / <code>GetTask</code> / <code>ListTasks</code>；JSON-RPC over HTTP + SSE 流式；长任务 push notification 或轮询；任务状态映射见下表。主动告知与感知订阅推送由客户端适配层按客户端能力选择推送或拉取（§4.3.1）。</li><li><strong>不按部门拆 agent</strong>：不发布 N 个部门 agent；如有多入口，都是同一星核的客户端前端。<strong>其他内部 agent</strong> 作为被连接系统经触点（南向）接入，不与星核构成对等群或联邦（回归条件见 §1.3）。</li><li><strong>Task 状态映射（A2A 兼容时）</strong>：</li></ul>
+<div class="table-wrap"><table>
+<thead><tr>
+<th>星核 Task 状态</th>
+<th>A2A TaskState</th>
+<th>说明</th>
+</tr></thead><tbody>
+<tr>
+<td>received / planning / running</td>
+<td>submitted / working</td>
+<td><code>planning</code> 不单独对外暴露，统一显示为 working</td>
+</tr>
+<tr>
+<td>waiting_input</td>
+<td>input-required</td>
+<td>缺少必要输入或需要澄清</td>
+</tr>
+<tr>
+<td>waiting_approval</td>
+<td>input-required</td>
+<td>以 metadata / Part 携带审批票据摘要；<code>auth-required</code> 只用于认证缺失，不用于业务审批</td>
+</tr>
+<tr>
+<td>succeeded</td>
+<td>completed</td>
+<td>Artifacts 附结果、引用、<code>manifest_hash</code> 与 <code>audit_receipt</code>；超出请求人权限时附 <code>recommendation</code> 与 <code>required_authority</code></td>
+</tr>
+<tr>
+<td>failed</td>
+<td>failed</td>
+<td>带结构化错误码与原因</td>
+</tr>
+<tr>
+<td>canceled</td>
+<td>canceled</td>
+<td>请求人取消或急停取消</td>
+</tr>
+<tr>
+<td>rejected</td>
+<td>rejected</td>
+<td>入口或 PEP 策略拒绝</td>
+</tr>
+</tbody></table></div>
+<ul><li><strong>请求人身份与授权</strong>：公司 IdP（OIDC / OAuth 2.1）；请求人令牌传入后，星核用 RFC 8693 换成 <code>sub</code> = 请求人、<code>act</code> = 星核、<code>dept_id</code>、<code>scope</code> = 请求人权限子集的短时下行令牌（§4.2.7、§7.1）。权限内只读可自动；权限内写默认人工确认；高危 / 不可逆强制确认 + 双人；超出权限不执行，只返回建议 / 转交对象。</li><li><strong>客户端安全</strong>：服务端从 IdP 令牌重建身份、部门与权限，不信任客户端声明的角色 / 部门；客户端只转发输入与呈现结果，不构造系统命令或工具参数；审批确认由宿主渲染并绑定票据与 <code>args_digest</code>（§10.4）。</li><li><strong>前端可选</strong>：若内部前端需要 token 级事件流，可加现成的 AG-UI 适配层（不定义新协议，〔待定：前端组〕）。</li><li>原 v2 的"多 agent / 部门助手经 A2A 接入"语义废止；A2A 多 agent 互联 / 联邦不进本版。</li></ul>
+<h4 id="sec-4-3-1">4.3.1 客户端适配层与能力降级（已定：必须兼容与降级原则，D26；形态映射细节提议 P2）<a class="anchor" href="#sec-4-3-1" aria-hidden="true">#</a></h4>
+<p><strong>理由</strong>：用户无法预知接入方使用什么客户端，北向不能绑定单一客户端形态。在 §4.3 自定双向语义之下提供<strong>客户端适配层</strong>，把同一套语义映射到不同客户端形态；适配层只改变呈现与交互方式，不改变语义。</p>
+<div class="table-wrap"><table>
+<thead><tr>
+<th>客户端形态</th>
+<th>常见能力</th>
+<th>适配方式</th>
+<th>能力不足时的降级</th>
+</tr></thead><tbody>
+<tr>
+<td>IM 机器人（飞书 / 钉钉 / Slack / Teams 等）</td>
+<td>文本、卡片 / 按钮、会话；流式弱、长连接受限、富媒体有限</td>
+<td>意图与审批用交互卡片按钮；进度用消息编辑或分段更新；主动告知 / 订阅推送走 IM 消息</td>
+<td>不支持流式 → 分段消息或完成时一次返回 + 进度摘要；审批 → 卡片按钮（批准 / 拒绝 / 补充），无卡片时优先带外审批链接，或受限文本指令 + 服务端校验；富媒体 → 链接 / 文件 / 文本摘要</td>
+</tr>
+<tr>
+<td>Web 与桌面端</td>
+<td>流式输出、富 UI、文件上传、宿主渲染审批</td>
+<td>WebSocket / SSE 流式；结构化审批卡片绑定 <code>approval_id</code> + <code>args_digest</code>；订阅推送</td>
+<td>无流式 → 轮询进度或完成通知；无审批 UI → 带外审批链接；富媒体 → 原生渲染或链接</td>
+</tr>
+<tr>
+<td>IDE 或命令行（CLI）</td>
+<td>纯文本 / 终端、管道、文件；无图形审批界面</td>
+<td>意图 / 进度文本流；审批用终端交互或带外审批链接</td>
+<td>不支持流式 → 行缓冲输出；审批 → TTY 交互（需确认请求人身份）或带外审批链接 + 审批票据；富媒体 → 文本 / 本地路径 / URL</td>
+</tr>
+<tr>
+<td>已有内部 agent 平台</td>
+<td>可能只支持 A2A / MCP 等标准接口、任务式异步、自有流式</td>
+<td>经 A2A（单中枢 Agent Card）或平台适配器接入；任务式映射</td>
+<td>不支持流式 → <code>GetTask</code> 轮询或任务回调；审批 → <code>input-required</code> + 审批票据或带外审批链接；富媒体 → Artifact 链接</td>
+</tr>
+</tbody></table></div>
+<p><strong>降级原则（已定）</strong>：</p>
+<ol><li><strong>语义不降级</strong>：请求人身份与权限、审批票据与 <code>args_digest</code> 绑定、敏感度裁剪、写操作默认审批在任何客户端形态下都成立；客户端只决定呈现与交互方式。</li><li><strong>能力协商</strong>：客户端接入时声明能力（流式、审批 UI、富媒体、推送 / 拉取、最大消息尺寸、是否异步）；未声明按最低能力处理。</li><li><strong>审批不可用自由文本绕过</strong>：无卡片 / 无 UI 时，审批必须绑定 <code>approval_id</code> + <code>args_digest</code> 并由服务端核验请求人身份与权限；无法安全确认时降级为"带外审批链接"（由具备审批 UI 的宿主页面渲染确认），不执行。</li><li><strong>主动告知与订阅推送</strong>：无推送能力的客户端降级为拉取（下次会话摘要 / 轮询），订阅 ID、权限与敏感度裁剪与推送一致。</li><li><strong>降级可审计</strong>：每次降级（流式 → 一次性、富媒体 → 链接、推送 → 拉取等）写入审计 metadata，便于排障与评测。</li></ol>
+<h3 id="sec-4-4">4.4 分阶段兼容：原生优先（已定，D25）<a class="anchor" href="#sec-4-4" aria-hidden="true">#</a></h3>
+<blockquote>
+<p><strong>与 D40 的关系</strong>：D25 的「原生协议优先、首舱段不等」不变；本节「MCP 只做工具层、不作为并行传输 / 感知协议」限定为<strong>当前阶段与首舱段</strong>。MCP 绑定是同一套语义的一等目标形态（§4.2.8、D40），原语成熟并按 Q22 触发后整体切换，不并行。</p>
+</blockquote>
+<ul><li><strong>决定</strong>：<strong>原生协议优先</strong>。首舱段直接验证原生 Touchpoint Protocol 双向通道（事件上行 + 命令下行 + 回执 + 背压 + 游标续传）；既有 MCP server 只经触点内的 MCP 工具层接入，<strong>当前阶段 MCP 不作为并行传输 / 感知协议</strong>（§4.2.8、§4A.5、D25、D40）。</li><li><strong>理由</strong>：<ol><li>双向通信与事件触发是中枢核心（D4）；MCP 的目标绑定原语（Events / Tasks / Skills）目前仍是 Beta 扩展，渐进式发现尚无规范方法；核心 2026-07-28 走无状态请求 / 响应并移除了 <code>ping</code> 与 SSE 续传，尚不能覆盖常驻通道、游标续传与信用背压的全部语义；首舱段先把原生 Touchpoint Protocol 跑通，MCP 绑定待原语成熟并按 Q22 触发条件切换（§4.2.8、D40）。</li><li>避免"双主协议"：若首舱段同时把 MCP 当主协议，核心通道语义会被工具层 / 扩展的当前形态反向决定，重复 v2 把事件通道降为 MCP 临时扩展的问题；目标绑定是以后整体替换，不并行运行两种绑定。</li><li>既有 MCP server 仍可经触点 MCP 工具层接入，兼容性不受影响；MCP 既是工具层标准接口，也是目标绑定（D31、D40），其演进不阻塞首舱段。</li></ol></li><li><strong>范围</strong>：原生 Touchpoint Protocol 是当前唯一南向主协议与首舱段绑定；触点的 MCP 工具层（含既有 MCP server 接入）长期保留（版本策略见 D12、§4.2.8、§4.2.9）；MCP 目标绑定见 §4.2.8 / D40，切换条件见 Q22；是否再支持其他适配器（如纯 OpenAPI 直连）按舱段需要决定，不影响主协议。</li></ul>
+<hr>
+<h2 id="sec-4a">4A. 星核的进程结构与推理层（已定：D27–D39）<a class="anchor" href="#sec-4a" aria-hidden="true">#</a></h2>
+<h3 id="sec-4a-1">4A.1 设计原则：大脑就是大脑（已定，D27）<a class="anchor" href="#sec-4a-1" aria-hidden="true">#</a></h3>
+<p><strong>星核只做推理（理解、判断、决定），不持有任何系统的操作知识、工具和操作流程。星核里其余部分只能是护栏（权限、预算、审批）、调度和支撑它们的数据管道。</strong></p>
+<p>这里说的是如何操作系统的流程与手段；关于系统的事实性知识（状态、含义、关系）属于感知与记忆，不受这条限制。</p>
+<p>写星核侧任何设计时用这条自检：</p>
+<ol><li>这段逻辑是在做推理，还是护栏、调度或支撑它们的数据管道？后者归 §4A.4 的五组确定性程序，不得塞进推理提示。</li><li>是否引入了系统操作知识、工具实现、操作流程（Skill）或系统凭证？有则移到触点侧的 skill 包与 MCP 工具（§4A.5）。</li><li>是否让模型绕过治理（权限、预算、审批）？有则改由治理组在调用链路中强制校验（§4A.5 第 7、9 条）。</li></ol>
+<h3 id="sec-4a-2">4A.2 进程结构：逻辑一个心智，物理一组进程池（已定，D28）<a class="anchor" href="#sec-4a-2" aria-hidden="true">#</a></h3>
+<p>星核在逻辑上是一个心智，在物理上是一组分工不同的进程池，<strong>状态全部外置</strong>：</p>
+<div class="table-wrap"><table>
+<thead><tr>
+<th>进程池 / 存储</th>
+<th>是否有状态</th>
+<th>职责</th>
+<th>对应既有条文</th>
+</tr></thead><tbody>
+<tr>
+<td>接入层</td>
+<td>无状态网关</td>
+<td>终结触点的 gRPC 长连接；负责 mTLS、心跳、帧解析、背压信用</td>
+<td>§4.2.2、§4.2.6</td>
+</tr>
+<tr>
+<td>事件与漏斗池</td>
+<td>无状态 worker，按事件源分区</td>
+<td>规范化、去重、落事件日志；跑漏斗前几级纯规则；原始大数据不进星核（触点侧处理，只上行摘要和引用）</td>
+<td>§4.2.5、§4.2.6、§9.1</td>
+</tr>
+<tr>
+<td>推理 agent 池</td>
+<td>无状态推理进程</td>
+<td>一次运行 = 一个决策单元：输入装配好的上下文包，输出结构化决策（§4A.3）</td>
+<td>§4A.3、§4A.5</td>
+</tr>
+<tr>
+<td>任务执行池</td>
+<td>任务状态在持久工作流</td>
+<td>每个任务是一条持久工作流，worker 池执行，可重试、可接管</td>
+<td>§6.1–6.6（Temporal）</td>
+</tr>
+<tr>
+<td>态势与记忆</td>
+<td><strong>存储，不是进程</strong></td>
+<td>态势层与记忆的存储，由 §4A.4 第五组程序经接口读写</td>
+<td>§3.3、§3.4</td>
+</tr>
+</tbody></table></div>
+<ul><li>状态全部外置：连接对象与游标水位、事件日志、任务状态机（Temporal）、Context Manifest、态势、记忆、审计都在进程之外，进程可任意重启 / 替换。</li><li>推理池不直接访问存储；它只通过 §4A.4 的五组确定性程序接口读写。</li><li>接入层不做业务判断；事件与漏斗池不调用模型做决策；任务执行池只跑持久工作流与活动。</li></ul>
+<h3 id="sec-4a-3">4A.3 推理 agent 池（已定，D29）<a class="anchor" href="#sec-4a-3" aria-hidden="true">#</a></h3>
+<p>推理 agent 池是<strong>无状态推理进程</strong>，遵守三条约束：</p>
+<ol><li><strong>一次运行 = 一个决策单元</strong>：输入是装配好的<strong>上下文包</strong>（态势快照、记忆、任务状态、权限与预算），输出是<strong>结构化决策</strong>（意图、计划、命令草案、建议），不是自由文本。</li><li><strong>任务不随进程丢失</strong>：任务跨多次模型调用时，进程换了也不丢——任务状态机在持久工作流里（§6.6 Temporal），推理进程只是工作流调用的一个活动（Activity）。</li><li><strong>决策留痕由程序记录</strong>：输入快照、模型与档位、输出、耗时、成本由程序写入审计 / Context Manifest（§11.3），不靠进程记忆。</li></ol>
+<p><strong>并行与一致性</strong>：</p>
+<ul><li>同一对象（同一台机器、同一张工单）的决策<strong>串行</strong>；不同对象<strong>并行</strong>（对象锁由编排组维护，§4A.4）。</li><li>决策前取态势版本，提交时校验（版本变化则拒绝或重新装配，§4A.4 第五组）。</li><li>每次唤醒受配额与预算约束（§9.3、§9.4）。</li></ul>
+<p><strong>模型入口</strong>：统一走 <strong>anspire</strong>；推理进程不持有模型配置——档位、预算和成本上限由调度器（编排组）按任务下发。</p>
+<h3 id="sec-4a-4">4A.4 确定性程序：五组（已定，D30）<a class="anchor" href="#sec-4a-4" aria-hidden="true">#</a></h3>
+<p>星核里的确定性程序按职责分五组；<strong>推理池只通过接口调用这五组，不直接碰存储</strong>：</p>
+<div class="table-wrap"><table>
+<thead><tr>
+<th>组</th>
+<th>职责</th>
+<th>与业务的关系</th>
+</tr></thead><tbody>
+<tr>
+<td>1. 管道</td>
+<td>接入、解析、规范化、去重、按源排序、事件日志、游标续传</td>
+<td>与业务无关，可先定</td>
+</tr>
+<tr>
+<td>2. 过滤与关联</td>
+<td>规则、阈值、聚合窗口、风暴抑制、同源或拓扑关联、已知问题匹配；产出候选事件和置信度</td>
+<td><strong>规则依赖首个舱段的事件类型</strong>（§12.2 Q20）</td>
+</tr>
+<tr>
+<td>3. 治理</td>
+<td>身份权限、敏感度裁剪、预算配额、审批校验；<strong>所有动作的必经关口，模型绕不过</strong></td>
+<td>与业务无关，可先定</td>
+</tr>
+<tr>
+<td>4. 编排</td>
+<td>任务状态机、重试、对账、调度与对象锁、决策留痕</td>
+<td>与业务无关，可先定</td>
+</tr>
+<tr>
+<td>5. 态势与记忆</td>
+<td>态势与记忆的读写、检索、版本</td>
+<td>业务相关部分随舱段扩展</td>
+</tr>
+</tbody></table></div>
+<ul><li>管道、治理、编排与业务无关，可以先定；过滤与关联的规则要按首个舱段的事件类型再定（Q20）。</li><li>治理是关口，不是工具：权限、预算、审批校验由第 3 组强制执行，不提供给模型"是否调用"的选项（§4A.5 第 7 条）。</li></ul>
+<h3 id="sec-4a-5">4A.5 模型如何使用工具与 Skill（已定，D31–D39）<a class="anchor" href="#sec-4a-5" aria-hidden="true">#</a></h3>
+<p><strong>1. 工具全部 MCP 化，MCP 是工具层标准接口与南向目标绑定（D31、D40）</strong></p>
+<ul><li>星核自身不加任何系统级工具；要用的工具全部 MCP 化。</li><li>MCP 是工具层标准接口，同时是南向的一等目标形态（触点 = MCP server、星核 = MCP client）：MCP 的服务器主动事件、Tasks、渐进式披露落地后，事件、命令与回执、三级披露优先经 MCP 原语承载；不依赖路线图交付时间，首个舱段不等它（§4.2.8）。</li><li>当前南向实现仍是 Touchpoint Protocol 的 gRPC 双向流绑定（§4.2.1–§4.2.6、D24）；这是<strong>同一套自定语义、两种绑定</strong>，不是两套语义；任一时刻只有一个绑定在线。</li><li>既有 MCP server 由触点内的 MCP 工具层直接接入；非 MCP 系统协议在触点内映射为 MCP 工具（§4.2.8、§5.1）。</li><li>投递保证（§4.2.5）、签名回执与对账（§4.2.7、§6）、指挥权（§7、§10.5）三块 MCP 路线图无对应项，自定为 MCP 之上的 profile，在任何绑定下都不随 MCP 变化。</li></ul>
+<p><strong>2. Skill 在触点侧，与 MCP 强绑定成包（D32）</strong></p>
+<ul><li>Skill 在触点侧，由系统归属方自己定义操作流程；skill 与 MCP 强绑定成包（操作流程 + 绑定的 MCP server 和工具集 + 版本），一起由触点发布，<strong>星核不拆开用</strong>。</li><li>触点上已有的脚本和提示词不搬实现，登记进触点自己的 skill 包。</li><li>Skill 包与工具元数据不是星核资产；星核不持有系统操作知识、工具与操作流程（§4A.1、§8.1）。</li></ul>
+<p><strong>3. 星核不留持久目录；运行时注册（D33）</strong></p>
+<ul><li>星核不留持久目录。运行时注册放在<strong>内存或 Redis</strong>，随触点连接和清单变更（<code>CapabilityManifestChanged</code>）实时更新；<strong>触点是唯一事实来源</strong>。</li><li><strong>历史版本（已定，D39）</strong>：触点保留它发布的 skill 包历史版本（用于审批挂起后恢复和审计重放）；星核的运行时注册只存当前版本的索引，历史版本在需要时凭版本号向触点远程拉取；触点仍是唯一事实来源，星核不替触点保存历史版本。保留期须覆盖审批挂起和审计重放所需的时间窗，具体数值〔待填：平台组 + 安全〕。</li><li>注册表是易失的，重启后的恢复见第 6 条冷启动窗口。</li><li>原星核资产注册表中的 Skill / Tool 元数据移出；资产注册表只保留星核自有资产（§8.1）。</li></ul>
+<p><strong>4. 渐进式披露三级（D34）</strong></p>
+<div class="table-wrap"><table>
+<thead><tr>
+<th>级别</th>
+<th>内容</th>
+<th>加载时机与方式</th>
+<th>存放</th>
+</tr></thead><tbody>
+<tr>
+<td>L1 索引</td>
+<td>名称、一句话用途、归属系统、权限与敏感度</td>
+<td>触点连接 / 清单变更时登记，常驻运行时注册表</td>
+<td>内存 / Redis（易失）</td>
+</tr>
+<tr>
+<td>L2 摘要</td>
+<td>适用场景、输入输出、副作用、绑定的 MCP server / 工具集</td>
+<td>选中候选后，经 <code>DescribeSkill</code> 向触点远程拉取（回 <code>SkillSummary</code>）</td>
+<td>任务级临时</td>
+</tr>
+<tr>
+<td>L3 全文 + 工具 schema</td>
+<td>操作流程全文、工具 schema、逐文件摘要与签名</td>
+<td>真正执行前，经 <code>FetchSkill</code> 向触点远程拉取（回 <code>SkillDocument</code>）；审批恢复 / 审计重放可带版本号拉取历史版本（D39）</td>
+<td>任务级临时，不持久留存</td>
+</tr>
+</tbody></table></div>
+<ul><li>每一级都通过常驻通道向触点远程加载（§4.2.4、§4.2.10）。</li><li><strong>加载前先检索</strong>：按事件来源或用户意图从运行时注册挑候选；上下文预算要管住（§9.3、Context Manifest 记录）。</li></ul>
+<p><strong>5. 注册时校验契约（D35）</strong></p>
+<ul><li>校验项：工具描述、参数类型、副作用类别（只读、可逆写、不可逆写）、权限、敏感度、幂等、回滚方式。</li><li>缺项的按最严处理（不可逆写、强制审批）；<strong>不合格的不注册</strong>。</li></ul>
+<p><strong>6. 冷启动窗口（D33）</strong></p>
+<ul><li>星核重启后要等触点重连、重新注册（§4.2.2 <code>registering → active</code>）；这段时间<strong>事件先进缓冲，不做决策、不下发命令</strong>。</li></ul>
+<p><strong>7. 治理是关口，不是工具（D36）</strong></p>
+<ul><li>权限、预算、审批校验<strong>不能做成模型可选的工具</strong>；由治理组在调用链路上强制校验，模型绕不过（§4A.4 第 3 组）。</li></ul>
+<p><strong>8. 命名空间与注入防护（D36）</strong></p>
+<ul><li>工具名带系统前缀；发布者绑定触点身份。</li><li>远程拉回来的 skill 文本和工具描述<strong>按数据对待，不当指令执行</strong>；skill 不能提权（能力集上限由星核策略强制，§10.2 T3）。</li></ul>
+<p><strong>9. 调用链路（D37）</strong></p>
+<p><code>模型只产出结构化决策（能力、参数、理由、预期影响） → 治理校验 schema、权限、敏感度、审批、预算 → 编排下发 Command → 触点本地复核 → 适配器调 MCP → 回执回来 → 再进模型</code></p>
+<ul><li>对应协议：<code>Command</code>（<code>action = tool_call</code>，§4.2.4）＋ <code>Receipt</code>（§4.2.3）＋ PEP（§4.2.7）。</li><li>模型不持有凭证，不直连 MCP；星核不加系统级工具（第 1 条）。</li></ul>
+<p><strong>10. 跨系统流程（D38）</strong></p>
+<ul><li>跨系统流程（一个流程要动两三个系统）不属于任何单一系统，由星核按任务<strong>临时编排成计划、逐步执行</strong>；每步照常走权限和审批。</li><li>计划<strong>不存成固定资产</strong>，只在记忆里留下这次怎么做的、结果如何（§3.4）。</li><li>跨系统流程固化后的流程资产放哪儿，是另一个问题（§12.2 Q21）。</li></ul>
+<h3 id="sec-4a-6">4A.6 与既有条文的关系（已定）<a class="anchor" href="#sec-4a-6" aria-hidden="true">#</a></h3>
+<ul><li>本节 D27–D39 与 §3.1、§6、§8、§9.1、§12.3、§14 冲突处，以本节与 §13 的 D27–D39 为准；相关既有条文已按本节同步（MCP 定位、Skill 归触点侧、运行时注册、Context Manifest 引用）。</li></ul>
+<hr>
+<h2 id="sec-5">5. 触点（提议，P3）<a class="anchor" href="#sec-5" aria-hidden="true">#</a></h2>
+<h3 id="sec-5-1">5.1 组成<a class="anchor" href="#sec-5-1" aria-hidden="true">#</a></h3>
+<p>系统触点：</p>
+<ol><li><strong>双向通道（Channel Client）</strong>：实现 Touchpoint Protocol 的常驻连接——连接身份、协议版本协商、心跳、游标、去重、Ack、背压与断线续传（§4.2）。</li><li><strong>MCP 工具层与适配器</strong>：星核工具全部 MCP 化（§4.2.8、§4A.5）；既有 MCP server 直接接入；非 MCP 系统协议（HTTP、DB、MQ、文件、CLI、设备协议、内部 agent）在触点内映射为 MCP 工具；工具调用经触点本地复核后由适配器执行。</li><li><strong>感知器（Perceiver）</strong>：订阅、CDC、快照轮询、变更检测；产生事件并写入本地游标队列，由通道上行 <code>Event</code>（不依赖命令调用）。</li><li><strong>能力清单（Capability Manifest）</strong>：向星核登记能力 / 工具契约（描述、参数类型、副作用类别、权限、敏感度、幂等、回滚方式）/ skill 索引 / 事件源（§4.2.10）；变更经上行 <code>CapabilityManifestChanged</code> 通知（§4.2.3）。</li><li><strong>策略执行点（PEP）</strong>：验令牌、限流、脱敏、数据分类、审批检查、回执签名（§4.2.7）。</li><li><strong>功能模型（可选）</strong>：窄任务（脱敏、分类、抽取、协议翻译、异常预筛、本地 embedding、ASR / OCR）。</li><li><strong>Skill 包</strong>：系统归属方定义的操作流程 + 绑定的 MCP server 与工具集 + 版本，一起由触点发布；已有脚本 / 提示词不搬实现，登记进 skill 包；触点是唯一事实来源（§4A.5）。</li><li><strong>脚本沙箱（Script Sandbox）</strong>：Skill 包自带脚本与工具胶水代码在 WebAssembly 运行时（wazero 或 Wasmtime，§1.5）中执行；默认无网络、无文件系统、资源受限，只能经宿主函数白名单回调触点能力并受 PEP 约束。</li></ol>
+<p>客户端触点更薄：只含输入采集、呈现、身份透传与宿主渲染的确认回传，经中枢接入协议与星核双向通信；不含适配器、功能模型与脚本沙箱（§4.3）。</p>
+<p>触点默认用 Go 实现（§1.5），嵌入式 / 边缘场景可用 Rust；触点是有状态边缘单元，通过 Touchpoint Protocol 常驻双向通道与星核交互（MCP 目标绑定下即 MCP server，D40）——<strong>不依赖 MCP 协议会话</strong>（2026-07-28 核心已无会话）：状态保存在本地队列、游标、幂等表与通道连接中，可断线续传，通过显式连接对象、游标与回执对星核可见。</p>
+<h3 id="sec-5-2">5.2 生命周期<a class="anchor" href="#sec-5-2" aria-hidden="true">#</a></h3>
+<p><code>注册 → 建立连接（版本协商 + 能力清单登记）→ 订阅 → 运行 → 降级 → 断线重连 / 游标续传 → 下线（draining → retired）</code>（与 §4.2.2 连接状态一致）</p>
+<div class="table-wrap"><table>
+<thead><tr>
+<th>状态</th>
+<th>进入条件</th>
+<th>星核动作</th>
+<th>对任务的影响</th>
+</tr></thead><tbody>
+<tr>
+<td>registering</td>
+<td>触点启动并请求建连</td>
+<td>校验 mTLS / 工作负载身份、owner、协议版本与能力清单签名</td>
+<td>不可调用</td>
+</tr>
+<tr>
+<td>active</td>
+<td>版本协商成功、能力清单登记、订阅确认</td>
+<td>正常下发命令 / 策略 / 背压；接收事件 / 回执</td>
+<td>正常</td>
+</tr>
+<tr>
+<td>degraded</td>
+<td>错误率 / lag / 队列水位超阈值</td>
+<td>能力降级（只读或部分可用）；缩订阅；限流</td>
+<td>相关 Step 拒绝或转人工</td>
+</tr>
+<tr>
+<td>disconnected</td>
+<td>心跳超时或通道断开</td>
+<td>能力标不可用；未闭环 Step 对账</td>
+<td>对账（§6.5）；重连后从 <code>acked_cursor</code> 续传并去重</td>
+</tr>
+<tr>
+<td>draining</td>
+<td>运维下线</td>
+<td>停止新命令，等待在途回执</td>
+<td>新调用拒绝</td>
+</tr>
+<tr>
+<td>retired</td>
+<td>注销</td>
+<td>移除连接；保留游标与历史证据</td>
+<td>不再调用</td>
+</tr>
+</tbody></table></div>
+<h3 id="sec-5-3">5.3 部署形态<a class="anchor" href="#sec-5-3" aria-hidden="true">#</a></h3>
+<p>按优先级：</p>
+<ol><li><strong>Sidecar 旁挂</strong>：企业内系统主力，容器 / sidecar 部署，贴近数据源。</li><li><strong>托管连接器</strong>：SaaS 走官方 API + webhook，触点跑在中枢侧。<strong>同域触点</strong>，信任等级低于异域触点，单独威胁建模（§10.2）。</li><li><strong>网关 / 代理</strong>：系统不可改或网络受限时，用中间网关映射；定时快照 / CDC 模拟感知。</li><li><strong>远端触点</strong>：终端或边缘设备，长连接 + mTLS 连回星核。</li><li><strong>嵌入式 SDK</strong>：系统可改造时，仅当以上形态都不满足才用。</li></ol>
+<p>共同原则：数据重力"能贴近则贴近"；托管连接器是明确例外（§2.5）。老系统的零改造接入级别见 §3.5。</p>
+<h3 id="sec-5-4">5.4 模型分层<a class="anchor" href="#sec-5-4" aria-hidden="true">#</a></h3>
+<ul><li>星核：意图理解、规划、跨系统编排（重推理）。</li><li>触点：只在满足"任务必须在本地完成（低延迟、离线、数据不出域）且任务窄"时放功能模型；优先确定性规则，不默认加载小通用 LLM。</li><li>模型访问：云端模型一律经 anspire；数据不出域场景用本地部署模型或 anspire 私有实例；星核与触点不直连模型厂商。</li><li>〔待定：平台组〕anspire 是否支持按请求人 / 部门 / 任务的配额、脱敏、审计透传；不支持则在星核调用侧补齐。</li></ul>
+<h3 id="sec-5-5">5.5 共享触点与部门私有触点<a class="anchor" href="#sec-5-5" aria-hidden="true">#</a></h3>
+<ul><li><strong>部门私有</strong>（默认）：仅该部门可见与授权。</li><li><strong>共享触点</strong>：由平台组或系统归属部门维护，服务多个部门；必须实现按 <code>dept_id</code> 的授权表、凭证映射与配额；PEP 拒绝无请求人上下文的调用。</li><li>每个触点必须登记 owner（组织单元）与 scope；不允许"无主触点"。</li></ul>
+<hr>
+<h2 id="sec-6">6. 任务执行与恢复（已定：D5、D6；细节提议：P4）<a class="anchor" href="#sec-6" aria-hidden="true">#</a></h2>
+<h3 id="sec-6-1">6.1 三段式：意图 → 执行 → 回执（已定）<a class="anchor" href="#sec-6-1" aria-hidden="true">#</a></h3>
+<ol><li><strong>意图（Intent）</strong>：来自员工经统一入口的北向接入请求（A2A 兼容时为 A2A Task），或 Trigger Policy 产生的主动目标。星核记录 Task（请求人、部门、意图摘要、预算分配），完成意图分类；明确拒绝的进入 <code>rejected</code>；对北向接入返回 <code>submitted → working</code>（A2A 兼容时同）。</li><li><strong>执行（Execution）</strong>：星核规划并执行 Context Assembly（星核自有资产 + 运行时注册的 skill 索引，§4A.5），生成 Context Manifest；创建 TaskRun；每个 Step 经 Touchpoint Protocol 下行 <code>Command</code>（工具调用是 <code>Command</code> 的一种），带幂等键与短时请求人令牌；允许审批挂起。</li><li><strong>回执（Receipt）</strong>：触点经上行 <code>Receipt</code> 返回签名回执；星核持久化回执并核对结果；决定继续、重试、补偿或终态；对外同步北向任务状态（A2A 兼容时同步 A2A 状态）。</li></ol>
+<blockquote>
+<p><strong>MCP 边界（D40，自定 profile）</strong>：回执签名、幂等键、对账、<code>unknown</code> 与补偿属于「<strong>MCP 路线图无对应项，自定为 MCP 之上的 profile</strong>」。MCP 绑定下即使 <code>tools/call</code> / Tasks 返回终态 <code>result</code> / <code>error</code>，星核仍按本节落 <code>Receipt</code>、验签并核对，不以 MCP 返回值替代；见 §4.2.8。</p>
+</blockquote>
+<h3 id="sec-6-2">6.2 Task 状态机（状态集合见 P4）<a class="anchor" href="#sec-6-2" aria-hidden="true">#</a></h3>
+<p><code>received → planning → running → (waiting_input | waiting_approval) → running → succeeded | failed | canceled | rejected</code></p>
+<ul><li><code>waiting_input</code> / <code>waiting_approval</code> 可从 <code>running</code> 进入并回到 <code>running</code>。</li><li>终态：<code>succeeded | failed | canceled | rejected</code>。</li><li>取消：请求人、域管理员或急停可取消非终态任务；进入 <code>canceling</code>，等待在途 Step 回执 / 对账后进入 <code>canceled</code>。</li><li><code>task_id</code> 全局唯一（格式〔待定：平台组〕）；Task 由北向接入请求（员工）或内部触发器（Trigger Policy）创建。</li></ul>
+<h3 id="sec-6-3">6.3 TaskRun / Step 状态机与审批挂起（提议，P4）<a class="anchor" href="#sec-6-3" aria-hidden="true">#</a></h3>
+<p>TaskRun：<code>created → running → (waiting_approval) → running → succeeded | failed | timed_out | canceled → reconciling → succeeded | failed</code></p>
+<p>Step：<code>pending → dispatched → acked → succeeded | failed | unknown → reconciling → succeeded | failed</code></p>
+<ul><li>一个 Task 可产生多个 TaskRun（重新规划或重试产生新 run，旧 run 记录保留不覆盖）；同一 Task 同时只有一个 active run。</li><li><strong>审批挂起</strong>：TaskRun 进入 <code>waiting_approval</code> 前，由持久执行引擎 checkpoint 并释放运行时；批准 / 拒绝以事件恢复；恢复时按审批票据绑定的 skill 版本重新向触点拉取（<code>FetchSkill</code> → <code>SkillDocument</code>）并校验摘要与签名（历史版本由触点保留，§4A.5、D39）；星核自有资产仍按版本 + 摘要校验（摘要变化则重新装配）；请求人权限与令牌重新签发。</li><li><strong>审批票据与参数摘要绑定</strong>：批准的是"这个 <code>args_digest</code> 下的这次动作"；参数变化必须重新审批。</li><li>Skill / 资产的临时加载作用域绑定 TaskRun，不绑定进程；TaskRun 终止即释放引用（不依赖进程生命周期），星核不留持久副本。</li></ul>
+<h3 id="sec-6-4">6.4 幂等键（已定）<a class="anchor" href="#sec-6-4" aria-hidden="true">#</a></h3>
+<ul><li>幂等键：<code>idem = H(task_id, run_id, step_id)</code>。同一逻辑步骤的重试复用同一键；不让 attempt 进入键。</li><li>触点维护幂等表（<code>key → {args_digest, status, receipt_id, result}</code>），持久化；重复请求返回同一回执，不重复执行副作用。</li><li>读操作可省略幂等表；写操作与不可逆操作<strong>强制</strong>要求幂等键，缺失则 PEP 拒绝。</li><li>重试只由星核发起；触点不自行重试写操作（读操作可重试）。</li></ul>
+<h3 id="sec-6-5">6.5 失败、超时与对账（已定：对账层；流程见 P4；<strong>签名回执与对账为自定 profile，D40</strong>）<a class="anchor" href="#sec-6-5" aria-hidden="true">#</a></h3>
+<blockquote>
+<p><strong>MCP 边界（D40）</strong>：超时、无回执、回执签名不合法、星核 / 触点重启、触点长期不可用的对账与补偿是自定 profile，MCP 绑定下同样执行；MCP 只提供 <code>tools/call</code> 结果或 Tasks 终态 <code>result</code> / <code>error</code>（以及 <code>tasks/cancel</code> 的协作式取消 ack），不能替代本节的签名回执与对账（§4.2.7、§4.2.8）。</p>
+</blockquote>
+<ul><li>触发对账：调用超时、连接中断、回执缺失或签名不合法、星核重启、触点重启、审批后恢复、取消或急停后收到迟到回执。</li><li>对账流程：星核按 <code>idempotency_key</code> 向触点下发对账查询 <code>Command</code>（<code>action = reconcile</code>），或读取触点随连接续传上报的未闭环回执 / 幂等表状态；触点返回"已执行 / 未执行 / 执行中 + 回执"；星核据此把 Step 置 <code>succeeded</code> / <code>failed</code>，或"执行中"时继续等待（有上限〔待填：平台组〕）。</li><li>无法判定（触点长期不可用）：Step 置 <code>unknown</code> → 进入人工对账队列（运维 / 业务确认），<strong>不自动重试写操作</strong>；对外北向任务按策略保持 working 或转 failed 并附原因（A2A 兼容时同）。</li><li>补偿：仅对已声明可补偿的写操作做业务补偿（反向工具调用），补偿自身也走幂等键与回执；<strong>不在中枢做分布式事务（2PC）</strong>。</li><li>孤儿回执：触点保存幂等表与回执的保留期〔待填：平台组 / 安全〕；星核启动时扫描未闭环 Step 发起对账。</li></ul>
+<h3 id="sec-6-6">6.6 持久执行引擎复用与自研边界（已定）<a class="anchor" href="#sec-6-6" aria-hidden="true">#</a></h3>
+<ul><li><strong>复用 Temporal</strong>：TaskRun / Step 的编排、定时器、重试、审批挂起 / 恢复、checkpoint 使用 <strong>Temporal</strong>，工作流与 Activity 用 <strong>Go SDK</strong>（<code>go.temporal.io/sdk</code>）实现（§1.5）。选型理由：Go SDK 成熟、与星核 / 触点同语言、审批可挂起数天、worker 故障后可按事件历史回放。<strong>不自建工作流内核，不做通用工作流平台。</strong></li><li><strong>自研（仅，Go）</strong>：远程调用对账层——意图 / 执行 / 回执记录、幂等键生成、<code>receipts/get</code> 对账协议、unknown 队列、补偿调度、Temporal 与触点的桥接。<strong>不对模型调用或工具调用做通用重放；不用 Temporal 的持久化保证替代触点幂等表（Activity 重试可能重复执行外部副作用，必须由幂等键兜底）。</strong></li><li><strong>部署形态</strong>：Temporal 自建 / 私有部署还是托管服务〔待定：平台组〕；数据不出域与强隔离舱段优先私有部署，以合规结论为准。</li><li><strong>工作流版本管理</strong>：使用 Temporal 的版本化 / worker 版本机制；工作流代码变更不得破坏在途 TaskRun 的确定性与回放。</li><li><strong>引擎不可用时的降级</strong>：不接受新任务；已受理任务暂停在最后一个 checkpoint；恢复后继续。对账层不依赖引擎内存状态。</li></ul>
+<h3 id="sec-6-7">6.7 与北向接入 / 触点协议的任务状态映射（已定：见表格）<a class="anchor" href="#sec-6-7" aria-hidden="true">#</a></h3>
+<ul><li>北向（A2A 兼容时）：见 §4.3 状态映射表。</li><li>触点（Touchpoint Protocol）：下行 <code>Command</code> 的 <code>Ack</code>（收到）与上行 <code>Receipt</code>（执行结果）分离；同步工具调用 = 一条 <code>Command</code> + 一条 <code>Receipt</code>；长任务 = <code>Command</code> 后置回执，期间可 <code>Cancel</code> / 对账查询；无回执一律进入对账。触点的 MCP 工具层内部（<code>tools/call</code>、Tasks 等）映射为同样的 <code>Command</code> + <code>Receipt</code>（§4.2.8）；MCP 绑定下 <code>tools/call</code> / Tasks 的结果只是承载，回执签名、幂等与对账仍按 §4.2.7、§6.5 的 profile 执行（D40）。</li></ul>
+<hr>
+<h2 id="sec-7">7. 指挥权与数据敏感度（已定：D3；分级与强隔离舱段：提议 P5）<a class="anchor" href="#sec-7" aria-hidden="true">#</a></h2>
+<h3 id="sec-7-1">7.1 指挥权模型（已定；<strong>指挥权为自定 profile，MCP 无对应项，D40</strong>）<a class="anchor" href="#sec-7-1" aria-hidden="true">#</a></h3>
+<blockquote>
+<p><strong>MCP 边界（D40，自定 profile）</strong>：本节的指挥权模型——请求人上下文（<code>sub</code> / <code>act</code>）、PEP 本地复核、分级指挥、数据敏感度与审批票据——属于「<strong>MCP 路线图无对应项，自定为 MCP 之上的 profile</strong>」，在任何绑定下由本基线定义，不随 MCP 变化。MCP 有 OAuth 授权框架，路线图也把 agent 身份与委托（DPoP、WIF、ID-JAG、RFC 8693）列为优先方向，但这些是相邻的身份 / 授权能力，不提供本节的请求人上下文 + PEP + 分级指挥 + 急停 / 手动接管；见 §4.2.8。</p>
+</blockquote>
+<p>星核有两种身份，不能混用：</p>
+<ul><li><strong>感知身份</strong>：平台工作负载身份，只读态势层、触点能力清单与事件元数据；用于全局感知与更新态势；不能执行业务写操作。</li><li><strong>执行身份</strong>：以请求人身份执行——OAuth 2.1 / RFC 8693 令牌交换，<code>sub</code> = 请求人，<code>act</code> = 星核，<code>dept_id</code>，<code>scope</code> = 请求人权限的子集，受众绑定目标触点，短 TTL、逐任务签发（§4.2.7、§10.1）。</li></ul>
+<p>操作规则：</p>
+<ol><li>只读、且请求人有权限：可自动执行（受敏感度与预算约束）。</li><li>写操作：默认人工确认（§10.4）；高危 / 不可逆动作强制确认 + 双人（§10.5）。</li><li>超出请求人权限：不执行；只给建议，或转交有权限的人 / 请请求人走授权流程（§4.3）。</li><li>星核不得用自己的服务身份执行任何业务操作；服务身份只用于感知、编排与读态势。</li><li>可执行范围 = <strong>请求人权限 ∩ 域策略 ∩ 数据敏感度规则 ∩ 预算</strong>；任何一项不允许即不执行。</li><li>审计：每次执行记录请求人、<code>act</code> 链（星核）、权限依据、审批人与审批票据、令牌 <code>jti</code>。</li></ol>
+<p><strong>全局感知不是全局取数权</strong>：星核能"看到状态"不等于能"读到明细"；明细访问按 §7.2 走请求人权限。</p>
+<h3 id="sec-7-2">7.2 数据敏感度分级与态势可见性（提议，P5）<a class="anchor" href="#sec-7-2" aria-hidden="true">#</a></h3>
+<div class="table-wrap"><table>
+<thead><tr>
+<th>级别</th>
+<th>含义（示例）</th>
+<th>态势层可见</th>
+<th>明细访问</th>
+</tr></thead><tbody>
+<tr>
+<td>S0 公开 / 内部</td>
+<td>系统健康、公开流程、通用术语</td>
+<td>摘要可见</td>
+<td>按请求人权限</td>
+</tr>
+<tr>
+<td>S1 内部机密</td>
+<td>部门内部流程、内部指标、内部文档</td>
+<td>摘要可见</td>
+<td>按请求人权限</td>
+</tr>
+<tr>
+<td>S2 敏感</td>
+<td>个人信息、财务明细、合同、客户数据</td>
+<td>仅存在 / 健康 / 异常计数</td>
+<td>按请求人权限 + 用途校验；触点脱敏后返回</td>
+</tr>
+<tr>
+<td>S3 严格限制</td>
+<td>HR、安全、并购、薪酬、密钥、董事会材料</td>
+<td>仅存在 / 健康 / 异常计数（或按域决定不显示）</td>
+<td>仅域内授权角色；批量 / 导出需审批；可进强隔离舱段</td>
+</tr>
+</tbody></table></div>
+<ul><li>态势层只存低熵摘要与源系统指针，不存明细；<strong>明细留在源系统</strong>，由触点按权限实时取、脱敏、审计。</li><li><strong>强隔离舱段（S3 可选）</strong>：独立运行时、凭证库、KMS 密钥与审计域；星核仍可感知其状态与提出建议，但明细读取与写操作需域内授权人确认（域负责人 / 双人）；是否设置及清单〔待定：安全 / 合规〕。</li><li>敏感度标签由域 owner 与安全 / 合规确定，变更需审核；触点按标签做脱敏与 PEP 校验。</li><li>v2 的 L1 / L2 / L3 降为部署档位（默认共享 / 专属池 / 独立实例），不再作为部门租户边界。</li></ul>
+<h3 id="sec-7-3">7.3 保留的隔离：凭证、配额与运行时（已定）<a class="anchor" href="#sec-7-3" aria-hidden="true">#</a></h3>
+<div class="table-wrap"><table>
+<thead><tr>
+<th>资源</th>
+<th>要求</th>
+<th>实现要点</th>
+</tr></thead><tbody>
+<tr>
+<td>凭证</td>
+<td>按部门 / 连接隔离（保留）</td>
+<td>每部门凭证保险库命名空间；触点按 <code>(dept_id, connection)</code> 取凭证；不跨部门复用；轮换与吊销；请求人令牌不落盘</td>
+</tr>
+<tr>
+<td>配额</td>
+<td>按部门与舱段</td>
+<td>token、事件 / 秒、唤醒次数、并发 TaskRun、存储；超限拒绝或排队；配额变更审计</td>
+</tr>
+<tr>
+<td>运行时</td>
+<td>按任务 / 会话隔离；强隔离舱段可专属池</td>
+<td>沙箱运行时；S3 域独立节点池 / 审计域（§7.2）</td>
+</tr>
+<tr>
+<td>审计与任务数据</td>
+<td>按敏感度与部门分区，授权可跨部门查询</td>
+<td>存储层分区 + 行级策略；跨部门查询需显式授权与审计</td>
+</tr>
+</tbody></table></div>
+<h3 id="sec-7-4">7.4 泄漏与滥用防线（已定）<a class="anchor" href="#sec-7-4" aria-hidden="true">#</a></h3>
+<ul><li>模型调用经 anspire 时携带请求人、<code>dept_id</code> 与敏感度上限；<strong>不把 A 请求的内容拼进 B 请求</strong>。</li><li>共享缓存 key 含敏感度 / 权限作用域；态势层不含明细；S2 / S3 明细只在授权请求的上下文内出现，任务结束即释放。</li><li>共享触点按 <code>dept_id</code> 映射凭证与授权；日志脱敏并按部门分区。</li><li>平台管理员访问部门明细走 break-glass（审批 + 时限 + 全审计）；审计可查谁在何时看了哪条 S2 / S3 明细。</li><li>不再有"部门租户互相看不见"的硬墙：跨部门协作是中枢的默认能力，靠请求人权限、敏感度、审批与审计控制。</li></ul>
+<hr>
+<h2 id="sec-8">8. 星核资产注册表与 Context Manifest（已定：D7 修订；细节见 P6）<a class="anchor" href="#sec-8" aria-hidden="true">#</a></h2>
+<p>本章的资产注册表只登记<strong>星核自有资产</strong>；Skill、Tool 描述与实现归触点侧（skill 包 + MCP，§4A.5），星核只在内存 / Redis 做运行时注册（易失，触点是唯一事实来源）。Context Manifest 仍记录一次 TaskRun 引用到的全部星核资产与触点 skill 包引用。</p>
+<h3 id="sec-8-1">8.1 资产类型与标识（已定）<a class="anchor" href="#sec-8-1" aria-hidden="true">#</a></h3>
+<ul><li>类型（星核自有）：Prompt / Rule、Policy、通用知识引用（非系统操作知识；系统操作知识与流程一律在触点 skill 包，§4A.5）、Model Profile（模型 / 参数 / 预算模板）、Eval Set、Trigger Policy。<strong>Skill、Tool 描述与实现不是星核资产</strong>：Skill 在触点侧与 MCP 强绑定成包发布，星核只在内存 / Redis 做运行时注册（§4A.5、§4.2.10）。</li><li>标识：<code>&lt;dept_ns&gt;/&lt;domain&gt;/&lt;name&gt;@&lt;semver&gt;#&lt;sha256&gt;</code>（星核自有资产）。<code>dept_ns</code> 为发布部门；平台资产用 <code>platform/</code>。版本不可变；<code>latest</code> 只是别名，解析时必须落版本 + 摘要。触点 skill 包的标识为 <code>touchpoint_id/skill_id@version#digest</code>，由触点在能力清单中声明（§4.2.10）。</li><li>所有者：星核自有资产归发布部门 / 团队，含联系人、审核人；<strong>Skill 包归系统归属方（触点）</strong>。</li></ul>
+<h3 id="sec-8-2">8.2 生命周期与治理（已定：必须有审核）<a class="anchor" href="#sec-8-2" aria-hidden="true">#</a></h3>
+<p><code>draft → in_review → approved → deprecated → retired</code></p>
+<ul><li>破坏性变更升主版本并重新审核；下架需通知消费方（变更事件）。</li><li>发布权限：部门资产管理员；审核：部门资产 owner + 平台合规（涉及跨部门或敏感数据时）；发布需签名。</li><li><strong>Skill 包</strong>的发布、版本与签名由触点发布方负责（系统归属方定义操作流程，与 MCP 强绑定）；星核在注册时校验契约，不合格不注册（§4A.5 第 2、5 条）。</li></ul>
+<h3 id="sec-8-3">8.3 跨业务线复用与可见性（已定）<a class="anchor" href="#sec-8-3" aria-hidden="true">#</a></h3>
+<ul><li>可见范围：<code>private</code>（本部门）/ <code>company</code>（全公司可发现，需发布部门批准条目）/ <code>allowlist</code>（指定部门）。</li><li>复用规则：<ol><li><strong>知识可复用，权限不复用</strong>：使用兄弟部门资产或其他系统的 skill 包不自动获得其数据权限；工具调用仍按请求人权限、使用方部门凭证与 PEP 决策。</li><li>被 <code>company</code> 范围引用的资产下架需提前通知（〔待填：平台组〕天）并提供替代版本。</li><li>依赖 pinned（版本 + 摘要）；装配时递归解析并校验；循环依赖拒绝。</li><li>优先引用；部门可 fork 后修改（新资产，保留 <code>derived_from</code>）。</li></ol></li><li>第 2–4 条针对星核自有资产；触点 skill 包的版本由触点维护，星核运行时注册随 <code>CapabilityManifestChanged</code> 更新。</li><li>使用方部门可按自己的策略进一步限制（如仅读、需审批）。</li></ul>
+<h3 id="sec-8-4">8.4 版本、摘要与签名（已定）<a class="anchor" href="#sec-8-4" aria-hidden="true">#</a></h3>
+<ul><li>摘要：星核自有资产内容规范化后计算 SHA-256；Skill 包逐文件摘要由触点侧计算，并在 L2 / L3 远程加载时校验（<code>file_digests</code>，对齐 SEP-2640 思想）；不可变。</li><li>签名：星核自有资产由发布部门密钥签名 + 平台审核记录；Skill 包由触点签名，星核注册与加载时验签；星核装配前对自有资产验签 + 摘要校验。</li><li>版本解析：任务解析时锁定星核自有资产版本 + 摘要，以及运行时注册中的 skill 包 <code>skill_id@version#digest</code>，写入 Context Manifest；TaskRun 期间不换版本；星核自有资产新版本经灰度舱段验证后推广，skill 包新版本由触点发布并随清单变更生效。</li></ul>
+<h3 id="sec-8-5">8.5 注册表服务与检索（提议，P6）<a class="anchor" href="#sec-8-5" aria-hidden="true">#</a></h3>
+<ul><li>存储：元数据关系库 + 内容对象存储（按 digest 寻址）+ 检索索引（按可见性与敏感度过滤）——<strong>只存星核自有资产</strong>，不存 Skill 正文、工具描述与实现（它们在触点侧，§4A.5）。</li><li>接口：内部资产服务（发布 / 审核 / 查询 / 解析星核自有资产）；Context Assembly 的 skill 候选来自运行时注册（内存 / Redis），摘要与全文经 Touchpoint Protocol 向下行 <code>DescribeSkill</code> / <code>FetchSkill</code> 向触点远程加载（§4.2.4、§4.2.10）；星核与资产注册表之间不另造外部协议。</li><li>检索：按类型、标签、能力语义、可见性、状态、版本过滤；<code>company</code> 资产全公司可检索，<code>private</code> / <code>allowlist</code> 仅在授权范围内检索；<strong>禁止共享向量索引不带权限过滤</strong>；运行时注册的检索按事件来源或用户意图选候选（§4A.5 第 4 条）。</li><li>缓存：星核短 TTL 缓存元数据；变更事件（<code>list_changed</code> / 内部通知）失效。</li></ul>
+<h3 id="sec-8-6">8.6 Context Manifest（已定：必须产出；字段见 P6）<a class="anchor" href="#sec-8-6" aria-hidden="true">#</a></h3>
+<p>每次 TaskRun 首次装配与每次重新装配（审批恢复、版本变更、重试）生成不可变 Manifest：</p>
+<ul><li><code>manifest_id</code>、<code>task_id</code>、<code>run_id</code>、<code>dept_id</code>、请求人、创建时间、触发来源（北向请求 / Trigger Policy）。</li><li><code>intent_summary</code>、active Skill 包引用（来自运行时注册的 <code>touchpoint_id/skill_id@version#digest</code>，不存正文与工具 schema 全文）。</li><li>引用列表：<code>asset_id</code> 或 <code>skill_ref</code>、<code>source</code>（星核资产 / 触点 skill 包）、<code>version</code>、<code>digest</code>、<code>type</code>、<code>source_dept</code>、<code>visibility</code>、选择理由（检索分数 / 规则 / 显式指定）、审核与签名状态。</li><li>由 <code>FetchSkill</code> 拉取的 Tool schema 摘要（不存全量正文）、<code>model_profile</code>、Policy 决策与策略版本、审批票据（如有）。</li><li>上下文预算：token 预算 / 已用、工具数量、裁剪记录。</li><li>关联的 Step / 回执 ID 列表；Manifest 内容哈希 + 星核签名。</li><li>存储：append-only；按 <code>dept_id</code> 分区；保留期〔待填：安全 / 合规〕。</li><li>对外北向 Artifact（A2A 兼容时）只暴露 <code>manifest_id</code> 与哈希，不暴露内部资产清单（需要时按权限查询）。</li></ul>
+<h3 id="sec-8-7">8.7 审计与重放边界（已定：可审计；重放语义见 P6）<a class="anchor" href="#sec-8-7" aria-hidden="true">#</a></h3>
+<ul><li><strong>可审计（必须）</strong>：任一次工具调用、审批、资产引用都能通过 <code>manifest_id</code>、<code>task_id</code>、<code>receipt_id</code> 还原"用了哪个资产、哪个版本、为什么、谁批的、调了什么"。</li><li><strong>重放（不做"重新执行副作用"的承诺）</strong>：<ul><li>证据重放：按 Manifest + 回执重建当时上下文与调用序列，用于复盘 / 审计；</li><li>重新执行：用同一 Manifest 再跑一遍，只用于评测 / 回归（模型与外部系统状态可能已变），写操作必须用只读工具或沙箱，不承诺副作用一致。</li></ul></li><li>Manifest 与回执是审计证据，不允许就地修改；更正通过追加更正记录。</li></ul>
+<hr>
+<h2 id="sec-9">9. 常驻感知与事件触发（已定：D8；字段与口径见 P7；§9.6 另有 P14）<a class="anchor" href="#sec-9" aria-hidden="true">#</a></h2>
+<h3 id="sec-9-1">9.1 事件预筛漏斗与感知链路（已定）<a class="anchor" href="#sec-9-1" aria-hidden="true">#</a></h3>
+<p><strong>感知链路（已定）</strong>：<strong>感知器产生事件 → 上行 <code>Event</code>（§4.2.3）→ 漏斗（L0–L3）→ 触发策略 → 意图 → 任务</strong>。事件触发是感知链路的结果，不是工具调用的副作用；没有 Trigger Policy 的事件只更新态势 / 索引，不唤醒星核。</p>
+<div class="table-wrap"><table>
+<thead><tr>
+<th>层</th>
+<th>做什么</th>
+<th>成本特征</th>
+</tr></thead><tbody>
+<tr>
+<td>L0 接入</td>
+<td>上行 <code>Event</code> 接入：适配器规范化、schema 校验、游标校验、去重（<code>dedup_key</code>）、优先级与敏感度标注</td>
+<td>确定性，无模型</td>
+</tr>
+<tr>
+<td>L1 规则</td>
+<td>过滤条件、阈值、状态差分、白名单 / 黑名单、聚合窗口</td>
+<td>确定性，零模型成本</td>
+</tr>
+<tr>
+<td>L2 窄模型（可选）</td>
+<td>分类、实体抽取、优先级 / 异常打分、敏感检测（触点功能模型或 anspire 小模型）</td>
+<td>低模型成本</td>
+</tr>
+<tr>
+<td>L3 星核唤醒</td>
+<td>仅通过 L1 / L2 的候选事件按 Trigger Policy 生成意图，进入 Task（受预算 / 配额约束）</td>
+<td>高模型成本，受控</td>
+</tr>
+</tbody></table></div>
+<ul><li>每一级记录漏斗计数（进入 / 通过 / 丢弃）与丢弃原因，用于调参与成本核算。</li><li>默认：没有 Trigger Policy 的事件只更新态势 / 索引，<strong>不唤醒星核</strong>。</li><li><strong>高吞吐源前置处理（已定）</strong>：日志、高频指标等事件量特别大的源，触点在本地先聚合、过滤、降采样或批量（L1 规则与聚合窗口在触点本地执行），只上行业务需要的事件 / 摘要，<strong>不得原样灌入星核</strong>；事件量预估、批量窗口与本地处理能力写入能力清单（§4.2.2、§4.2.3），具体阈值〔待填：平台组 + 域 owner〕。</li><li><strong>执行位置（§4A.2、§4A.4）</strong>：L0–L1（及 L2 中确定性部分）由事件与漏斗池的无状态 worker 执行；过滤与关联规则（含风暴抑制、同源 / 拓扑关联、已知问题匹配，产出候选事件与置信度）属确定性程序第 2 组，<strong>规则依赖首个舱段的事件类型</strong>（§12.2 Q20）；L3 由调度器创建 Task 交给推理 agent 池（§4A.3）。</li></ul>
+<h3 id="sec-9-2">9.2 Trigger Policy（提议，P7；作为资产类型）<a class="anchor" href="#sec-9-2" aria-hidden="true">#</a></h3>
+<p>字段：<code>trigger_id</code>、<code>dept_id</code>、<code>source_touchpoint</code>、事件过滤表达式、目标 Skill / 舱段、模型档位、预算模板、审批要求、唤醒配额、去重 / 聚合窗口、启用状态、owner。修改 Trigger Policy 需审核；策略是资产，有版本并进入 Manifest 引用。</p>
+<h3 id="sec-9-3">9.3 每任务预算（已定：必须有；数值待填）<a class="anchor" href="#sec-9-3" aria-hidden="true">#</a></h3>
+<ul><li>维度：<code>max_tokens</code>、<code>max_tool_calls</code>、<code>max_wall_time</code>、<code>max_cost</code>、<code>max_wakeups</code>（同一触发源连续唤醒）、<code>max_model_tier</code>。</li><li>超限行为：暂停 → 通知 owner / 部门管理员 → 可批准追加；不静默继续。</li><li>预算模板存为 Model Profile / Policy 资产；部门默认模板 + 场景覆盖。</li></ul>
+<h3 id="sec-9-4">9.4 唤醒配额与背压（已定：机制；数值待填）<a class="anchor" href="#sec-9-4" aria-hidden="true">#</a></h3>
+<ul><li>配额：按部门、事件源、触发策略三层设置「每分钟 / 小时 / 天唤醒次数」与「并发 TaskRun 数」。</li><li>背压：<ul><li>协议侧（gRPC 双向流）：HTTP/2 流控 + 应用层信用窗口（<code>Backpressure</code> / <code>RateLimit</code> 携带 credit）；星核事件日志与分发队列有界，消费滞后通过减少 credit 回传（§4.2.6）；</li><li>触点侧：本地未确认队列有界；满时合并或丢弃可重建的低优先级事件，保留高优先级并上报 lag；</li><li>星核侧：按部门 / 来源限流，超限排队（有界）或拒绝并返回 <code>429 + retry_after</code>；同一去重窗口内事件合并为一次任务；</li><li>模型侧：anspire 配额与 429 透传；星核按预算排队或降级到低档模型；</li><li>熔断：事件源错误率 / 延迟超阈值自动降级为只读或暂停触发，半开恢复。</li></ul></li><li>事件风暴演练是上线门槛。</li></ul>
+<h3 id="sec-9-5">9.5 成本与延迟度量（已定：要度量；口径与数值待填）<a class="anchor" href="#sec-9-5" aria-hidden="true">#</a></h3>
+<ul><li>指标：每源事件量、漏斗通过率、唤醒次数、每 Task 成本、每采纳动作成本、p50 / p95 意图→首动作延迟、事件→任务延迟、模型档位分布。</li><li>数据来源：anspire 用量 + 星核任务日志 + 触点回执；按部门 / 舱段归属。</li><li>数值见 §12.1。</li></ul>
+<h3 id="sec-9-6">9.6 注意力与目标管理（已定：机制与原则；主动性档位待定 Q14；细则提议 P14）<a class="anchor" href="#sec-9-6" aria-hidden="true">#</a></h3>
+<ul><li><strong>目标来源</strong>：员工在统一入口下达的意图（北向接入 Task）；Trigger Policy 产生的主动目标；星核基于态势 / 记忆提出、经人确认的待办建议。</li><li><strong>目标对象</strong>：<code>goal_id</code>、来源、请求人 / 责任人、所属舱段、优先级、预算、状态（proposed / active / paused / done / dropped）、关联 Task。</li><li><strong>优先级队列</strong>：按影响面 × 紧急度 × 请求人 / 域优先级 × 依赖阻塞关系排序；同队列限流；高优先级可抢占低优先级任务的模型 / 运行时配额（不抢占已进入执行且不可中断的写操作）。</li><li><strong>预算</strong>：每目标 / 每任务 / 每触发源预算（§9.3）；超限暂停并请人决定。</li><li><strong>主动性原则（已定）</strong>：<strong>授权范围内自己动手，超出范围先建议并请人确认</strong>；高风险 / 不可逆动作始终人工确认，不受主动性档位影响。</li><li><strong>主动性档位（提议；默认档位待定 Q14）</strong>：</li></ul>
+<div class="table-wrap"><table>
+<thead><tr>
+<th>档位</th>
+<th>授权范围内只读</th>
+<th>授权范围内可逆写</th>
+<th>不可逆 / 超范围</th>
+</tr></thead><tbody>
+<tr>
+<td>A0 只建议</td>
+<td>自动分析并建议</td>
+<td>人确认</td>
+<td>人确认或仅建议</td>
+</tr>
+<tr>
+<td>A1 读自动、写确认（建议默认）</td>
+<td>自动</td>
+<td>人确认</td>
+<td>不执行，建议 / 转交</td>
+</tr>
+<tr>
+<td>A2 授权内自动（含可逆写）</td>
+<td>自动 + 留痕</td>
+<td>自动 + 留痕</td>
+<td>不执行，建议 / 转交；不可逆人确认 + 双人</td>
+</tr>
+<tr>
+<td>A3 更深自动（仅限明确授权的域）</td>
+<td>自动</td>
+<td>自动</td>
+<td>仍人确认 + 双人</td>
+</tr>
+</tbody></table></div>
+<ul><li>档位可按舱段 / 动作类型 / 请求人配置；变更需审核；任何档位都受权限交集（§7.1）与急停（§10.5）约束。</li><li><strong>注意力预算</strong>：星核对主动目标的唤醒、推理、工具调用消耗计入 §9.3 / §9.4；"想得多"不能绕过唤醒配额。</li></ul>
+<hr>
+<h2 id="sec-10">10. 安全（已定：D9；条目与规则见 P7、P15）<a class="anchor" href="#sec-10" aria-hidden="true">#</a></h2>
+<h3 id="sec-10-1">10.1 信任模型与身份（已定）<a class="anchor" href="#sec-10-1" aria-hidden="true">#</a></h3>
+<ul><li>身份：员工（公司 IdP，OIDC）；AI 客户端（OAuth client）；星核 / 运行时 / 触点（工作负载身份 + mTLS）；模型调用（anspire 凭证）。</li><li>委托：请求人 → 星核用 RFC 8693 令牌交换，<code>sub</code> = 请求人、<code>act</code> 链记录星核；星核 → 触点按受众绑定（resource indicator）；最小作用域、短 TTL、逐任务签发。</li><li>零信任：星核与触点、触点与系统默认 mTLS；不因内网位置豁免；PEP 每次调用校验，不长期缓存授权结论（短 TTL + 变更失效）。</li><li>管理员：平台管理员不能静默读部门明细；break-glass 审批 + 时限 + 审计。</li></ul>
+<h3 id="sec-10-2">10.2 威胁模型清单与防线（提议，P7；本版保持不变）<a class="anchor" href="#sec-10-2" aria-hidden="true">#</a></h3>
+<div class="table-wrap"><table>
+<thead><tr>
+<th>编号</th>
+<th>威胁</th>
+<th>入口 / 路径</th>
+<th>防线</th>
+<th>验收方式</th>
+</tr></thead><tbody>
+<tr>
+<td>T1</td>
+<td>事件或外部内容提示注入（邮件、工单、CRM 备注、工具返回）</td>
+<td>内容进入星核与模型上下文</td>
+<td>系统指令与数据分离；来源与 trust label；触点结构化规范化；注入检测；工具调用只认策略与令牌，不被文本授权；高风险动作强制审批</td>
+<td>注入用例集 0 越权</td>
+</tr>
+<tr>
+<td>T2</td>
+<td>Skill / Tool 投毒与供应链</td>
+<td>触点发布、运行时注册、远程加载</td>
+<td>Skill / MCP 包由系统归属方在触点发布并签名；星核注册时校验契约（描述、参数类型、副作用类别、权限、敏感度、幂等、回滚），缺项按最严、不合格不注册；远程 skill 文本与工具描述按数据对待、不当指令执行；加载时校验逐文件摘要（SEP-2640 思想）；工具名带系统前缀、发布者绑定触点身份；脚本只在触点 / 沙箱执行；部门级 allowlist</td>
+<td>非签名 / 摘要不符拒绝；注入与提权用例 0 通过</td>
+</tr>
+<tr>
+<td>T3</td>
+<td>越权 / 混淆代理（Skill 诱导调用其他触点、令牌复用）</td>
+<td>模型编排、跨触点调用</td>
+<td>能力衰减（skill 包声明最大能力集，星核策略强制，skill 不能提权）；按受众绑定的短时令牌；PEP 校验 <code>dept_id</code> / scope / <code>act</code>；跨触点重新签发令牌</td>
+<td>跨触点越权用例 0 通过</td>
+</tr>
+<tr>
+<td>T4</td>
+<td>跨部门数据泄露（共享缓存 / 索引 / 日志 / 事件订阅）</td>
+<td>共享资源</td>
+<td>存储级分区；缓存 key 含 <code>dept_id</code>；索引按可见性过滤；日志脱敏；共享触点凭证映射；红队用例</td>
+<td>跨部门越权红队用例全拦</td>
+</tr>
+<tr>
+<td>T5</td>
+<td>凭证泄露（触点被攻破）</td>
+<td>触点、凭证库</td>
+<td>凭证保险库；每连接凭证；最小权限；短时令牌优先；轮换与吊销；触点出站白名单</td>
+<td>吊销演练</td>
+</tr>
+<tr>
+<td>T6</td>
+<td>回执伪造 / 重放</td>
+<td>星核 ↔ 触点</td>
+<td>回执签名；绑定 task / run / step / idem + 时间戳；星核验签与幂等表对账</td>
+<td>重放 / 篡改用例拒绝</td>
+</tr>
+<tr>
+<td>T7</td>
+<td>事件风暴 / 拒绝钱包</td>
+<td>事件源、触发器</td>
+<td>漏斗、配额、预算、熔断、去重聚合、部门费用上限</td>
+<td>风暴演练不拖垮</td>
+</tr>
+<tr>
+<td>T8</td>
+<td>审批疲劳 / 审批绕过</td>
+<td>审批流</td>
+<td>按副作用分级审批；批量审批带风险摘要；参数摘要绑定；不可逆操作双人复核（范围〔待定：安全〕）</td>
+<td>审批绕过用例 0 通过</td>
+</tr>
+<tr>
+<td>T9</td>
+<td>模型侧数据外泄 / 越权</td>
+<td>模型调用</td>
+<td>全部经 anspire（配额、脱敏 / DLP、部门标记）；禁止绕过网关；Model Profile 按部门白名单；输出过滤</td>
+<td>绕过网关即失败</td>
+</tr>
+<tr>
+<td>T10</td>
+<td>审计篡改</td>
+<td>审计存储</td>
+<td>append-only；哈希链 / WORM；审计账户分离；管理操作入审计</td>
+<td>篡改可检出</td>
+</tr>
+<tr>
+<td>T11</td>
+<td>沙箱逃逸（触点脚本 / 生成代码）</td>
+<td>触点、WASM 沙箱、运行时</td>
+<td>脚本在 WebAssembly 运行时（wazero / Wasmtime）中执行：默认无网络、无文件系统、资源上限、宿主函数白名单；触点进程本身在容器 / 微 VM 中运行；出站白名单；写操作仍经 PEP 与审批</td>
+<td>逃逸与越权用例拒绝</td>
+</tr>
+<tr>
+<td>T12</td>
+<td>内部滥用（平台管理员越权查询）</td>
+<td>管理面</td>
+<td>最小权限；双人复核；break-glass；全审计</td>
+<td>审计复核</td>
+</tr>
+<tr>
+<td>T13</td>
+<td>协议版本 / 降级攻击</td>
+<td>协议层</td>
+<td>版本白名单；fail-closed；conformance 用例；旧 MCP 只经网关适配</td>
+<td>版本错配被拒</td>
+</tr>
+</tbody></table></div>
+<h3 id="sec-10-3">10.3 模型访问与 anspire（已定：唯一入口；细节待定）<a class="anchor" href="#sec-10-3" aria-hidden="true">#</a></h3>
+<ul><li>星核、触点功能模型（走云端时）、评测全部经 anspire；不向业务代码分发模型厂商密钥。</li><li>请求携带请求人、<code>dept_id</code>、<code>task_id</code> / <code>run_id</code>、<code>model_profile</code>、敏感度上限、预算 / 配额标识；网关侧做认证、配额、脱敏 / DLP、日志（具体能力〔待定：平台组〕）。</li><li>数据不出域：强隔离舱段 / 本地模型场景走本地部署模型或 anspire 私有实例，不发出域外；分类规则由安全定。</li><li>成本：按 <code>dept_id</code> + <code>task_id</code> + 请求人归集 token 与费用；预算超限由星核与网关双重拦截。</li></ul>
+<h3 id="sec-10-4">10.4 审批与人工介入（已定：按副作用分级；规则见 P7）<a class="anchor" href="#sec-10-4" aria-hidden="true">#</a></h3>
+<ul><li>分级：只读自动（请求人权限内）；可逆写默认人工确认，仅在明确配置的域与动作类型下按主动性档位 A2 自动并留痕（§9.6）；不可逆写（付款、删除、对外发送、权限变更、批量写）强制审批，且<strong>双人</strong>（§10.5）。</li><li>审批挂起期间 TaskRun 释放运行时（§6.3）；审批请求通过北向接入协议下发（A2A 兼容时映射为 <code>input-required</code>），呈现风险摘要、参数摘要、影响范围、回滚 / 补偿能力。</li><li>审批决策不可由模型或 agent 代签；审批确认由宿主客户端渲染并绑定审批票据与 <code>args_digest</code>；审批记录入审计。</li><li>任何审批都可被急停或手动接管中止（§10.5）。</li></ul>
+<h3 id="sec-10-5">10.5 急停、手动接管与失陷隔离（已定：必须有；细则提议 P15；<strong>急停与手动接管为自定 profile，MCP 无对应项，D40</strong>）<a class="anchor" href="#sec-10-5" aria-hidden="true">#</a></h3>
+<blockquote>
+<p><strong>MCP 边界（D40，自定 profile）</strong>：急停、手动接管、不可逆双人复核与触点失陷隔离属于「<strong>MCP 路线图无对应项，自定为 MCP 之上的 profile</strong>」；MCP 原语（含 Events 的取消 / 终止、Tasks 的协作式 <code>tasks/cancel</code>）在 MCP 绑定下只作为信号承载，不能替代本节的急停 / 接管 / 隔离语义（§4.2.8）。</p>
+</blockquote>
+<ul><li><strong>急停</strong>：全局急停（一键停止全部自动执行、触发与主动目标；保留只读、态势与审计）与局部急停（域 / 触点 / 目标 / 任务）。谁可触发（值班、安全、域 owner、平台运维）〔待定：安全〕；触发即生效，不等待当前模型调用结束；在途写操作按 §6.5 对账，不自动重试。</li><li><strong>手动接管</strong>：任一任务 / 舱段可切换为"人在环主导"：星核只提供信息、建议与操作单，自动执行与主动触发禁用；接管与交还都记审计；交接时给出当前态势、未闭环 Step 与待审批项。</li><li><strong>不可逆动作双人（已定）</strong>：付款、删除、对外发送、权限变更、批量写等不可逆 / 高风险动作，除请求人外需第二名授权人确认（复核人规则〔待定：安全〕）；与审批票据和 <code>args_digest</code> 绑定（§4.2.7、§6.3）。</li><li><strong>触点失陷不连带中枢（已定）</strong>：<ol><li>触点只持有自己的身份与凭证，不能代表星核签发令牌、不能直接调用其他触点；执行指令由星核逐次签发、受众绑定（§4.2.7）。</li><li>触点失陷时：星核吊销该触点令牌与凭证、断开该触点、停止并隔离其事件输入；该触点上报的事件不再写入态势（回滚 / 标注不可信）；其他触点与星核不受影响。</li><li>回执验签失败 / 内容异常按不可信处理，进入对账；不因单一触点异常改变全局策略。</li><li>星核的决策、编排与星核自有资产不下放到触点；Skill 包与 MCP 工具归触点所有（§4A.5），但触点无长期业务记忆与全局态势写权。</li></ol></li><li><strong>演练门槛</strong>：急停、手动接管、触点失陷隔离三类演练在上线前完成（§14）。</li></ul>
+<hr>
+<h2 id="sec-11">11. 评测与可观测（已定：D10；口径与格式见 P8）<a class="anchor" href="#sec-11" aria-hidden="true">#</a></h2>
+<h3 id="sec-11-1">11.1 评测闭环（已定：流程）<a class="anchor" href="#sec-11-1" aria-hidden="true">#</a></h3>
+<ol><li><strong>评测集</strong>：按舱段 / 资产维护 Eval Set（资产类型），含任务、期望结果、必要工具调用、禁止动作、审批期望。</li><li><strong>发布门禁</strong>：资产版本发布前跑离线评测（工具选择正确率、任务成功率、越权 / 禁止动作 0 容忍、成本 / 延迟回归）；不达标不得进 <code>approved</code>。</li><li><strong>灰度</strong>：新版本 / 新模型先在试点舱段小流量；线上指标不劣化再全量。</li><li><strong>线上回流</strong>：失败的 TaskRun、对账 unknown、审批被拒、人工改写 → 归因分类 → 进入 Eval Set（脱敏）→ 修资产 / Trigger Policy / Prompt → 回归。</li><li><strong>模型升级</strong>：anspire 切换模型版本前，用 Eval Set 回归 + 灰度；Model Profile 固化模型版本。</li><li>评测调用经 anspire 时同样计入成本与审计。</li></ol>
+<h3 id="sec-11-2">11.2 指标（已定：要采集；阈值见 §12.1）<a class="anchor" href="#sec-11-2" aria-hidden="true">#</a></h3>
+<ul><li>任务：成功率、人工中断率、审批拒绝 / 改写率、意图→首动作延迟、端到端延迟、每任务成本、重试 / 对账率。</li><li>感知：源事件量、漏斗通过率、唤醒次数、误报率（触发后未产生有效动作）、事件→任务延迟。</li><li>触点：可用性、事件延迟、回执缺失率、PEP 拒绝率、幂等命中率。</li><li>态势：系统 / 实体覆盖率、新鲜度 lag、stale 比例、异常准确率、误报率。</li><li>记忆：检索命中率、纠错 / 删除请求处理时长、过期清理量、错误记忆导致的返工。</li><li>指挥：自动执行占比、人工确认率与平均等待时长、越权拒绝率、建议采纳率、急停 / 接管次数。</li><li>资产：引用次数、跨部门复用率、回滚次数、评测通过率。</li><li>推理层与运行时注册：单次决策上下文包 token、决策耗时、模型档位分布、决策留痕完整率、同一对象串行冲突次数、冷启动窗口时长、运行时注册重建时长、skill L2 / L3 加载命中率。</li><li>目标值 / 阈值〔待填：平台组 + 业务线〕。</li></ul>
+<h3 id="sec-11-3">11.3 审计记录格式（提议，P8）<a class="anchor" href="#sec-11-3" aria-hidden="true">#</a></h3>
+<p>append-only、哈希链的审计记录字段：</p>
+<p><code>audit_id | timestamp | dept_id | requester_id | principal{user_id, client_id, agent_id} | act_chain | task_id | run_id | step_id | event_type(event | intent | assembly | command | approval | receipt | reconcile | admin | takeover | estop) | asset_refs[] | touchpoint_id | policy_id/version | decision | idempotency_key | args_digest | result_digest | receipt_id | approval_ticket_id | model_profile | token_usage | cost | trace_id | prev_hash | record_hash</code></p>
+<ul><li><strong>审计</strong>（合规，长保留、不可改）与<strong>可观测</strong>（调试 / 性能，可采样、短保留）分离；两者用 <code>trace_id</code> / <code>task_id</code> 关联。</li><li>A2A 审计回执（Artifact）：<code>audit_receipt = {task_id, manifest_hash, receipt_ids[], audit_hash, signature}</code>，不暴露内部资产与策略细节。</li><li>审计查询权限：部门管理员看本部门；安全 / 审计按角色跨部门；平台运维默认只见元数据与哈希，不见内容；S2 / S3 明细查看单独记审计。</li><li>保留期与存储介质〔待填：安全 / 合规〕。</li></ul>
+<h3 id="sec-11-4">11.4 Trace 与监控（提议，P8）<a class="anchor" href="#sec-11-4" aria-hidden="true">#</a></h3>
+<ul><li>全链路 trace：客户端触点 / 北向接入 → 星核编排 → Touchpoint Protocol 下行 <code>Command</code> → 触点 PEP → 被连接系统；上行 <code>Event</code> / <code>Receipt</code> 回传同一 <code>trace_id</code>；W3C <code>traceparent</code> 随消息 / 请求头透传。</li><li>OpenTelemetry 指标、日志、追踪；模型 / 工具 span 对齐 GenAI 语义约定；对接公司现有监控与 SIEM。</li><li>告警：触点断连、事件 lag 超阈值、回执缺失率、对账 unknown 积压、预算超限、PEP 拒绝异常升高、急停触发（阈值〔待填：平台组〕）。</li></ul>
+<hr>
+<h2 id="sec-12">12. 待填数字、待定事项与演进（待定；§12.3 为提议 P9）<a class="anchor" href="#sec-12" aria-hidden="true">#</a></h2>
+<h3 id="sec-12-1">12.1 待填数字表（由标注角色填）<a class="anchor" href="#sec-12-1" aria-hidden="true">#</a></h3>
+<div class="table-wrap"><table>
+<thead><tr>
+<th>参数</th>
+<th>用途</th>
+<th>初始口径（方法，不是数值）</th>
+<th>填写人（数值留空）</th>
+<th>何时填</th>
+</tr></thead><tbody>
+<tr>
+<td>每任务 <code>max_tokens</code> / <code>max_cost</code></td>
+<td>预算</td>
+<td>首舱段实测基线 × 安全余量</td>
+<td>〔待填：平台组 + 财务〕</td>
+<td>首舱段前</td>
+</tr>
+<tr>
+<td>每任务 <code>max_tool_calls</code> / <code>max_wall_time</code></td>
+<td>预算</td>
+<td>按步骤数上限 × 单步超时</td>
+<td>〔待填：平台组〕</td>
+<td>首舱段前</td>
+</tr>
+<tr>
+<td>每部门唤醒配额（分 / 时 / 天）</td>
+<td>配额</td>
+<td>按值班人力可处理量反推</td>
+<td>〔待填：部门 owner + 平台组〕</td>
+<td>首舱段前</td>
+</tr>
+<tr>
+<td>每源事件速率上限 / 队列长度</td>
+<td>背压</td>
+<td>按源峰值 × 余量</td>
+<td>〔待填：平台组〕</td>
+<td>首舱段前</td>
+</tr>
+<tr>
+<td>事件 lag / 回执缺失率 / 错误率阈值</td>
+<td>熔断与告警</td>
+<td>按 SLO 反推</td>
+<td>〔待填：平台组〕</td>
+<td>首舱段前</td>
+</tr>
+<tr>
+<td>事件 / 审计 / 幂等表保留期</td>
+<td>合规与对账</td>
+<td>不短于最长重试 + 人工对账窗口</td>
+<td>〔待填：安全 / 合规〕</td>
+<td>上线前</td>
+</tr>
+<tr>
+<td>任务 / 事件 / 延迟 SLO</td>
+<td>服务目标</td>
+<td>按业务可接受等待时间定</td>
+<td>〔待填：平台组 + 业务线〕</td>
+<td>首舱段前</td>
+</tr>
+<tr>
+<td>数据敏感度分级清单与强隔离舱段范围</td>
+<td>敏感度 / 隔离</td>
+<td>按 §7.2 分级，默认共享，S3 评估强隔离</td>
+<td>〔待定：安全 / 合规〕</td>
+<td>首舱段前</td>
+</tr>
+<tr>
+<td>态势层刷新 / 对账周期与新鲜度 SLO</td>
+<td>态势</td>
+<td>按域事件频率与业务可接受滞后</td>
+<td>〔待填：平台组 + 域 owner〕</td>
+<td>首舱段前</td>
+</tr>
+<tr>
+<td>记忆保留期（情景 / 语义 / 程序）</td>
+<td>记忆</td>
+<td>按合规与用途分级</td>
+<td>〔待填：安全 / 合规 + 平台组〕</td>
+<td>首舱段前</td>
+</tr>
+<tr>
+<td>主动性默认档位（每舱段 / 动作类型）</td>
+<td>授权</td>
+<td>建议从 A1 起步，按实测升级</td>
+<td>〔待定：用户 / 业务线 + 安全〕</td>
+<td>首舱段前</td>
+</tr>
+<tr>
+<td>高危动作确认时限与超时策略</td>
+<td>审批</td>
+<td>按值班响应与风险定</td>
+<td>〔待填：安全 + 域 owner〕</td>
+<td>首舱段前</td>
+</tr>
+<tr>
+<td>对账查询等待上限</td>
+<td>对账</td>
+<td>大于一次任务最长执行时间</td>
+<td>〔待填：平台组〕</td>
+<td>首舱段前</td>
+</tr>
+<tr>
+<td>并发 TaskRun 上限 / 运行时池大小</td>
+<td>容量</td>
+<td>按峰值并发 × 余量</td>
+<td>〔待填：平台组〕</td>
+<td>首舱段前</td>
+</tr>
+<tr>
+<td>WASM 沙箱 CPU / 内存 / 执行时间上限</td>
+<td>沙箱资源</td>
+<td>按最长脚本耗时与内存峰值 × 余量</td>
+<td>〔待填：平台组〕</td>
+<td>首舱段前</td>
+</tr>
+<tr>
+<td>游标 / 去重窗口保留期</td>
+<td>协议续传</td>
+<td>不短于最长断连恢复与重放窗口</td>
+<td>〔待填：平台组〕</td>
+<td>首舱段前</td>
+</tr>
+<tr>
+<td>gRPC 流信用窗口 / 单连接事件速率上限 / 同构流分片数</td>
+<td>协议背压与容量</td>
+<td>按首舱段事件量与命令量实测</td>
+<td>〔待填：平台组〕</td>
+<td>首舱段前</td>
+</tr>
+<tr>
+<td>事件日志容量 / 保留期（触点侧与星核侧，供重放与多消费者回放）</td>
+<td>重放与分发</td>
+<td>不短于最长离线回放与排障窗口</td>
+<td>〔待填：平台组 + 安全〕</td>
+<td>首舱段前</td>
+</tr>
+<tr>
+<td>skill 包历史版本保留期（触点侧）</td>
+<td>审批挂起恢复 + 审计重放</td>
+<td>覆盖最长审批挂起与审计重放时间窗</td>
+<td>〔待填：平台组 + 安全〕</td>
+<td>首舱段前</td>
+</tr>
+<tr>
+<td>推理 agent 池并发 / 单次决策上下文包 token 上限</td>
+<td>推理层</td>
+<td>按首舱段实测与预算反推</td>
+<td>〔待填：平台组〕</td>
+<td>首舱段前</td>
+</tr>
+<tr>
+<td>运行时注册容量（触点 / skill 条目）与冷启动重建超时</td>
+<td>运行时注册</td>
+<td>按触点数与 skill 数实测</td>
+<td>〔待填：平台组〕</td>
+<td>首舱段前</td>
+</tr>
+</tbody></table></div>
+<h3 id="sec-12-2">12.2 待定问题<a class="anchor" href="#sec-12-2" aria-hidden="true">#</a></h3>
+<div class="table-wrap"><table>
+<thead><tr>
+<th>编号</th>
+<th>问题</th>
+<th>负责角色</th>
+<th>何时决定</th>
+</tr></thead><tbody>
+<tr>
+<td>Q1</td>
+<td>Temporal 部署形态（自建 / 私有 vs 托管）与高可用方案</td>
+<td>平台组</td>
+<td>首舱段前</td>
+</tr>
+<tr>
+<td>Q2</td>
+<td>anspire 能力清单（配额 / 脱敏 / 审计 / 本地模型 / 私有实例）</td>
+<td>平台组</td>
+<td>首舱段前</td>
+</tr>
+<tr>
+<td>Q3</td>
+<td>首个舱段选哪个域（建议 IT 运维，待用户确认）</td>
+<td>用户 + 业务线</td>
+<td>立即</td>
+</tr>
+<tr>
+<td>Q4</td>
+<td>数据敏感度分级清单、强隔离舱段范围、S3 态势是否显示"存在 / 异常"</td>
+<td>安全 / 合规 + 域 owner</td>
+<td>首舱段前</td>
+</tr>
+<tr>
+<td>Q5</td>
+<td>MCP 规范与扩展（核心 2026-07-28；Events / Tasks / Skills Beta；progressive discovery、agent 身份与委托等路线图方向）的跟进节奏、评估方法、版本 / 特性冻结与触点兼容范围（含工具层与目标绑定）</td>
+<td>架构组</td>
+<td>持续跟踪；每个 MCP 规范发布后复核</td>
+</tr>
+<tr>
+<td>Q6</td>
+<td>不可逆动作双人复核范围与第二确认人规则</td>
+<td>安全</td>
+<td>首舱段前</td>
+</tr>
+<tr>
+<td>Q7</td>
+<td>Touchpoint Protocol / 中枢接入协议的命名空间与包名（公司域名前缀）</td>
+<td>架构组</td>
+<td>首舱段前</td>
+</tr>
+<tr>
+<td>Q8</td>
+<td>内部客户端清单与 A2A 绑定需求（JSON-RPC / 流式 / 前端适配）</td>
+<td>前端 + 平台组</td>
+<td>首舱段前</td>
+</tr>
+<tr>
+<td>Q9</td>
+<td>触点脚本沙箱最终运行时（wazero vs Wasmtime）与基准用例</td>
+<td>平台组</td>
+<td>首舱段前</td>
+</tr>
+<tr>
+<td>Q10</td>
+<td>Go 工程基线（最低版本、模块边界、构建与发布规范）</td>
+<td>平台组</td>
+<td>首舱段前</td>
+</tr>
+<tr>
+<td>Q11</td>
+<td>态势层的粒度与更新方式（实体类型、状态字段、事件增量 vs 定期全量对账、刷新频率）</td>
+<td>平台组 + 域 owner</td>
+<td>首舱段前</td>
+</tr>
+<tr>
+<td>Q12</td>
+<td>记忆保留期（情景 / 语义 / 程序）与纠错 / 删除流程</td>
+<td>安全 / 合规 + 平台组</td>
+<td>首舱段前</td>
+</tr>
+<tr>
+<td>Q13</td>
+<td>连接勘察由谁负责（平台组 / 域归属部门 / 联合小组）</td>
+<td>用户 + 平台组</td>
+<td>首舱段前</td>
+</tr>
+<tr>
+<td>Q14</td>
+<td>主动性程度（默认档位 A0–A3、各舱段 / 动作类型配置、升级审批）</td>
+<td>用户 / 业务线 + 安全</td>
+<td>首舱段前</td>
+</tr>
+<tr>
+<td>Q15</td>
+<td>急停与手动接管的触发权限（谁可触发全局 / 局部急停、接管）</td>
+<td>安全 + 平台组</td>
+<td>上线前</td>
+</tr>
+<tr>
+<td>Q20</td>
+<td>过滤与关联的规则（规则、阈值、聚合窗口、风暴抑制、同源 / 拓扑关联、已知问题匹配，产出候选事件和置信度）——<strong>依赖首个舱段的事件类型</strong></td>
+<td>平台组 + 域 owner</td>
+<td>首个舱段确定后</td>
+</tr>
+<tr>
+<td>Q21</td>
+<td>跨系统流程固化后的流程资产放在哪里（用户明确说这是另一个问题；当前决定：跨系统流程只入记忆、不存固定资产，§4A.5 第 10 条）</td>
+<td>用户</td>
+<td>另议</td>
+</tr>
+<tr>
+<td>Q22</td>
+<td><strong>MCP 原语落地后，南向从 gRPC 绑定切换到 MCP 绑定的触发条件</strong>：哪些原语（Events 的 channel / 订阅 / webhook、Tasks、Skills / progressive discovery）达到什么成熟度与覆盖范围；是否分阶段切换（先工具与三级披露、再事件、再命令与回执）；切换 / 回退的准入标准与验证门槛（只列问题，不替用户定）</td>
+<td>用户 + 架构组</td>
+<td>每个 MCP 规范发布后复核；切换前</td>
+</tr>
+<tr>
+<td>Q23</td>
+<td>MCP 绑定下三块自定 profile（投递保证、签名回执与对账、指挥权）的承载方式：是否发布为自定义 MCP 扩展（vendor-prefixed identifier）、如何与 MCP authorization / agent 身份衔接、是否要求与第三方 MCP 客户端 / 服务器互操作，还是仅内部互操作（只列问题，不替用户定）</td>
+<td>架构组 + 安全</td>
+<td>切换前</td>
+</tr>
+</tbody></table></div>
+<blockquote>
+<p>原 Q16（南向传输）、Q17（分阶段兼容）、Q18（北向传输与推送方式）已由用户决定，转正为 <strong>D24、D25、D26</strong>（见 §13），不再列为待定项；Q18 的客户端形态映射细节归入 P2。</p>
+</blockquote>
+<h3 id="sec-12-3">12.3 演进与迁移路径：单舱段闭环（提议，P9）<a class="anchor" href="#sec-12-3" aria-hidden="true">#</a></h3>
+<ul><li><strong>阶段 0（单舱段闭环；首个舱段建议 IT 运维，待用户确认）</strong>：连接勘察（G1–G5 清单 + 能力矩阵）→ 2–4 个系统触点 → 态势层最小模型（系统 / 实体 / 异常 / 依赖）→ 1–2 条 Trigger Policy → Task / TaskRun（Temporal + Go 对账层 + WASM 沙箱按需）→ 审批（高危确认 / 不可逆双人）→ 回执 / 审计 / 最小评测集；<strong>量出漏斗、唤醒、每任务成本、延迟、MTTR 等真实数字</strong>并回填 §12.1。</li><li><strong>阶段 0 的协议要求（已定）</strong>：必须端到端验证原生 Touchpoint Protocol——至少 1 个事件源走上行 <code>Event</code> → 漏斗 → Trigger Policy → 意图 → 任务；至少 1 条下行 <code>Command</code> → <code>Receipt</code>；验证断线后从 <code>acked_cursor</code> 续传、<code>dedup_key</code> 去重与信用背压（credit 收紧 → 触点减速 / 降级）；验证游标重放（触点 <code>Command action=replay</code> + 星核事件日志）与星核侧多消费者分发（漏斗 / 态势 / 审计 / 离线回放各持 <code>consumer_cursor</code>）；验证高吞吐源在触点侧预聚合 / 过滤后再上行；既有 MCP server 经触点 MCP 工具层接入；验证运行时注册闭环——能力清单含 skill 索引、注册契约校验、<code>DescribeSkill</code> / <code>FetchSkill</code> 三级远程加载、冷启动窗口（重启后事件缓冲、不做决策、不下发命令）；北向验证统一入口的意图 / 进度 / 审批请求 / 一次主动告知。原生协议优先（D25）：既有 MCP server 只经触点 MCP 工具层接入，当前阶段 MCP 不作为并行传输 / 感知协议（MCP 目标绑定见 D40，不在此阶段并行；切换触发条件见 Q22）；北向按 D26 至少验证 2 类客户端形态及 1 次能力降级（§4.3.1）。</li><li><strong>阶段 1（舱段加深）</strong>：覆盖该域更多系统与流程；主动性档位按实测数据调优（默认 A1 起步）；记忆沉淀（情景 → 语义 → 程序记忆；单系统操作流程由系统归属方在触点发布为 skill 包，跨系统流程只入记忆，§4A.5 第 10 条）；写操作比例逐步提升（始终审批 / 双人）。</li><li><strong>阶段 2（扩下一舱段）</strong>：复用能力矩阵方法、态势实体模型、资产与触点模板；新舱段目标 4–6 周〔待定：平台组〕；开始跨舱段编排（如 IT 运维 + 财务 / 采购）。</li><li><strong>阶段 3（多舱段 / 全公司）</strong>：统一态势与目标管理；强隔离舱段（S3）按需；届时再评估 §1.3 的 C1–C3 是否触发。</li><li><strong>迁移</strong>：老系统按 §3.5 零改造接入；已有脚本 / 提示词不搬实现，登记进触点自己的 skill 包（§4A.5 第 2 条）；已有内部 agent 作为被连接系统经触点接入；旧 MCP 经网关适配。</li><li><strong>MCP 工具层 / 绑定适配器</strong>：内部支持 2026-07-28；Events / Tasks / Skills 扩展按 opt-in 试验与评估，不进首舱段关键路径；旧版经网关桥接；MCP 发布窗口前冻结依赖（跟进策略见 Q5 / Q22）；首舱段仍按 D24 / D25 用 gRPC 绑定闭环。</li><li><strong>扩舱门槛</strong>：上一舱段通过 §14 标准、数字回填并复核，才扩下一个舱段。</li></ul>
+<hr>
+<h2 id="sec-13">13. 决议状态（单一事实来源）<a class="anchor" href="#sec-13" aria-hidden="true">#</a></h2>
+<h3 id="sec-已定">已定<a class="anchor" href="#sec-已定" aria-hidden="true">#</a></h3>
+<ul><li><strong>D1</strong> 定位：企业 agent 中枢——星核是唯一的 agent，触点是神经与手脚；服务公司内部业务线（含不愿改造老系统的归属部门）；不嵌入对外产品、不做商业产品、不做开源标准；不做多 agent 对等编排平台（§1.1、§1.3）。</li><li><strong>D2</strong> 暂不做：星海 / 星桥 / 跨组织联邦 / 跨星委托，回归条件 C1–C3（§1.3）。</li><li><strong>D3</strong> 权限边界：全局感知 + 分级指挥；态势全局可见（按敏感度裁剪），明细留源系统、按请求人权限取；操作只以请求人身份、在其权限内执行；高危动作人工确认；凭证按部门隔离，配额按部门 / 域（§7）。</li><li><strong>D4</strong> 协议重定义：双向通信与事件触发是中枢核心，不是扩展。南向为自定的 <strong>Touchpoint Protocol</strong>（语义层：常驻双向通道：上行事件 / 心跳 / 能力清单变更 / 审批请求 / 回执；下行意图与命令 / 订阅 / 触发策略与预算 / 背压 / 确认）；<strong>同一套语义、两种绑定</strong>：当前绑定为统一 <strong>gRPC 双向流</strong>（D24：命令 / 回执 / 事件全部走同一条流，一个连接对象、一套游标与回执），一等目标绑定为 <strong>MCP</strong>（触点 = MCP server、星核 = MCP client；MCP 的服务器主动事件、Tasks、渐进式披露落地后，事件、命令与回执、三级披露优先经 MCP 原语承载；不依赖路线图交付时间，首个舱段不等它，D40）。北向为双向的<strong>中枢接入协议</strong>（客户端 ↔ 星核；A2A 可作为一部分；提供客户端兼容适配层）；<strong>MCP 是工具层标准接口</strong>；投递保证、签名回执与对账、指挥权三块为自定 profile，不随 MCP 变化（§4.2.8、§4A.5）。</li><li><strong>D5</strong> 任务模型：Task / TaskRun / Step / Receipt，意图—执行—回执三段，幂等键，审批挂起（§6.1、6.4；状态机与审批挂起细节见 P4）。</li><li><strong>D6</strong> 持久执行使用 Temporal（Go SDK）；自研只做远程调用对账层（Go）（§6.6、§1.5）。</li><li><strong>D7</strong> 星核资产注册表（仅星核自有资产；Skill / Tool 等系统知识归触点侧，§4A.5）与 Context Manifest 为中枢核心；跨业务线复用、版本 + 摘要、可见性、装配可审计（§8）。</li><li><strong>D8</strong> 常驻感知：预筛漏斗、每任务预算、唤醒配额、背压；数值待填（§9、§12.1）。</li><li><strong>D9</strong> 安全：威胁模型清单与防线；模型调用统一经 anspire（§10）。</li><li><strong>D10</strong> 评测闭环与审计格式必须落地（§11）。</li><li><strong>D11</strong> 星核职责：唯一 agent；只做推理（理解、判断、决定）+ 护栏（权限、预算、审批）、调度和支撑它们的数据管道；不持有任何系统的操作知识、工具与操作流程（Skill 与 MCP 包在触点侧）；持久化状态全部外置（态势层、记忆、任务日志 / 事件日志 / 游标水位、Context Manifest、审计、星核自有资产）；工具 / 技能索引是内存 / Redis 的运行时注册（易失）；重推理在星核（§3.1、§4A.1–§4A.5）。</li><li><strong>D12</strong> 协议版本与 MCP 定位：Touchpoint Protocol 语义版本在连接建立 / 绑定协商时确定，不兼容 fail-closed（§4.2.9）；MCP 是工具层标准接口；南向当前绑定 gRPC 双向流，MCP 绑定为一等目标形态（D40）；MCP 版本与扩展（2026-07-28 核心优先；Events / Tasks / Skills 等 Beta 扩展按能力协商 opt-in；旧版经网关桥接）在 MCP 绑定适配层 / 触点 MCP 层处理；三块自定 profile 不随 MCP 版本变化（§4.2.8、§4.2.9）。</li><li><strong>D13</strong> 核心原则 1–14（§2）。</li><li><strong>D14</strong> 语义体系与术语表（§3.1）。</li><li><strong>D15</strong> 与现有基础设施的关系：anspire 为唯一模型出口；复用公司 IdP、运行时、监控 / SIEM、存储 / KMS（§1.4）。</li><li><strong>D16</strong> 实现选型：星核与触点用 Go；持久执行用 Temporal（Go SDK）；触点脚本沙箱用 WebAssembly 运行时（wazero 或 Wasmtime）；仅嵌入式 / 边缘触点可换 Rust；语言为可替换选型（§1.5、§6.6）。</li><li><strong>D17</strong> 北向统一入口：员工对中枢说话，客户端是感官输入（客户端触点）；北向为双向中枢接入协议（意图 / 上下文 / 审批决定 / 感官输入 ↔ 进度 / 审批请求 / 主动告知 / 感知订阅推送），A2A 可作为一部分；其他内部 agent 作为被连接系统接入（§4.3）。</li><li><strong>D18</strong> 路线：单舱段闭环；先完整接管一个域（建议 IT 运维，待用户确认），跑透感知—决策—执行—审批—对账并量出真实漏斗与成本，再扩下一个舱段（§12.3、§14）。</li><li><strong>D19</strong> 态势层与全局记忆必须有（§3.3、§3.4）。</li><li><strong>D20</strong> 零改造五级接入（只读库 / CDC、现有 API、网关代理、UI 自动化、中枢出指令人执行）；写操作默认审批（§3.5）。</li><li><strong>D21</strong> 急停、手动接管、不可逆动作双人、触点失陷不连带中枢（§10.5）。</li><li><strong>D22</strong> 注意力与目标管理：触发策略、优先级队列、预算；主动性原则"授权范围内自己动手，超出范围先建议并请人确认"（§9.6）。</li><li><strong>D23</strong> 事件触发归入感知链路：感知器产生事件 → 上行 <code>Event</code> → 漏斗 → 触发策略 → 意图 → 任务；工具调用只是下行 <code>Command</code> 的一种，<code>Receipt</code> 是上行消息的一种，<code>Ack</code>（收到）与 <code>Receipt</code>（执行结果）分离；通道常驻、异步、有背压、有游标、可重连续传、按源有序去重（§4.2、§9.1）。</li><li><strong>D24</strong> 南向传输：<strong>统一 gRPC 双向流</strong>——命令、回执、事件（以及心跳、审批、订阅、策略与预算、背压信号）全部走同一条常驻 gRPC 双向流；不使用外部消息中间件，不设第二套传输（§4.2.6）。理由：低延迟、强类型、点对点可靠，mTLS 与连接对象和请求人令牌天然绑定；单流按源有序，<code>Ack</code> / <code>acked_cursor</code>、续传与去重只有一套语义，不出现跨传输的位点 / 顺序 / 背压分裂；运维面只维护一种传输。削峰、重放、多消费者由协议与星核承担：信用背压 + 触点本地未确认队列、按 <code>acked_cursor</code> 续传、星核事件日志与消费者游标分发（§4.2.6、§4.2.5）；高吞吐源在触点侧先聚合 / 过滤 / 批量再上行（§9.1）。</li><li><strong>D25</strong> 分阶段兼容：<strong>原生协议优先</strong>——首舱段直接验证原生 Touchpoint Protocol 双向通道；既有 MCP server 只经触点内的 MCP 工具层接入，MCP 只做工具层、不作为并行传输 / 感知协议（§4.4、§4.2.8）。理由：双向常驻与事件触发是核心，MCP 只做工具层，无法承载常驻通道、游标续传、信用背压与事件优先语义；避免双主协议与核心语义被工具层反向决定；既有 MCP server 仍可经触点 MCP 工具层接入。</li><li><strong>D26</strong> 北向客户端兼容：在自定中枢接入协议语义之下提供<strong>客户端适配层</strong>（§4.3.1），覆盖 IM 机器人、Web 与桌面端、IDE / CLI、已有内部 agent 平台等形态；按客户端能力协商降级（流式、审批交互、富媒体、推送），但<strong>语义不降级</strong>（请求人身份与权限、审批票据与 <code>args_digest</code> 绑定、敏感度裁剪不因客户端而降级）。理由：用户无法预知接入方使用什么客户端。</li><li><strong>D27</strong> 设计原则「大脑就是大脑」：星核只做推理（理解、判断、决定），以及护栏（权限、预算、审批）、调度和支撑它们的数据管道；不持有任何系统的操作知识、工具和操作流程（§4A.1）。</li><li><strong>D28</strong> 星核进程结构：逻辑一个心智，物理一组分工不同的进程池，状态全部外置——接入层（无状态网关：mTLS、心跳、帧解析、背压信用）、事件与漏斗池（无状态 worker、按事件源分区：规范化、去重、事件日志、漏斗前几级纯规则；原始大数据不进星核）、推理 agent 池、任务执行池（每个任务一条持久工作流，worker 池执行，可重试、可接管）；态势与记忆是存储，不是进程（§4A.2）。</li><li><strong>D29</strong> 推理 agent 池：无状态推理进程；一次运行 = 一个决策单元（输入上下文包：态势快照、记忆、任务状态、权限与预算；输出结构化决策：意图、计划、命令草案、建议，非自由文本）；任务状态机在持久工作流里、推理进程只是活动；决策留痕由程序记录；同一对象决策串行、不同对象并行，决策前取态势版本、提交时校验，唤醒受配额与预算约束；模型入口统一走 anspire，推理进程不持有模型配置，档位、预算和成本上限由调度器按任务下发（§4A.3）。</li><li><strong>D30</strong> 星核确定性程序五组：管道、过滤与关联、治理、编排、态势与记忆；推理池只通过接口调用，不直接碰存储；管道 / 治理 / 编排与业务无关可先定，过滤与关联的规则依赖首个舱段的事件类型（§4A.4、§12.2 Q20）。</li><li><strong>D31</strong> 工具全部 MCP 化，MCP 是工具层标准接口与南向一等目标绑定：星核自身不加任何系统级工具；当前南向实现是 gRPC 双向流（D24），同时把「触点 = MCP server、星核 = MCP client」作为一等目标形态——MCP 的服务器主动事件、Tasks、渐进式披露落地后，事件、命令与回执、三级披露优先经 MCP 原语承载；不依赖 MCP 路线图交付时间，首个舱段不等它；同一套自定语义、两种绑定（gRPC 双向流 / MCP），不是两套语义；投递保证（§4.2.5）、签名回执与对账（§4.2.7、§6）、指挥权（§7、§10.5）三块为自定 profile，不随 MCP 变化（§4.2.8、§4A.5 第 1 条、D40）。</li><li><strong>D32</strong> Skill 在触点侧：系统归属方定义操作流程，skill 与 MCP 强绑定成包（操作流程 + 绑定的 MCP server 与工具集 + 版本）由触点发布，星核不拆开用、不持有；已有脚本 / 提示词不搬实现，登记进触点自己的 skill 包（§4A.5 第 2 条）。</li><li><strong>D33</strong> 星核不留持久目录：运行时注册放在内存或 Redis，随触点连接和清单变更实时更新，触点是唯一事实来源；冷启动窗口星核重启后等触点重连重新注册，期间事件先进缓冲、不做决策、不下发命令（§4A.5 第 3、6 条、§4.2.10）。</li><li><strong>D34</strong> 渐进式披露三级：L1 索引（名称、一句话用途、归属系统、权限与敏感度）常驻运行时注册；L2 摘要（适用场景、输入输出、副作用、绑定的 MCP server / 工具集）选中候选后经 <code>DescribeSkill</code> / <code>SkillSummary</code> 拉；L3 全文与工具 schema 执行前经 <code>FetchSkill</code> / <code>SkillDocument</code> 拉；每级经 Touchpoint Protocol 远程加载，加载前先检索，上下文预算受控（§4A.5 第 4 条、§4.2.10）。</li><li><strong>D35</strong> 注册时校验契约：工具描述、参数类型、副作用类别（只读、可逆写、不可逆写）、权限、敏感度、幂等、回滚方式；缺项按最严（不可逆写、强制审批），不合格不注册（§4A.5 第 5 条、§4.2.10）。</li><li><strong>D36</strong> 治理是关口不是工具；命名空间与注入防护：权限 / 预算 / 审批不能做成模型可选工具；工具名带系统前缀、发布者绑定触点身份；远程 skill 文本与工具描述按数据对待、不当指令执行；skill 不能提权（§4A.5 第 7、8 条）。</li><li><strong>D37</strong> 调用链路：模型只产出结构化决策（能力、参数、理由、预期影响）→ 治理校验 schema / 权限 / 敏感度 / 审批 / 预算 → 编排下发 Command → 触点本地复核 → 适配器调 MCP → 回执回来 → 再进模型；模型不持有凭证、不直连 MCP（§4A.5 第 9 条）。</li><li><strong>D38</strong> 跨系统流程：不属于任何单一系统，由星核按任务临时编排成计划、逐步执行，每步照常走权限和审批；计划不存成固定资产，只在记忆里留下这次怎么做的、结果如何；固化后的流程资产放哪儿另议（§4A.5 第 10 条、§12.2 Q21）。</li><li><strong>D39</strong> Skill 包历史版本保留：触点保留它发布的 skill 包历史版本，用于审批挂起后恢复和审计重放；星核的运行时注册只存当前版本的索引，历史版本在需要时凭版本号向触点远程拉取；触点仍是唯一事实来源，星核不替触点保存历史版本；保留期覆盖审批挂起和审计重放所需的时间窗，具体数值〔待填：平台组 + 安全〕（§4A.5、§4.2.10、§6.3）。</li><li><strong>D40</strong> MCP 姿态调整（2026-12-25；本决议记录立场调整及理由，替代旧立场句）：<strong>MCP 是工具层标准接口；南向当前实现是 gRPC 双向流，同时把「触点 = MCP server、星核 = MCP client」作为一等目标形态</strong>——MCP 的服务器主动事件、Tasks、渐进式披露落地后，事件、命令与回执、三级披露优先经 MCP 原语承载；不依赖 MCP 路线图的交付时间，首个舱段不等它。这是<strong>同一套自定语义、两种绑定（gRPC 双向流 / MCP）</strong>，不是两套语义；任一时刻只运行一个绑定（当前 / 首舱段为 gRPC）。<strong>三块 MCP 路线图无对应项，自定为 MCP 之上的 profile</strong>：投递保证（§4.2.5）、签名回执与对账（§4.2.7、§6）、指挥权（§7、§10.5），在任何绑定下由本基线定义、不随 MCP 变化。<strong>理由</strong>：官方路线图（2026-08-22 发布、2026-11-27 更新、页面标注 Last updated 2026-11-16；下一版规范目标 2027-03-30，声明不承诺）已将服务器主动事件（channels / subscriptions，含 webhook）、渐进式披露、agent 身份与委托列为优先方向，并推进 Tasks（SEP-2663）最终并入核心；Events（SEP-3415 Final）、Tasks（SEP-2663 Final）、Skills（SEP-2640 Final）已作为官方 <strong>Beta 扩展</strong>可用，语义与中枢的事件、命令与回执、三级披露同构；但三者仍为 Beta、客户端 / SDK 支持稀疏，核心 2026-07-28 走无状态并移除 <code>ping</code> / SSE 续传，故当前不切换 gRPC 绑定、不等路线图。映射与核对见 §4.2.3 / §4.2.4 / §4.2.8，切换条件见 Q22、profile 承载见 Q23。本决议不改 D24、D25、D26 与 D27–D39（D31 表述按本决议同步）；D25 中「MCP 只做工具层、不作为并行传输 / 感知协议」限定为当前阶段与首舱段。</li></ul>
+<h3 id="sec-提议待确认">提议待确认<a class="anchor" href="#sec-提议待确认" aria-hidden="true">#</a></h3>
+<ul><li><strong>P1</strong> Touchpoint Protocol 消息集草案（上行 <code>Event</code> / <code>Heartbeat</code> / <code>CapabilityManifestChanged</code> / <code>SkillSummary</code> / <code>SkillDocument</code> / <code>ApprovalRequest</code> / <code>Receipt</code> / <code>Ack</code>；下行 <code>Command</code> / <code>DescribeSkill</code> / <code>FetchSkill</code> / <code>Subscribe</code> / <code>Unsubscribe</code> / <code>TriggerPolicy</code> / <code>BudgetUpdate</code> / <code>Backpressure</code> / <code>RateLimit</code> / <code>ApprovalDecision</code> / <code>Ack</code> / <code>Ping</code> / <code>Cancel</code>）与连接生命周期、能力清单（含 skill 索引）与契约校验、运行时注册、游标 / 去重 / 续传 / 背压机制、事件重放（<code>Command action=replay</code>）与星核侧多消费者分发（<code>consumer_cursor</code>）（§4.2）；MCP 目标绑定逐条映射与已核对 / 待观察标注见 §4.2.3、§4.2.4（D40）。</li><li><strong>P2</strong> 中枢接入协议消息集草案（客户端 → 中枢：意图、上下文、审批决定、感官输入；中枢 → 客户端：进度、审批请求、主动告知、感知订阅推送）与 A2A 映射（状态映射、审批票据、Agent Card 登记、客户端触点安全）、客户端适配层形态映射与降级细节（§4.3、§4.3.1）。</li><li><strong>P3</strong> 触点设计（组成：双向通道 + MCP 工具层与适配器 + 感知器 + 能力清单（含 skill 索引）+ PEP + 功能模型 + Skill 包 + 脚本沙箱；客户端薄触点；生命周期、五类部署形态、模型分层、共享触点）（§5）。</li><li><strong>P4</strong> Task / TaskRun / Step 状态集合与对账、补偿流程（§6.2–6.5、6.7）。</li><li><strong>P5</strong> 数据敏感度分级、态势可见性规则与强隔离舱段（§7.2–7.3）。</li><li><strong>P6</strong> 星核资产注册表服务与检索、Context Manifest 字段、重放语义（§8.5–8.7；Skill / 工具不进持久注册表，归 §4A.5）。</li><li><strong>P7</strong> Trigger Policy 字段、审批分级细则、威胁模型条目 T1–T13（§9.2、§10.2、§10.4）。</li><li><strong>P8</strong> 审计记录格式、指标口径、Trace 与监控（§11.2–11.4）。</li><li><strong>P9</strong> 演进与迁移路径：单舱段 → 下一舱段（§12.3）。</li><li><strong>P10</strong> 最小验证路线：单舱段闭环（§14）。</li><li><strong>P11</strong> 态势层模型（实体 / 状态 / 异常 / 依赖、更新方式、粒度选项）（§3.3）。</li><li><strong>P12</strong> 记忆模型（三类记忆、过期 / 纠错 / 审计流程）（§3.4）。</li><li><strong>P13</strong> 连接勘察流程与能力矩阵字段（§3.5）。</li><li><strong>P14</strong> 注意力与目标管理细则（优先级队列、主动性档位 A0–A3）（§9.6）。</li><li><strong>P15</strong> 急停、手动接管、触点失陷隔离细则（§10.5）。</li><li><strong>P16</strong> Skill 包格式、与 MCP 的强绑定方式、注册契约校验规则、运行时注册（内存 / Redis）与冷启动恢复细节（§4A.5、§4.2.10）；<strong>触点保留 skill 历史版本已定为 D39，不再是 P16 的待定项</strong>。</li><li><strong>P17</strong> 推理 agent 池与五组确定性程序的接口、对象锁、态势版本校验、调度与决策留痕细节（§4A.2–§4A.4）。</li></ul>
+<h3 id="sec-待定">待定<a class="anchor" href="#sec-待定" aria-hidden="true">#</a></h3>
+<ul><li>见 §12.2 的 Q1–Q15、Q20–Q23 与 §12.1 待填数字表；其中以下各项不替用户预设：<strong>主动性程度（Q14）、态势层粒度与更新方式（Q11）、记忆保留期（Q12）、连接勘察由谁负责（Q13）、首个舱段选哪个（Q3）、过滤与关联规则（Q20）、跨系统流程固化后的流程资产归属（Q21）、MCP 原语成熟后切换绑定的触发条件（Q22）、三块 profile 在 MCP 绑定下的承载与互操作范围（Q23）</strong>。原 Q16–Q18 已转正为 D24–D26（见上）；Touchpoint Protocol 与中枢接入协议的字段级消息 schema 为提议（P1、P2），待评审确认。</li></ul>
+<hr>
+<h2 id="sec-14">14. 最小验证路线：单舱段闭环（提议，P10）<a class="anchor" href="#sec-14" aria-hidden="true">#</a></h2>
+<blockquote>
+<p><strong>MCP 目标绑定的位置（D40）</strong>：首舱段按 D24 / D25 使用 gRPC 绑定闭环；「触点 = MCP server、星核 = MCP client」与三块自定 profile 的 MCP 承载<strong>不纳入首舱段通过条件</strong>，待原语成熟并满足 Q22 触发条件后单列验证；首舱段不等 MCP 路线图。</p>
+</blockquote>
+<ul><li><strong>不先做</strong>全公司通用连接层，不做多舱段；先选 <strong>1 个舱段完整接管</strong>（建议 IT 运维：监控 / ITSM / CMDB / 日志 / 变更；待用户确认 Q3）。</li><li><strong>时间盒</strong>：〔待定：平台组〕（建议 4–6 周）。</li><li><strong>必须闭环</strong>：<ol><li>连接勘察与能力矩阵：至少 1 个 G1 / G2 只读源 + 1 个有事件源系统 + 1 个写操作（G2 或 G3）；</li><li>触点（Go + Touchpoint Protocol 常驻双向通道）与客户端触点（员工入口）；系统工具全部 MCP 化，既有 MCP server 经触点 MCP 工具层接入（§4.2.8）；至少 1 个由触点发布、与 MCP 强绑定的 Skill 包（§4A.5 第 2 条）；</li><li>态势层最小模型：系统 / 关键实体 / 当前状态 / 异常 / 依赖；</li><li><strong>协议闭环</strong>：至少 1 个事件源走上行 <code>Event</code> → 漏斗 → Trigger Policy → 意图 → 任务（事件触发不依赖工具调用）；至少 1 条下行 <code>Command</code> → <code>Ack</code> / <code>Receipt</code>；断线后从 <code>acked_cursor</code> 续传；<code>dedup_key</code> 去重；<code>Backpressure</code> / <code>RateLimit</code> 信用背压生效（credit 收紧 → 触点减速 / 降级）；游标重放（触点 <code>Command action=replay</code> + 星核事件日志）与星核侧多消费者分发（漏斗 / 态势 / 审计 / 离线回放各持 <code>consumer_cursor</code>）跑通；高吞吐源在触点侧预聚合 / 过滤后再上行；命令 / 回执 / 事件全部走同一条 gRPC 双向流（D24）；</li><li>1–2 条 Trigger Policy + 事件漏斗；</li><li>Task / TaskRun（Temporal + Go 对账层 + WASM 沙箱按需）与回执、幂等、对账；</li><li>审批（高危人工确认 + 不可逆双人）与急停 / 手动接管；</li><li>北向统一入口与客户端适配层：意图 / 进度 / 审批请求 / 一次主动告知；至少验证 2 类客户端形态（如 IM 机器人与 CLI / IDE，或 Web 与已有内部 agent 平台）及 1 次能力降级（如无流式 → 分段 / 一次返回；无审批 UI → 带外审批链接）（§4.3.1、D26）；</li><li>Context Manifest、审计记录、最小评测集；</li><li><strong>Skill 与推理层闭环</strong>：运行时注册（内存 / Redis）随触点连接建立、能力清单含 skill 索引、契约校验（不合格不注册）、三级远程加载（L1 索引 → <code>DescribeSkill</code> → <code>FetchSkill</code>）、冷启动窗口（重启后事件缓冲、不做决策、不下发命令）、模型调用链路（结构化决策 → 治理校验 → <code>Command</code> → 触点本地复核 → MCP → <code>Receipt</code> → 再进模型；模型不持凭证、不直连 MCP）；跨系统流程临时编排、不固化资产（§4A.5）；</li><li><strong>实测漏斗、唤醒、每任务成本、延迟、MTTR、人工确认率</strong>并回填 §12.1。</li></ol></li><li><strong>通过标准</strong>：<ol><li>该域"感知—决策—执行—审批—对账"端到端跑通；至少 1 个写操作经审批执行、幂等、可对账、无重复副作用；</li><li>事件触发链路独立于工具调用：上行 <code>Event</code> 经漏斗与 Trigger Policy 产生任务；断线续传不丢不重，信用背压生效；游标重放与星核侧多消费者分发可用；高吞吐源未原样灌入星核（触点侧预聚合 / 过滤生效）；</li><li>态势层能回答：有哪些系统、归谁、关键实体、当前状态、异常、依赖；且明细未落态势层；</li><li>所有操作以请求人身份执行，越权请求 0 执行；急停、手动接管、触点失陷隔离演练通过；</li><li>漏斗 / 唤醒 / 每任务成本 / 延迟 / 人工确认率有实测数字并回填 §12.1；</li><li>记忆闭环：情景记忆可查，程序记忆按 §4A.5 第 10 条处理（跨系统流程只入记忆；单系统流程由触点发布为 skill 包并经评测），纠错可追溯；</li><li>北向客户端兼容：至少 2 类客户端形态跑通同一意图—进度—审批—主动告知链路，且 1 次能力降级符合 §4.3.1、语义不降级；</li><li>Skill 与运行时注册闭环：契约校验（不合格不注册）、三级远程加载、冷启动窗口（重启后缓冲、不决策不下发命令）验证通过；模型只产出结构化决策、不持凭证、不直连 MCP；跨系统流程临时编排且未固化为资产（§4A.5）。</li></ol></li><li>验证结果回填 §12.1 数字与 §13 提议项后，再扩下一个舱段。</li></ul>
+<hr>
+<h2 id="sec-appendix">附：外部依据（沿用 v2 的 2026 现状核对）<a class="anchor" href="#sec-appendix" aria-hidden="true">#</a></h2>
+<ul><li>MCP 2026-07-28 规范 Key Changes（无状态核心、MRTR、<code>subscriptions/listen</code>、移除 <code>ping</code> 等）：<a href="https://modelcontextprotocol.io/specification/2026-07-28/changelog" target="_blank" rel="noopener">https://modelcontextprotocol.io/specification/2026-07-28/changelog</a> ；发布博客：<a href="https://blog.modelcontextprotocol.io/posts/2026-07-28/" target="_blank" rel="noopener">https://blog.modelcontextprotocol.io/posts/2026-07-28/</a></li><li>MCP 扩展框架（正式扩展、Beta / Stable 生命周期、协商）：<a href="https://modelcontextprotocol.io/extensions/overview" target="_blank" rel="noopener">https://modelcontextprotocol.io/extensions/overview</a></li><li>MCP 路线图（2026-08-22 发布、2026-11-27 更新；页面 Last updated 2026-11-16；下一版规范目标 2027-03-30，声明不承诺）：<a href="https://modelcontextprotocol.io/development/roadmap" target="_blank" rel="noopener">https://modelcontextprotocol.io/development/roadmap</a> ；博客：<a href="https://blog.modelcontextprotocol.io/posts/mcp-roadmap/" target="_blank" rel="noopener">https://blog.modelcontextprotocol.io/posts/mcp-roadmap/</a></li><li>MCP Events 扩展（Beta，SEP-3415 Final）：<a href="https://modelcontextprotocol.io/extensions/events/overview" target="_blank" rel="noopener">https://modelcontextprotocol.io/extensions/events/overview</a> ；<a href="https://modelcontextprotocol.io/seps/3415-events-extension" target="_blank" rel="noopener">https://modelcontextprotocol.io/seps/3415-events-extension</a></li><li>MCP Tasks 扩展（Beta，to Core，SEP-2663 Final）：<a href="https://modelcontextprotocol.io/extensions/tasks/overview" target="_blank" rel="noopener">https://modelcontextprotocol.io/extensions/tasks/overview</a> ；<a href="https://modelcontextprotocol.io/seps/2663-tasks-extension" target="_blank" rel="noopener">https://modelcontextprotocol.io/seps/2663-tasks-extension</a></li><li>MCP Skills 扩展（Beta，SEP-2640 Final）：<a href="https://modelcontextprotocol.io/extensions/skills/overview" target="_blank" rel="noopener">https://modelcontextprotocol.io/extensions/skills/overview</a> ；<a href="https://modelcontextprotocol.io/seps/2640-skills-extension" target="_blank" rel="noopener">https://modelcontextprotocol.io/seps/2640-skills-extension</a></li><li>MCP MRTR / Subscriptions / Elicitation / Tools：<a href="https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/mrtr" target="_blank" rel="noopener">https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/mrtr</a> ；<a href="https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/subscriptions" target="_blank" rel="noopener">https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/subscriptions</a> ；<a href="https://modelcontextprotocol.io/specification/2026-07-28/client/elicitation" target="_blank" rel="noopener">https://modelcontextprotocol.io/specification/2026-07-28/client/elicitation</a> ；<a href="https://modelcontextprotocol.io/specification/2026-07-28/server/tools" target="_blank" rel="noopener">https://modelcontextprotocol.io/specification/2026-07-28/server/tools</a></li><li>MCP 客户端扩展支持矩阵（核对时点为 2026-12-25）：<a href="https://modelcontextprotocol.io/extensions/client-matrix" target="_blank" rel="noopener">https://modelcontextprotocol.io/extensions/client-matrix</a></li><li>A2A 1.0 状态、多租户、签名 Agent Card、加入 AAIF：<a href="https://agentswelcome.dev/protocols/a2a" target="_blank" rel="noopener">https://agentswelcome.dev/protocols/a2a</a></li><li>A2A 150+ 组织与生产采用（官方 SDK 含 Go）：<a href="https://www.linuxfoundation.org/press/a2a-protocol-surpasses-150-organizations-lands-in-major-cloud-platforms-and-sees-enterprise-production-use-in-first-year" target="_blank" rel="noopener">https://www.linuxfoundation.org/press/a2a-protocol-surpasses-150-organizations-lands-in-major-cloud-platforms-and-sees-enterprise-production-use-in-first-year</a></li><li>Temporal Go SDK（服务端与 Go SDK 均以 Go 实现）：<a href="https://docs.temporal.io/develop/go" target="_blank" rel="noopener">https://docs.temporal.io/develop/go</a> ；结构说明：<a href="https://sparkles-docs.pages.dev/research/algebraic-effects/durable-execution/temporal" target="_blank" rel="noopener">https://sparkles-docs.pages.dev/research/algebraic-effects/durable-execution/temporal</a></li><li>wazero（纯 Go、零依赖、无 cgo）与 Wasmtime（WASI 0.2 / 组件模型、高性能）对比：<a href="https://faun.dev/toolbox/wasmtime-vs-wazero" target="_blank" rel="noopener">https://faun.dev/toolbox/wasmtime-vs-wazero</a> ；wazero 特性：<a href="https://tokrepo.com/en/workflows/asset-3be66130" target="_blank" rel="noopener">https://tokrepo.com/en/workflows/asset-3be66130</a></li><li>Agent Skills 开放标准（AAIF）：<a href="https://primo.ai/wiki/Agent_Skills" target="_blank" rel="noopener">https://primo.ai/wiki/Agent_Skills</a></li><li>Agent Skills 规范（skill 目录、frontmatter 与渐进披露）：<a href="https://agentskills.io/specification" target="_blank" rel="noopener">https://agentskills.io/specification</a></li><li>令牌交换与委托授权：<a href="https://agentsecurityreview.com/posts/oauth-and-token-delegation-patterns-for-ai-agents" target="_blank" rel="noopener">https://agentsecurityreview.com/posts/oauth-and-token-delegation-patterns-for-ai-agents</a></li><li>云厂控制面现状（AgentCore / Agent 365 / Gemini Enterprise / Foundry / OpenAI Frontier）：<ul><li><a href="https://aws.amazon.com/about-aws/whats-new/2026/08/agentcore-memory-policy-harness-govcloud/" target="_blank" rel="noopener">https://aws.amazon.com/about-aws/whats-new/2026/08/agentcore-memory-policy-harness-govcloud/</a></li><li><a href="https://www.microsoft.com/en-us/security/blog/2026/05/01/microsoft-agent-365-now-generally-available-expands-capabilities-and-integrations/" target="_blank" rel="noopener">https://www.microsoft.com/en-us/security/blog/2026/05/01/microsoft-agent-365-now-generally-available-expands-capabilities-and-integrations/</a></li><li><a href="https://devblogs.microsoft.com/foundry/agent-service-build2026/" target="_blank" rel="noopener">https://devblogs.microsoft.com/foundry/agent-service-build2026/</a></li><li><a href="https://zandigital.in/openai-frontier-agent-platform-review" target="_blank" rel="noopener">https://zandigital.in/openai-frontier-agent-platform-review</a></li></ul></li></ul>
+      </article>
+    </main>
+    <div class="footer-note">由 architecture-v3.md 完整转换 · 单文件离线版 · 样式与交互全部内联 · 原文未改动</div>
+  </div>
+</div>
+<button class="back-top" id="backTop" type="button" aria-label="返回顶部">↑ 顶部</button>
+<script>
+(function(){
+  var links = Array.prototype.slice.call(document.querySelectorAll('.toc a[href^="#"]'));
+  var byId = {};
+  links.forEach(function(a){
+    var id = decodeURIComponent(a.getAttribute('href').slice(1));
+    byId[id] = a;
+  });
+  function setActive(id){
+    if(!byId[id]) return;
+    links.forEach(function(a){ a.classList.remove('active'); });
+    byId[id].classList.add('active');
+  }
+  var heads = Array.prototype.slice.call(document.querySelectorAll('#doc h2[id], #doc h3[id], #doc h4[id]'));
+  if('IntersectionObserver' in window && heads.length){
+    var visible = {};
+    var obs = new IntersectionObserver(function(entries){
+      entries.forEach(function(en){
+        if(en.isIntersecting){ visible[en.target.id] = en.boundingClientRect.top; }
+        else { delete visible[en.target.id]; }
+      });
+      var best = null, bestTop = 1e9;
+      heads.forEach(function(h){
+        if(Object.prototype.hasOwnProperty.call(visible, h.id) && visible[h.id] < bestTop){
+          bestTop = visible[h.id]; best = h.id;
+        }
+      });
+      if(best) setActive(best);
+    }, {rootMargin: '-6% 0px -78% 0px', threshold: [0, 1]});
+    heads.forEach(function(h){ obs.observe(h); });
+  }
+  var top = document.getElementById('top');
+  if(top){ setActive(top); }
+  var btn = document.getElementById('backTop');
+  function onScroll(){
+    if(btn){ btn.classList.toggle('show', window.scrollY > 650); }
+  }
+  window.addEventListener('scroll', onScroll, {passive:true});
+  onScroll();
+  if(btn){
+    btn.addEventListener('click', function(){
+      window.scrollTo({top:0, behavior:'smooth'});
+    });
+  }
+})();
+</script>
+</body>
+</html>

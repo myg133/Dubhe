@@ -1,0 +1,12 @@
+service:
+  name: core
+  endpoint: https://example.com/a//b#frag
+  note: "# not a comment"
+  banner: |
+    # not a comment inside block scalar
+    https://example.com//x
+  folded: >
+    keep # this text
+  list:
+    - "a # b"
+    - 'c # d'

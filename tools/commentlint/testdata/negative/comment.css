@@ -1,0 +1,5 @@
+.a {
+  content: "/* not comment */";
+  /* block comment */
+  color: red;
+}

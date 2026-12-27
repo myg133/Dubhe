@@ -1,0 +1,8 @@
+title = "http://example.com//x"
+hash = "# not a comment"
+semi = "a ; b"
+literal = 'C:\path#x'
+triple = """
+# still a string
+// still a string
+"""

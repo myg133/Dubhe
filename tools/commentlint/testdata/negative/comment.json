@@ -1,0 +1,7 @@
+{
+  // line comment
+  "name": "core",
+  "url": "https://example.com//x",
+  /* block comment */
+  "note": "# inside string"
+}

@@ -1,0 +1,9 @@
+global:
+  tls:
+    ca:
+      - /etc/temporal/certs/ca.pem
+    certFile: /etc/temporal/certs/server.pem
+    keyFile: /etc/temporal/certs/server.key
+    requireClientAuth: true
+    clientCAFiles:
+      - /etc/temporal/certs/client-ca.pem

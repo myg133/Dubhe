@@ -1,0 +1,12 @@
+syntax = "proto3";
+
+// leading comment
+package fixture.v1;
+
+option java_package = "https://example.com//x";
+
+message Sample {
+  string value = 1; // trailing comment
+  /* block comment */
+  string other = 2;
+}

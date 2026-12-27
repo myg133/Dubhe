@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent OS 控制台</title>
+<link rel="stylesheet" href="styles.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<div id="toast" class="toast" hidden></div>
+<section id="login-view" class="login-view">
+  <div class="login-card">
+    <div class="brand-mark">A</div>
+    <h1>Agent OS 控制台</h1>
+    <p class="muted">离线自包含 · 全部操作经北向接入协议（hub.v1）</p>
+    <form id="login-form" autocomplete="off">
+      <label for="login-base">北向网关地址</label>
+      <input id="login-base" type="text" placeholder="http://127.0.0.1:8443" spellcheck="false">
+      <label for="login-token">IdP 访问令牌</label>
+      <input id="login-token" type="password" placeholder="Bearer token（仅保存在当前页面内存）" spellcheck="false">
+      <button id="login-btn" type="submit" class="btn primary wide">登录并协商能力</button>
+    </form>
+    <div id="login-error" class="alert error" hidden></div>
+    <p class="login-note">登录使用 <code>client.hello</code> 进行身份校验与能力协商；令牌失效后将自动退出。</p>
+  </div>
+</section>
+<div id="app-view" class="app-shell" hidden>
+  <aside class="sidebar">
+    <div class="sidebar-brand">
+      <div class="brand-mark small">A</div>
+      <div>
+        <div class="brand-title">Agent OS</div>
+        <div class="brand-sub">控制台</div>
+      </div>
+    </div>
+    <nav id="nav" class="nav">
+      <button type="button" data-view="overview" class="nav-item active">总览</button>
+      <button type="button" data-view="events" class="nav-item">事件流</button>
+      <button type="button" data-view="tasks" class="nav-item">任务</button>
+      <button type="button" data-view="approvals" class="nav-item">审批</button>
+      <button type="button" data-view="estop" class="nav-item">急停与接管</button>
+      <button type="button" data-view="audit" class="nav-item">审计与回执</button>
+      <button type="button" data-view="unknown" class="nav-item">unknown</button>
+      <button type="button" data-view="situation" class="nav-item">态势</button>
+    </nav>
+    <div class="sidebar-foot">
+      <div id="ws-status" class="ws-status"><span class="dot"></span><span id="ws-status-text">未连接</span></div>
+      <div id="session-hint" class="tiny"></div>
+    </div>
+  </aside>
+  <div class="main">
+    <header class="topbar">
+      <div class="topbar-left">
+        <h2 id="view-title">总览</h2>
+      </div>
+      <div class="topbar-right">
+        <label class="toggle"><input id="auto-refresh" type="checkbox" checked><span>自动刷新</span></label>
+        <button id="manual-refresh" type="button" class="btn ghost">刷新</button>
+        <div id="identity-chip" class="identity-chip"></div>
+        <button id="logout-btn" type="button" class="btn ghost danger">退出</button>
+      </div>
+    </header>
+    <div id="global-alert" class="alert error hidden"></div>
+    <main class="content">
+      <div id="estop-banner" class="alert error mb10" hidden></div>
+      <section id="panel-overview" class="panel"></section>
+      <section id="panel-events" class="panel" hidden></section>
+      <section id="panel-tasks" class="panel" hidden></section>
+      <section id="panel-approvals" class="panel" hidden></section>
+      <section id="panel-estop" class="panel" hidden></section>
+      <section id="panel-audit" class="panel" hidden></section>
+      <section id="panel-unknown" class="panel" hidden></section>
+      <section id="panel-situation" class="panel" hidden></section>
+    </main>
+  </div>
+</div>
+</body>
+</html>

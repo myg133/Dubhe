@@ -1,0 +1,12 @@
+syntax = "proto3";
+
+package fixture.v1;
+
+option go_package = "fixture/v1;fixturev1";
+option java_package = "https://example.com//path";
+
+message Sample {
+  string url = 1;
+  string marker = 2;
+  string quoted = 3;
+}

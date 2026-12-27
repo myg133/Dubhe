@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Agent OS 开发规范</title>
+<style>
+:root{--bg:#f3f5f8;--panel:#fff;--ink:#1f2937;--ink-strong:#0f172a;--muted:#64748b;--line:#e2e8f0;--line-strong:#cfd8e3;--soft:#f8fafc;--accent:#1d4ed8;--accent-soft:#eff6ff;--th:#f1f5f9;--code-bg:#0f172a;--code-ink:#e2e8f0;--inline-bg:#eef2f7}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:18px}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC","Source Han Sans SC",sans-serif;font-size:15.5px;line-height:1.78;-webkit-font-smoothing:antialiased}
+a{color:var(--accent);text-decoration:none}
+a:hover{text-decoration:underline}
+.layout{display:grid;grid-template-columns:310px minmax(0,1fr);align-items:start;min-height:100vh}
+.sidebar{position:sticky;top:0;height:100vh;overflow-y:auto;background:var(--panel);border-right:1px solid var(--line);padding:20px 12px 46px}
+.sidebar::-webkit-scrollbar{width:8px}
+.sidebar::-webkit-scrollbar-thumb{background:#dbe2ea;border-radius:8px}
+.side-brand{padding:0 10px 12px;border-bottom:1px solid #eef2f7;margin-bottom:10px}
+.brand-title{display:block;font-size:15px;font-weight:700;color:var(--ink-strong);line-height:1.45}
+.brand-title:hover{text-decoration:none;color:var(--accent)}
+.brand-sub{font-size:12px;color:var(--muted);margin-top:4px}
+.pagenav{display:flex;gap:6px;padding:0 8px 10px;flex-wrap:wrap}
+.pagenav a{font-size:12.5px;padding:4px 10px;border:1px solid #dbe2ea;border-radius:999px;color:#475569;background:#fff}
+.pagenav a.active{background:#0f172a;color:#fff;border-color:#0f172a}
+.pagenav a:hover{text-decoration:none;border-color:#94a3b8}
+.toc{font-size:12.8px}
+.toc ul{list-style:none;margin:0;padding:0}
+.toc li{margin:0}
+.toc a{display:block;padding:4px 9px;color:#475569;border-left:2px solid transparent;border-radius:5px;line-height:1.5;word-break:break-word}
+.toc a:hover{background:#f1f5f9;color:var(--ink-strong);text-decoration:none}
+.toc .toc-h2 > a{font-weight:650;color:var(--ink-strong);font-size:13.1px;margin-top:6px}
+.toc .toc-h3 > a{padding-left:16px;font-size:12.4px}
+.toc a.active{background:var(--accent-soft);color:var(--accent);border-left-color:#2563eb;font-weight:600}
+.content-col{padding:24px 34px 80px;min-width:0}
+.topbar{max-width:1040px;margin:0 auto 14px;display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:12.5px;color:#475569;line-height:1.6}
+.chip{background:#fff;border:1px solid #dbe2ea;border-radius:999px;padding:3px 10px;white-space:nowrap}
+.chip.primary{background:#0f172a;color:#fff;border-color:#0f172a}
+.quick{margin-left:auto;color:var(--muted)}
+.page{max-width:1040px;margin:0 auto;background:var(--panel);border:1px solid var(--line);border-radius:14px;box-shadow:0 10px 32px rgba(15,23,42,.06);padding:44px 58px 56px}
+article{min-width:0}
+h1,h2,h3,h4{color:var(--ink-strong);line-height:1.42;font-weight:700}
+h1{font-size:29px;margin:0 0 16px;letter-spacing:.2px;padding-bottom:16px;border-bottom:1px solid var(--line)}
+h2{position:relative;font-size:22px;margin:40px 0 14px;padding-top:18px;border-top:2px solid var(--line);scroll-margin-top:14px}
+h3{position:relative;font-size:18px;margin:26px 0 10px;scroll-margin-top:14px}
+h4{position:relative;font-size:15.6px;margin:20px 0 8px;color:#172554;scroll-margin-top:14px}
+h2:first-of-type{margin-top:24px}
+.anchor{position:absolute;left:-1.05em;top:0;color:#94a3b8;font-weight:400;opacity:0;transition:opacity .15s;text-decoration:none}
+h2:hover .anchor,h3:hover .anchor,h4:hover .anchor{opacity:1}
+.anchor:hover{text-decoration:none;color:var(--accent)}
+p{margin:9px 0}
+strong{color:var(--ink-strong);font-weight:680}
+article ul,article ol{margin:8px 0 12px;padding-left:1.55em}
+article li{margin:5px 0}
+article li>ul,article li>ol{margin:4px 0 6px}
+article ul{list-style:disc}
+article ul ul{list-style:circle}
+article hr{border:0;border-top:1px solid var(--line);margin:32px 0}
+article blockquote{margin:14px 0 18px;padding:12px 18px;background:var(--soft);border-left:4px solid #64748b;border-radius:0 8px 8px 0;color:#334155}
+article blockquote p{margin:3px 0;font-size:14px;line-height:1.7}
+article blockquote:first-of-type{background:#f1f5f9;border-left-color:#334155}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono","Courier New",monospace;font-size:.88em;background:var(--inline-bg);color:#0f172a;padding:1px 5px;border-radius:4px;border:1px solid #e2e8f0;word-break:break-word}
+pre{margin:14px 0 18px;padding:15px 18px;background:var(--code-bg);color:var(--code-ink);border-radius:9px;overflow-x:auto;line-height:1.58;font-size:13px}
+pre code{background:transparent;border:none;color:inherit;padding:0;font-size:13px;white-space:pre}
+.table-wrap{margin:12px 0 18px;overflow-x:auto;border:1px solid var(--line-strong);border-radius:9px;background:#fff}
+table{border-collapse:collapse;width:100%;margin:0;font-size:13.2px;line-height:1.62}
+thead th{background:var(--th);color:var(--ink-strong);font-weight:700;text-align:left;padding:9px 11px;border-bottom:2px solid var(--line-strong);border-right:1px solid var(--line);vertical-align:top}
+thead th:last-child{border-right:none}
+tbody td{padding:8px 11px;border-top:1px solid var(--line);border-right:1px solid var(--line);vertical-align:top;word-break:break-word}
+tbody td:last-child{border-right:none}
+tbody tr:nth-child(even){background:#fafcfe}
+tbody tr:hover{background:#f5f9ff}
+tbody td:first-child{color:var(--ink-strong)}
+.diagram{margin:16px 0 20px;padding:12px;border:1px solid var(--line);border-radius:12px;background:linear-gradient(180deg,#fbfdff,#f8fafc)}
+.svg-wrap{overflow-x:auto}
+.diagram svg{display:block;width:100%;min-width:760px;height:auto;font-family:inherit}
+.diagram figcaption{font-size:12.5px;color:var(--muted);text-align:center;margin-top:8px}
+.footer-note{max-width:1040px;margin:16px auto 0;text-align:center;color:#7b8a9c;font-size:12px;line-height:1.7}
+.back-top{position:fixed;right:22px;bottom:22px;border:1px solid #cbd5e1;background:#0f172a;color:#fff;font-size:12.5px;padding:8px 12px;border-radius:999px;cursor:pointer;opacity:0;pointer-events:none;transition:opacity .2s;box-shadow:0 6px 18px rgba(15,23,42,.22)}
+.back-top.show{opacity:.92;pointer-events:auto}
+.back-top:hover{opacity:1}
+@media (max-width:1080px){
+  .layout{display:block}
+  .sidebar{position:static;height:auto;max-height:380px;border-right:none;border-bottom:1px solid var(--line);padding:16px 14px 18px}
+  .content-col{padding:18px 12px 64px}
+  .page{padding:26px 18px 36px;border-radius:10px}
+  .topbar{padding:0 4px}
+  .quick{margin-left:0;width:100%}
+  h1{font-size:24px}
+  h2{font-size:20px}
+  h3{font-size:16.8px}
+  .anchor{display:none}
+  table{font-size:12.6px}
+  thead th,tbody td{padding:7px 8px}
+}
+@media print{
+  @page{margin:14mm 12mm}
+  body{background:#fff;font-size:10.5pt;line-height:1.62;color:#000}
+  .layout{display:block}
+  .sidebar,.topbar,.back-top,.footer-note{display:none!important}
+  .content-col{padding:0}
+  .page{max-width:none;border:none;border-radius:0;box-shadow:none;padding:0;margin:0}
+  h1{font-size:20pt;border-bottom:1pt solid #999;padding-bottom:8pt}
+  h2{font-size:15pt;margin:20pt 0 8pt;padding-top:10pt;border-top:1pt solid #bbb}
+  h3{font-size:12.5pt;margin:14pt 0 6pt}
+  h4{font-size:11pt;margin:10pt 0 4pt}
+  h2,h3,h4{break-after:avoid;page-break-after:avoid}
+  .anchor{display:none!important}
+  a{color:#000;text-decoration:none}
+  code{background:#f2f2f2;border:.5pt solid #ccc}
+  pre{background:#f5f5f5;color:#000;border:.5pt solid #ccc;white-space:pre-wrap;word-break:break-word}
+  pre code{color:#000}
+  .table-wrap{overflow:visible;border:.75pt solid #666;border-radius:0}
+  table{font-size:8.8pt;line-height:1.45}
+  thead{display:table-header-group}
+  thead th{background:#eee!important;border-bottom:1pt solid #666;padding:4pt 5pt;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+  tbody td{padding:3.5pt 5pt;border-top:.5pt solid #999}
+  .diagram{break-inside:avoid;border:.5pt solid #999}
+}
+</style>
+</head>
+<body>
+<div class="layout">
+<aside class="sidebar">
+  <div class="side-brand">
+    <a class="brand-title" href="development-standards.html">Agent OS 开发规范</a>
+    <div class="brand-sub">v1.0 · 硬约束：代码零注释</div>
+  </div>
+  <nav class="pagenav"><a href="system-design.html" class="">系统设计</a><a href="development-standards.html" class="active">开发规范</a><a href="roadmap.html" class="">路线图</a><a href="ms11-decision-gate.html" class="">MS-11 决策门</a></nav>
+  <nav class="toc" aria-label="目录"><ul>
+<li class="toc-h2"><a href="#h-1">0. 文档控制</a></li>
+<li class="toc-h2"><a href="#h-2">1. 总则与适用范围</a></li>
+<li class="toc-h2"><a href="#h-3">2. 代码注释禁令（硬约束）</a></li>
+<li class="toc-h3"><a href="#h-4">2.1 定义与适用范围</a></li>
+<li class="toc-h3"><a href="#h-5">2.2 意图如何表达（不靠注释）</a></li>
+<li class="toc-h3"><a href="#h-6">2.3 边界判定表</a></li>
+<li class="toc-h3"><a href="#h-7">2.4 常见错误与正确做法（示例在文档中，不在代码中）</a></li>
+<li class="toc-h2"><a href="#h-8">3. 目录与命名</a></li>
+<li class="toc-h2"><a href="#h-9">4. 错误处理</a></li>
+<li class="toc-h2"><a href="#h-10">5. 日志</a></li>
+<li class="toc-h2"><a href="#h-11">6. 测试</a></li>
+<li class="toc-h2"><a href="#h-12">7. 契约变更</a></li>
+<li class="toc-h2"><a href="#h-13">8. 提交与评审</a></li>
+<li class="toc-h2"><a href="#h-14">9. 文档同步</a></li>
+<li class="toc-h2"><a href="#h-15">10. 自动检查与工具（<code>CHK-xx</code>）</a></li>
+<li class="toc-h3"><a href="#h-16">10.1 注释检查 <code>commentlint</code>（语法感知，禁止纯文本搜索）</a></li>
+<li class="toc-h3"><a href="#h-17">10.2 其它结构检查</a></li>
+  </ul></nav>
+</aside>
+<div class="content-col">
+  <div class="topbar">
+    <span class="chip primary">离线阅读版</span>
+    <span class="chip">自包含 · 无外网资源</span>
+    <span class="chip">配套：系统设计 / 开发规范 / 路线图 / MS-11 决策门</span>
+    <span class="quick"><a href="#top">返回顶部 ↑</a></span>
+  </div>
+  <div class="page" id="top">
+  <article>
+<h1>Agent OS 开发规范</h1>
+<blockquote><p>状态：v1.0 · 2026-12-26 · 配套 <code>docs/design/system-design.md</code>（系统设计，简写 SD）与 <code>docs/design/roadmap.md</code>（路线图，简写 RM）</p><p>适用对象：所有参与 Agent OS 开发的 Agent 与工程师</p><p>硬约束：<strong>代码文件禁止任何形式的注释</strong>（§2）。规范先行、清理在后：RM MS-00 落地规范与检查工具，MS-01 清理 v0.1 存量注释。</p></blockquote>
+<h2 id="h-1"><a class="anchor" href="#h-1">#</a>0. 文档控制</h2>
+<div class="table-wrap"><table><thead><tr><th>项</th><th>规则</th></tr></thead><tbody><tr><td>章节稳定性</td><td>章号 <code>§1–§10</code> 与规则 ID（<code>NC-xx</code>、<code>NAME-xx</code>、<code>ERRH-xx</code>、<code>LOG-xx</code>、<code>TEST-xx</code>、<code>CHG-xx</code>、<code>REV-xx</code>、<code>DOC-xx</code>、<code>CHK-xx</code>）一经发布不改号；新增追加新 ID；废弃保留并标 <code>已废止</code></td></tr><tr><td>引用方式</td><td>开发任务按 <code>DS §2 / NC-01</code> 形式引用本规范；设计按 <code>SD §x / CTR-x / MOD-x</code> 引用系统设计</td></tr><tr><td>与代码冲突</td><td>本规范优先于代码现状；已有代码不符合规范时按 <code>SD §9.3 LEGACY-01</code> 与 RM 计划整改，不在功能改动中顺手夹带大范围格式变动</td></tr><tr><td>可执行性</td><td>每条规则必须可被人工评审或 <code>commentlint</code> / CI 自动检查验证（§10）</td></tr></tbody></table></div>
+<h2 id="h-2"><a class="anchor" href="#h-2">#</a>1. 总则与适用范围</h2>
+<div class="table-wrap"><table><thead><tr><th>规则 ID</th><th>规则</th></tr></thead><tbody><tr><td>SCOPE-01</td><td>本规范约束版本库内所有<strong>代码文件</strong>（§2.1 清单）与所有开发活动（目录、命名、错误、日志、测试、契约、提交、评审、文档）</td></tr><tr><td>SCOPE-02</td><td>文档文件（<code>docs/**/*.md</code>、<code>docs/**/*.html</code>、<code>README.md</code>、<code>proto/touchpoint/v1/PROTOCOL.md</code>）不是代码文件，说明文字与图示不受注释禁令约束；<code>PROTOCOL.md</code> 随协议实现同步</td></tr><tr><td>SCOPE-03</td><td>构建设定：Go 1.24+、单 module <code>agentos</code>、<code>gofmt</code> + <code>go vet</code> + <code>go test -race</code> 为最低门禁；本地统一门禁入口为 <code>go run ./scripts/check</code>（步骤：generate → gofmt → vet → test → checkimports → commentlint --selftest → commentlint → commentlint --include-build → 可选 race → run-demo；开关仅 <code>-race</code>、<code>-skip-demo</code>），<strong>不另建 Makefile</strong>；CI 由 <code>.github/workflows/ci.yml</code> 执行；新增依赖必须写入 <code>go.mod</code> 并经评审，不得引入第二门核心语言（Rust 仅限嵌入式/边缘触点）</td></tr><tr><td>SCOPE-04</td><td>所有实现必须对应 <code>SD §5</code> 的模块 ID（<code>MOD-xx</code>）与 <code>SD §8</code> 的契约 ID；新模块先登记 <code>MOD-xx</code> 再写代码</td></tr><tr><td>SCOPE-05</td><td>不得改动 <code>docs/architecture-v3.md</code> 及其 4 个既有伴生文件（<code>architecture*.html/md</code>）；基线变更以 <code>SD §10 决定记录</code> 与 <code>SD §9 偏差与待定</code> 记录</td></tr><tr><td>SCOPE-06</td><td>密钥、令牌、私钥、真实凭证严禁进入代码、配置、测试或日志；本地开发密钥仅允许落在 <code>var/</code>（已忽略）或环境变量</td></tr></tbody></table></div>
+<h2 id="h-3"><a class="anchor" href="#h-3">#</a>2. 代码注释禁令（硬约束）</h2>
+<h3 id="h-4"><a class="anchor" href="#h-4">#</a>2.1 定义与适用范围</h3>
+<div class="table-wrap"><table><thead><tr><th>规则 ID</th><th>规则</th></tr></thead><tbody><tr><td>NC-01</td><td><strong>代码文件不得包含任何形式的注释</strong>：行注释、块注释、文档注释、文件头注释、行尾注释、被注释掉的代码、TODO/FIXME/HACK 注释，一律禁止。不存在&quot;少量说明性注释可以接受&quot;的例外</td></tr><tr><td>NC-02</td><td>受约束文件类型（版本库内，非排除目录）：<code>.go</code>（含 <code>_test.go</code>）、<code>.proto</code>、<code>.rs</code>、<code>.js</code>/<code>.mjs</code>/<code>.cjs</code>/<code>.ts</code>/<code>.tsx</code>/<code>.jsx</code>、应用源码 <code>.html</code>/<code>.css</code>/<code>.scss</code>、<code>.sh</code>/<code>.bash</code>/<code>.zsh</code>/<code>.ps1</code>/<code>.bat</code>/<code>.cmd</code>、<code>.py</code>、<code>.sql</code>、<code>Makefile</code>/<code>*.mk</code>、<code>Dockerfile*</code>、配置 <code>.yaml</code>/<code>.yml</code>/<code>.toml</code>/<code>.json</code>/<code>.ini</code>/<code>.conf</code>。凡是机器解释执行或参与构建/契约的文件都算代码文件</td></tr><tr><td>NC-03</td><td><code>.proto</code> 是代码契约文件，禁止任何注释（<code>//</code>、<code>/* */</code>）；字段语义以 <code>SD §8</code> 契约表与 <code>PROTOCOL.md</code> 为唯一说明源，标识符本身必须自解释</td></tr><tr><td>NC-04</td><td>配置文件（JSON/YAML/TOML/INI）禁止注释：JSON 原生禁止注释；YAML/TOML/INI 的 <code>#</code>、<code>//</code> 注释一律禁止；配置语义写在 <code>SD §8.5</code>（CTR-C-01/02/03），不在配置里写说明</td></tr><tr><td>NC-05</td><td>脚本（Shell/PowerShell/Batch/Python/Makefile）禁止注释；唯一例外是脚本第 1 行的 shebang（<code>#!/usr/bin/env ...</code>），它是解释器指令不是注释。PowerShell 的 <code>&lt;# #&gt;</code>、Batch 的 <code>REM</code>/<code>::</code> 均属注释，禁止。用户可见的帮助文本只能通过程序输出的字符串字面量提供，不得写成注释</td></tr><tr><td>NC-06</td><td>协议生成代码：<strong>不提交生成物</strong>。生成物输出到构建目录 <code>var/gen</code>（<code>tools/commentlint/scope.json</code> 的 <code>generated_paths</code>；默认扫描豁免 <code>var/</code>，<code>--include-build</code> 时纳入检查）；由 <code>go run ./scripts/generate</code> 生成。工具链固定版本：<strong>protoc 37.1</strong>（实测 SHA256 <code>cbc01dc80d1e9435b2f1e9e4faafa89c1b001807b46eae5f3ebe0e876f7ef344</code>）、<strong>protoc-gen-go v1.36.5</strong>（MS-00 实测 SHA256 <code>b34c8ea01e2632b5b3232fb6056fc93a780778ab9a54ff6c4381aebf78c1b9b0</code>）、<strong>protoc-gen-go-grpc 1.5.1</strong>（MS-00 实测 SHA256 <code>222824c4092c768c7fb035718ae50ffca4540da4b068f24a4a1d1dc557bda8f6</code>）。三个可执行文件固定进项目 <code>.tools/protoc/bin/</code>，版本与 SHA256 记在 <code>.tools/protoc/toolchain.json</code>（权威记录以该文件为准）；<code>scripts/generate</code> 默认优先使用 <code>.tools/protoc/bin/</code> 下的工具（环境变量 <code>AGENTOS_PROTOC_BIN</code> / <code>AGENTOS_PROTOC_GEN_GO</code> / <code>AGENTOS_PROTOC_GEN_GRPC</code> 可覆盖，覆盖时仍按 <code>.tools/protoc/toolchain.json</code> 校验版本与 SHA256；<code>.tools</code> 缺失才回退 GOPATH → PATH），并把实际使用的工具版本与 SHA256 写入 <code>var/gen/toolchain.json</code>。<strong>生成流水线在输出后立即运行 <code>commentstrip</code> 剥离生成器自带的全部注释</strong>（生成树注释行必须为 0），保证构建树中生成代码同样无注释。任何生成物不得手工编辑；若因工具链强制必须交付生成源码，交付前必须经 <code>commentstrip</code> 且通过 <code>commentlint</code></td></tr><tr><td>NC-07</td><td>Go 编译器/工具指令型注释同样禁止：<code>//go:build</code>、<code>// +build</code>、<code>//go:generate</code>、<code>//go:embed</code>、<code>//go:noinline</code>、<code>//go:linkname</code>、<code>//line</code>、cgo 序言注释。替代方式：平台/架构差异用文件名后缀（<code>_windows.go</code>、<code>_linux.go</code>、<code>_amd64.go</code>）；代码生成用构建脚本（<code>go run ./scripts/generate</code>）；嵌入资源用运行时读取或 <code>go:embed</code> 以外的生成方式；禁止 cgo（沙箱用纯 Go wazero）</td></tr><tr><td>NC-08</td><td>其它语言的等价物同样禁止：Python 文档字符串（模块/类/函数首条表达式字符串）按文档注释处理；JS 的 <code>/** */</code>、<code>&lt;!-- --&gt;</code>、<code>#!</code>（除首行 shebang）；SQL 的 <code>--</code> 与 <code>/* */</code>；YAML 的 <code>#</code></td></tr><tr><td>NC-09</td><td>字符串字面量里的 <code>//</code>、<code>/*</code>、<code>#</code>、<code>--</code>、<code>http://</code>、URL 片段是<strong>数据不是注释</strong>，不得被检查器误判，也不得因禁令删除合法的 URL/模式串；反之，也不允许借字符串规避注释（例如把说明拼成字符串常量只为了让检查器放过）</td></tr><tr><td>NC-10</td><td>允许豁免的文件/目录仅限 <code>tools/commentlint/scope.json</code> 所列：<code>exempt_paths</code> = <code>docs</code>、<code>var</code>（默认扫描豁免）、<code>bin</code>、<code>.tools</code>、<code>third_party</code>、<code>.git</code>、<code>.worktrees</code>、<code>node_modules</code>；<code>exempt_dir_names</code> = <code>testdata</code>；<code>docs/**</code>、<code>testdata/**</code> 等属文档/测试数据；<code>var/gen</code> 登记为 <code>generated_paths</code>，默认豁免、<code>--include-build</code> 时纳入检查。<strong><code>.github/workflows/*.yml</code> 属于受约束代码文件（CI 脚本），不得豁免</strong>（<code>.yml</code> 在受约束扩展名内，<code>.github</code> 不在豁免目录）。豁免名单与生成目录只能经评审改动 <code>scope.json</code></td></tr></tbody></table></div>
+<h3 id="h-5"><a class="anchor" href="#h-5">#</a>2.2 意图如何表达（不靠注释）</h3>
+<div class="table-wrap"><table><thead><tr><th>规则 ID</th><th>规则</th></tr></thead><tbody><tr><td>NC-11</td><td>意图通过<strong>命名、结构、类型、接口、错误码、测试</strong>表达：① 名称说明做什么与为什么（动词+领域名词，避免 <code>data</code>/<code>helper</code>/<code>util</code>/<code>handle2</code>）；② 一个函数只做一件事，用小的具名函数替代&quot;先解释再写一段代码&quot;；③ 用类型/枚举/常量替代魔法值与布尔开关（<code>type SideEffect int</code> 而非 <code>true</code>）；④ 用结构化错误码（<code>ERR-xx</code>）与包装（<code>%w</code>）表达失败语义；⑤ 用表驱动配置替代分支注释；⑥ 设计理由、约束、取舍写到 <code>docs/design/*.md</code> 对应 ID（<code>DEC/DEV/CTR/MOD</code>），不在代码里留说明；⑦ 提交信息正文说明&quot;为什么&quot;，PR 描述链接设计 ID</td></tr><tr><td>NC-12</td><td>禁止把未完成事项写成注释：待办一律登记到 <code>RM</code> 的里程碑或条目，或作为独立 issue/任务；禁止提交被注释掉的代码；删除即删干净，历史由版本库保留</td></tr><tr><td>NC-13</td><td>命名与结构无法表达的业务背景，必须写入 <code>SD</code>（契约/模块/决定记录）后才能编码；若发现&quot;必须写注释才能讲清&quot;，先补文档再改代码</td></tr></tbody></table></div>
+<h3 id="h-6"><a class="anchor" href="#h-6">#</a>2.3 边界判定表</h3>
+<div class="table-wrap"><table><thead><tr><th>文件/情形</th><th>是否受 NC-01 约束</th><th>处理</th></tr></thead><tbody><tr><td><code>.go</code>（含测试、<code>cmd/</code>、<code>scripts</code>）</td><td>是</td><td>零注释；<code>go/scanner</code> 检出任何 COMMENT 即失败</td></tr><tr><td><code>proto/touchpoint/v1/touchpoint.proto</code></td><td>是</td><td>零注释；语义在 <code>SD §8.2</code>/<code>PROTOCOL.md</code></td></tr><tr><td>生成代码 <code>touchpoint.pb.go</code> 等</td><td>生成物不提交</td><td>生成流水线 <code>commentstrip</code>；不手工编辑</td></tr><tr><td><code>core.json</code> / <code>touchpoint.json</code> / skill <code>manifest.json</code></td><td>是（配置）</td><td>严格 JSON；零注释；字段说明在 <code>SD §8.5</code>/<code>CTR-C-04</code></td></tr><tr><td>YAML/TOML/INI/Makefile/Dockerfile</td><td>是（配置/构建）</td><td>零注释；语义在 <code>SD §4</code>/<code>§8.5</code></td></tr><tr><td><code>.sh</code>/<code>.ps1</code>/<code>.py</code></td><td>是（脚本）</td><td>零注释；仅首行 shebang 例外；帮助文本用输出字符串</td></tr><tr><td><code>.proto</code> 之外的其他 IDL（若未来引入）</td><td>是</td><td>零注释；语义进 <code>SD §8</code></td></tr><tr><td><code>docs/**/*.md</code>、<code>docs/**/*.html</code>、<code>README.md</code>、<code>PROTOCOL.md</code></td><td>否（文档）</td><td>可写说明；实现变更时同步</td></tr><tr><td><code>var/**</code>、<code>bin/**</code>、<code>.tools/**</code></td><td>否（运行产物/工具）</td><td>不入库、不评审</td></tr><tr><td><code>testdata/**</code></td><td>否（数据）</td><td>若其中含 JSON，仍须是严格 JSON（不能写 <code>//</code>）</td></tr><tr><td><code>third_party/**</code></td><td>豁免（评审后）</td><td>与自研隔离，登记来源/版本/许可证；不得修改内部注释</td></tr></tbody></table></div>
+<h3 id="h-7"><a class="anchor" href="#h-7">#</a>2.4 常见错误与正确做法（示例在文档中，不在代码中）</h3>
+<div class="table-wrap"><table><thead><tr><th>场景</th><th>错误（带注释）</th><th>正确（命名/结构/类型/文档）</th></tr></thead><tbody><tr><td>说明时限</td><td><code>timeout := 8000 // 8 秒</code>，随后加解释注释</td><td><code>defaultCommandTimeoutMs = 8000</code>，配置表在 <code>SD CTR-C-01</code></td></tr><tr><td>解释分支</td><td><code>if x { // 只读 }</code></td><td>提取 <code>func (t *ToolContract) IsReadOnly() bool</code> 或 <code>switch tool.SideEffect { case SideEffectReadOnly: ... }</code></td></tr><tr><td>文件头说明</td><td>Go 文件首行 <code>// Package foo ...</code></td><td>包名/文件名自解释；模块职责在 <code>SD §5.3</code></td></tr><tr><td>协议字段说明</td><td><code>.proto</code> 行尾 <code>// 游标</code></td><td>字段名 <code>cursor</code> + <code>SD CTR-S-04</code> 字段表</td></tr><tr><td>注释掉的旧代码</td><td><code>// oldFunction()</code></td><td>删除；需要时从历史找回</td></tr><tr><td>待办</td><td><code>// TODO: 加 mTLS</code></td><td>写入 RM 里程碑 <code>MS-05</code> 或任务系统</td></tr><tr><td>编译器指令</td><td><code>//go:build linux</code></td><td>文件名 <code>xxx_linux.go</code>；<code>//go:generate</code> 改为 <code>go run ./scripts/generate</code> / 构建脚本</td></tr></tbody></table></div>
+<h2 id="h-8"><a class="anchor" href="#h-8">#</a>3. 目录与命名</h2>
+<div class="table-wrap"><table><thead><tr><th>规则 ID</th><th>规则</th></tr></thead><tbody><tr><td>NAME-01</td><td>目录布局以 <code>SD §5.1</code> 为准：<code>core/</code>（星核）、<code>touchpoint/</code>（系统触点）、<code>shared/</code>（共享库）、<code>proto/</code>（IDL 与生成配置）、<code>northbound/</code>（计划，MOD-25/26）、<code>web/</code>（计划，MOD-27）、<code>demo/</code>（仅演示）、<code>scripts/</code>（开发脚本）、<code>tests/</code>（跨包集成测试）、<code>tools/</code>（开发工具如 commentlint）、<code>docs/design/</code>（设计与规范）。不得新建未登记的顶层目录</td></tr><tr><td>NAME-02</td><td>Go 包名小写单词、与目录名一致、不用下划线/复数/<code>util</code>/<code>common</code>/<code>helper</code>/<code>base</code>；一个包一个职责；包内文件按概念拆分（如 <code>gateway.go</code>、<code>skills.go</code>、<code>pep.go</code>）</td></tr><tr><td>NAME-03</td><td>文件名小写下划线分隔（<code>go</code> 约定），测试 <code>_test.go</code>；平台/架构特化用后缀 <code>_windows.go</code>/<code>_linux.go</code>/<code>_amd64.go</code>（禁止用构建标签注释）；一个文件一个主要概念；禁止 <code>misc.go</code>/<code>utils.go</code></td></tr><tr><td>NAME-04</td><td>导出标识符大写开头、非导出小写开头；首字母缩写保持大小写一致（<code>ID</code>、<code>URL</code>、<code>HTTP</code>、<code>GRPC</code>、<code>MCP</code>、<code>RPC</code>）；接口单方法用 <code>-er</code> 后缀（<code>Consumer</code>、<code>Provider</code>、<code>TaskStarter</code>），多方法用角色名（<code>RuntimeRegistry</code>、<code>Storage</code>）；错误 <code>ErrX</code> 或类型化 <code>XError</code>；布尔用 <code>Is/Can/Has/Allow</code> 前缀</td></tr><tr><td>NAME-05</td><td>函数名动词开头（<code>Load</code>、<code>Validate</code>、<code>AppendEvent</code>、<code>PrepareStep</code>、<code>AuthorizeCommand</code>、<code>DecideApproval</code>、<code>IssueRequesterToken</code>）；参数/字段名与契约表一致；同一概念全局同名（<code>touchpoint_id</code> 不写成 <code>tpId</code> 或 <code>touchpointID</code> 混用，JSON 字段一律 snake_case）</td></tr><tr><td>NAME-06</td><td>常量与枚举：状态值用字符串常量并集中在对应模块（如 <code>TaskSucceeded</code>、<code>StepWaitingApproval</code>、<code>ApprovalPending</code>）；跨协议字面量（<code>tp.v1</code>、<code>agentos-core</code>、<code>alert.raised</code> 仅演示）与错误码字面量与 <code>SD</code> 保持一致；禁止魔法数字（超时成默认值集中 <code>config</code> 并登记 <code>SD CTR-C-01/02</code>）</td></tr><tr><td>NAME-07</td><td>proto：package <code>touchpoint.v1</code>（冻结，DEC-16）；消息 PascalCase；字段/枚举值 snake_case；字段号一经发布不改不重用；新增字段用新号；枚举 0 值固定 <code>*_UNSPECIFIED</code></td></tr><tr><td>NAME-08</td><td>测试：函数名 <code>Test&lt;Subject&gt;_&lt;Behavior&gt;</code>（或沿用既有 <code>TestWorkflowApprovalLoop</code> 风格并保持可读）；子测试 <code>t.Run(&quot;场景&quot;, ...)</code>；测试 helper 放 <code>_test.go</code> 或 <code>tests/helpers_test.go</code>，不进入生产包</td></tr><tr><td>NAME-09</td><td>模块 ID（<code>MOD-xx</code>）、契约 ID（<code>CTR-xx</code>）、错误码 ID（<code>ERR-xx</code>）只在文档/提交信息/验收中出现，不作为代码标识符前缀（代码用业务名）；日志 <code>component</code> 字段用模块名而非 ID</td></tr><tr><td>NAME-10</td><td>配置文件与字段命名跟 <code>SD §8.5</code> 一致（<code>core.json</code>/<code>touchpoint.json</code> snake_case）；不得另起同义别名；环境变量 <code>AGENTOS_*</code> 前缀全大写</td></tr></tbody></table></div>
+<h2 id="h-9"><a class="anchor" href="#h-9">#</a>4. 错误处理</h2>
+<div class="table-wrap"><table><thead><tr><th>规则 ID</th><th>规则</th></tr></thead><tbody><tr><td>ERRH-01</td><td>错误一律显式返回与检查（Go <code>if err != nil</code>），禁止忽略；返回时用 <code>fmt.Errorf(&quot;...: %w&quot;, err)</code> 包装上下文（不含密钥/令牌/敏感明文）；错误消息自身说明哪个操作失败，不依赖注释</td></tr><tr><td>ERRH-02</td><td>对外/跨层错误使用统一错误码注册表（<code>SD §8.9 ERR-xx</code>）：结构化错误类型（如 <code>GateError{Code, Message}</code>、<code>BudgetError{Dimension, Limit, Used}</code>）；新增错误码先登记 <code>SD §8.9</code>（分配新 <code>ERR-*</code> ID 与字面码），字面码不复用不改义</td></tr><tr><td>ERRH-03</td><td>安全与一致性校验 fail-closed：PEP、治理、握手/注册校验、急停状态读取失败、审批校验、审计关键写失败均拒绝执行或阻断，不得&quot;默认放行&quot;</td></tr><tr><td>ERRH-04</td><td>禁止静默吞错：关键路径（事件持久化、审计追加、审批状态、幂等表/回执写入、回执验签、凭证据签发）不得 <code>_ = err</code>；次要/清理路径若允许失败，必须显式记录日志并注明（代码结构上以 <code>logError</code> 命名 helper 表达意图，不写注释）。v0.1 已知静默点见 <code>SD DEV-*</code>，在 MS-02 整改</td></tr><tr><td>ERRH-05</td><td>Panic 仅用于启动期不可能恢复的不变量错误；请求/消息/工作流处理路径不得 panic；协程内 panic 必须可恢复或转错误结果；库代码返回 error 而不是 <code>log.Fatal</code>/<code>os.Exit</code>（<code>main</code> 除外）</td></tr><tr><td>ERRH-06</td><td>上下文：所有可取消/超时操作接收 <code>context.Context</code> 并传递；超时用 <code>context.WithTimeout</code> 且超时值来自配置（契约表），不在调用点硬编码魔法数；<code>ctx.Err()</code> 不当业务错误吞掉</td></tr><tr><td>ERRH-07</td><td>重试语义与 <code>SD §3.6</code> 一致：读/对账查询可按配置重试；写操作只由星核以同 <code>idempotency_key</code> 重试，触点不自行重试写操作；超时/无回执/非法回执进入对账而不是直接重试副作用</td></tr><tr><td>ERRH-08</td><td>错误响应格式：控制面 HTTP <code>{error, message}</code>；北向错误 <code>{code:&quot;ERR_CN_*&quot;, message, retryable, retry_after_ms?}</code>；<code>Receipt</code> 的 <code>decision</code> 与 <code>outcome</code> 分离；状态映射遵循 <code>SD §8.10</code></td></tr><tr><td>ERRH-09</td><td>不得在错误信息中回显请求人令牌、审批凭证、密钥、完整敏感 payload；对外错误只给码与可读原因，详细诊断进内部日志（脱敏）</td></tr><tr><td>ERRH-10</td><td>测试必须覆盖每个新增/修改错误码的触发条件与恢复/拒绝行为（至少 1 个断言 <code>code</code> 的用例；安全类错误必须断言&quot;无副作用&quot;）</td></tr></tbody></table></div>
+<h2 id="h-10"><a class="anchor" href="#h-10">#</a>5. 日志</h2>
+<div class="table-wrap"><table><thead><tr><th>规则 ID</th><th>规则</th></tr></thead><tbody><tr><td>LOG-01</td><td>新代码统一使用结构化日志 <code>log/slog</code>（JSON handler）；v0.1 的 <code>log.Printf</code> 在 MS-02 迁移；日志字段名 snake_case 与契约一致</td></tr><tr><td>LOG-02</td><td>必填字段：<code>ts</code>（slog 自带）、<code>level</code>、<code>component</code>（模块名如 <code>gateway</code>/<code>touchpoint.pep</code>）、<code>message</code>；有上下文时必带 <code>trace_id</code>、<code>task_id</code>/<code>run_id</code>/<code>step_id</code>、<code>touchpoint_id</code>、<code>idempotency_key</code>；错误带 <code>error_code</code>（<code>ERR-*</code> 字面码或 ID）</td></tr><tr><td>LOG-03</td><td>禁止记录：密钥、私钥、令牌（<code>RequesterToken</code> 原串）、审批凭证原串、密码、完整敏感 payload（S2/S3 明细）、个人隐私；确需定位时只记摘要/digest/长度/ID</td></tr><tr><td>LOG-04</td><td>日志级别：<code>DEBUG</code> 仅本地开发；<code>INFO</code> 关键生命周期（启动/就绪/注册/任务状态迁移/审批决定/急停）；<code>WARN</code> 可恢复异常（重连、重试、降级、契约缺项补齐）；<code>ERROR</code> 请求失败/存储失败/安全拒绝；<code>FATAL</code> 不用于库代码（进程退出用 <code>main</code> 返回）</td></tr><tr><td>LOG-05</td><td>审计不是日志：审计记录走 <code>core/audit</code> 哈希链（<code>SD CTR-D-07</code>），不可用日志替代；日志不承担合规证据职责</td></tr><tr><td>LOG-06</td><td>不得在热循环（每事件每命令）打印高频 INFO；循环内使用计数/指标，调试时按需采样；日志不得阻塞请求路径（慢输出交由异步/限制）</td></tr><tr><td>LOG-07</td><td>日志消息用稳定短语（英文或中文一致即可但同模块统一），不拼接未经脱敏的原始对象（<code>%+v</code> 慎用）；错误日志带操作与对象 ID</td></tr><tr><td>LOG-08</td><td>日志中禁止再出现&quot;靠注释解释字段含义&quot;：字段名自解释；模块/字段语义见 <code>SD §5</code>/<code>§8.6</code></td></tr></tbody></table></div>
+<h2 id="h-11"><a class="anchor" href="#h-11">#</a>6. 测试</h2>
+<div class="table-wrap"><table><thead><tr><th>规则 ID</th><th>规则</th></tr></thead><tbody><tr><td>TEST-01</td><td>每个里程碑验收标准必须可运行、可核对；对应自动化测试或脚本必须入库（<code>go test</code> 用例、<code>tests/</code> 集成测试、或 <code>scripts/</code> 校验命令）</td></tr><tr><td>TEST-02</td><td>测试分层：① 纯单元测试（无 IO）；② 组件/协议测试（真实 gRPC、真实触点、内存/临时 bbolt、假时钟、<code>TemporalDisabled</code> + <code>RecordingStarter</code>）；③ 工作流测试（Temporal <code>testsuite</code> 内存环境）；④ 端到端演示（<code>go run ./scripts/run-demo</code> → <code>DEMO PASS</code>）；⑤ 回归/并发（<code>go test -race</code>）</td></tr><tr><td>TEST-03</td><td>测试必须确定、可重复、离线：不依赖外网、不依赖本机随机状态；端口用随机空闲端口；时钟用注入 <code>SetClock</code> 或可控时间；Temporal 测试不依赖外部 server（E2E 除外，且用本地 CLI dev server 落盘目录隔离）</td></tr><tr><td>TEST-04</td><td>安全与治理行为必须有负向用例：未审批写不执行、参数摘要不符拒绝、审批过期拒绝、双人规则、越权/敏感度拒绝、急停阻断、回执伪造/篡改拒绝、幂等重试无重复副作用、断线续传不丢不重、冷启动缓冲</td></tr><tr><td>TEST-05</td><td>每个错误码（<code>SD §8.9</code>）至少有一个测试断言其字面码；每个状态迁移（Task/Step/Approval/连接）至少有一个正常与一个异常用例</td></tr><tr><td>TEST-06</td><td>契约测试：协议消息序列化/签名/摘要固定向量；proto 兼容（新增字段可被旧端忽略）；配置默认值与校验；审计哈希链篡改可检出；skill 摘要/历史版本拉取</td></tr><tr><td>TEST-07</td><td>测试与生产代码同标准：测试文件同样禁止任何注释（NC-01）；测试命名表达意图；table-driven 优先；fixture 放 <code>testdata/</code>（JSON 必须严格合法）</td></tr><tr><td>TEST-08</td><td>覆盖率不设空泛百分比目标；新增/修改代码的关键分支必须覆盖；安全/治理/签名/幂等/对账路径要求分支覆盖接近完整；里程碑验收以行为断言为准</td></tr><tr><td>TEST-09</td><td>禁止 sleep 作为同步手段：用通道/条件轮询带超时/可注入时钟；测试超时显式设置（如 <code>go test -timeout 240s</code>）</td></tr><tr><td>TEST-10</td><td>并发/重启测试：状态外置模块需测进程内并发与重启恢复；kill -9 端到端测试由 RM MS-04 落地的脚本/用例维护，测试后清理临时目录（<code>t.TempDir()</code>）</td></tr></tbody></table></div>
+<h2 id="h-12"><a class="anchor" href="#h-12">#</a>7. 契约变更</h2>
+<div class="table-wrap"><table><thead><tr><th>规则 ID</th><th>规则</th></tr></thead><tbody><tr><td>CHG-01</td><td>本规范所称契约 = <code>SD §8</code> 的全部 <code>CTR-S/N/H/C/D/A/M-xx</code>、错误码 <code>ERR-xx</code>、状态枚举、配置字段、数据表/桶结构、skill 包格式。契约是跨进程/跨模块/对 Agent 的接口，变更必须先改文档再改代码</td></tr><tr><td>CHG-02</td><td>任何契约变更必须在同一提交/同一 PR 内更新：<code>SD</code> 对应条款与 ID、<code>PROTOCOL.md</code>（南向协议）、受影响的 <code>TBL-*</code>/<code>MOD-*</code>/<code>ERR-*</code> 表；新增 ID 追加不复用旧号；废弃保留并标注</td></tr><tr><td>CHG-03</td><td>兼容规则遵循 <code>SD §8.11</code>：仅新增字段/消息/枚举值（接收方 fail-closed 处理未知）；破坏性变更升主版本（<code>tp.v2</code>/<code>hub.v2</code>）并给迁移/双版本窗口；不得复用字段号或改变既有字面码含义</td></tr><tr><td>CHG-04</td><td>proto 变更流程：改 <code>touchpoint.proto</code>（无注释）→ 更新 <code>PROTOCOL.md</code> 与 <code>SD §8.2</code> → 以固定版本 protoc 重新生成（构建期生成，不提交生成物，生成后 <code>commentstrip</code>）→ 增加兼容/签名/摘要测试 → 评审通过</td></tr><tr><td>CHG-05</td><td>存储格式变更：先 expand（加列/加桶/加字段，旧代码可忽略）→ migrate（离线/双写工具，可重复执行）→ contract（清理旧结构）；迁移必须带校验（计数、游标水位、哈希/审计链）与回滚方案</td></tr><tr><td>CHG-06</td><td>错误码变更：新增 <code>ERR-*</code> 与字面码；字面码只在文档登记表集中维护；不得改变旧码语义；客户端可见码（北向 <code>ERR_CN_*</code>）映射表随变更更新</td></tr><tr><td>CHG-07</td><td>配置变更：新增字段必须给默认值并保持旧配置可启动（除非主版本升级）；必填项新增需给迁移说明；配置变更同步 <code>SD §8.5</code>（CTR-C-01/02）与示例 <code>var/demo-run</code> 生成逻辑</td></tr><tr><td>CHG-08</td><td>契约变更必须能通过&quot;不兼容检测&quot;：<code>tests/</code> 中的协议/契约测试覆盖双端（旧→新、新→旧）或至少新端对旧格式的兼容断言；远程 skill / MCP 工具层变更同时更新触点 <code>manifest</code> 校验与注册校验测试</td></tr><tr><td>CHG-09</td><td>安全/治理相关契约（<code>RequesterToken</code>、<code>ApprovalCredential</code>、<code>Receipt</code> 签名、PEP 顺序、审批状态机、急停语义）变更属于高风险：必须单独评审并补安全用例；不得为方便实现而放宽校验</td></tr><tr><td>CHG-10</td><td>每次合并后回归：<code>go vet ./...</code>、<code>go test ./... -count=1</code>、<code>go test -race ./...</code>、<code>go run ./scripts/run-demo</code>（或等价 E2E 脚本）全部通过；失败不得合并</td></tr></tbody></table></div>
+<h2 id="h-13"><a class="anchor" href="#h-13">#</a>8. 提交与评审</h2>
+<div class="table-wrap"><table><thead><tr><th>规则 ID</th><th>规则</th></tr></thead><tbody><tr><td>REV-01</td><td>提交信息格式：<code>&lt;type&gt;(&lt;scope&gt;): &lt;summary&gt;</code>，type ∈ <code>feat|fix|refactor|test|docs|chore|perf|security</code>；scope 用模块名或 <code>design</code>/<code>roadmap</code>/<code>standards</code>；正文说明&quot;为什么&quot;并引用设计 ID（<code>MOD/CTR/DEC/DEV/MS</code>）；不写代码注释替代提交说明</td></tr><tr><td>REV-02</td><td>小步提交：一个逻辑变更一个提交；不与无关格式化/去注释/重命名混在同一功能提交；清理注释作为独立重构提交（MS-01）并在提交信息注明 <code>refactor: remove code comments (LEGACY-01)</code></td></tr><tr><td>REV-03</td><td>禁止提交：<code>bin/</code>、<code>var/</code>（含 <code>var/gen</code> 生成物）、<code>.tools/</code>、密钥、<code>*.key</code>、生成代码（<code>*.pb.go</code> 等）、本地日志、IDE 配置、临时文件；已建 git 库时提交前检查 <code>git status</code> 与忽略规则；项目尚未 <code>git init</code>（PEND-03 待用户决定）期间以文件清单等效核对，不执行 git 命令</td></tr><tr><td>REV-04</td><td>评审必查清单：① 是否符合 <code>SD</code> 对应模块/契约 ID；② 是否有行为/契约/错误码变更并同步文档；③ 新行为是否有测试且通过；④ 是否有新增注释（<code>commentlint</code> 门禁必须 0 违规）；⑤ 是否引入注释型指令/构建标签；⑥ 是否越过治理关口或引入系统知识进 <code>core/</code>；⑦ 密钥与敏感数据；⑧ 性能/超时/重试/幂等语义</td></tr><tr><td>REV-05</td><td>高风险变更（治理、PEP、签名/摘要/哈希链、审批、急停、协议握手、迁移脚本、权限）需双人评审（一名非作者 + 用户/平台组确认）；涉及用户决策的以 <code>SD §9.5 PEND</code> 与 <code>RM</code> 决策门为准，Agent 不得擅自替用户选择</td></tr><tr><td>REV-06</td><td>依赖评审：新增第三方库需说明用途、许可证、维护状态、是否纯 Go/跨平台、能否避免；禁止引入注释依赖（生成器必须可 <code>commentstrip</code>）、禁止 cgo（除非架构组批准）</td></tr><tr><td>REV-07</td><td>任务范围纪律：任务只做被要求的范围；不顺手修改无关模块、不改基线文档（<code>docs/architecture-v3.*</code>）、不删既有代码/文档；需要偏差时在回复与 <code>SD §9</code> 记录，必要时请用户决定</td></tr><tr><td>REV-08</td><td>工作树/分支规则：按任务约定执行（见任务说明）；提交前重跑门禁；合并后更新 <code>RM</code> 里程碑状态与 <code>SD</code> 实现状态（如状态变化）</td></tr><tr><td>REV-09</td><td>部署/运行产物：演示与测试生成的 <code>var/</code>、<code>bin/</code> 不入库；配置样例由脚本生成或放 <code>examples/</code> 且字段与 <code>SD CTR-C</code> 一致；不得写死本机路径</td></tr><tr><td>REV-10</td><td>回滚与安全：涉及数据迁移/协议变更的提交必须给出回滚方式与兼容窗口说明；未通过门禁/评审的不得推送到共享分支或发布</td></tr></tbody></table></div>
+<h2 id="h-14"><a class="anchor" href="#h-14">#</a>9. 文档同步</h2>
+<div class="table-wrap"><table><thead><tr><th>规则 ID</th><th>规则</th></tr></thead><tbody><tr><td>DOC-01</td><td>设计事实源是 <code>docs/design/system-design.md</code>；实现状态、代码位置、契约/错误码、决定（<code>DEC</code>）、偏差（<code>DEV</code>/<code>IMPL</code>）都以该文件为准；代码不是文档的替代品，注释更不是</td></tr><tr><td>DOC-02</td><td>任何使&quot;已实现/部分实现/未实现&quot;状态变化的改动，必须更新 <code>SD §5.1</code> 模块表、<code>§6.1</code> 组件表、<code>§9</code> 对应偏差状态（并同步 HTML 版本）</td></tr><tr><td>DOC-03</td><td>新增/修改契约、错误码、配置字段、表/桶结构时同步 <code>SD §7/§8</code>；新增决定写 <code>SD §10</code>；新增偏差写 <code>SD §9</code>；不在多个文件里各说一套</td></tr><tr><td>DOC-04</td><td><code>docs/design/roadmap.md</code> 是执行计划：完成里程碑的验收后勾选状态并写验证证据（命令/测试名/输出摘要）；范围变更须更新范围与依赖，并注明原因</td></tr><tr><td>DOC-05</td><td><code>README.md</code>（v0.1 实现说明）与 <code>SD</code> 冲突时以 <code>SD</code> 为准；README 的&quot;首版自行决定的点&quot;已收口为 <code>SD §9.2 IMPL-xx</code>；README 的已知问题已映射到 <code>SD §11.2</code> 与 RM，新增已知问题直接登记到 RM/SD</td></tr><tr><td>DOC-06</td><td>文档同步必须包含离线 HTML 阅读版：<code>system-design.md</code>↔<code>system-design.html</code>、<code>development-standards.md</code>↔<code>development-standards.html</code>、<code>roadmap.md</code>↔<code>roadmap.html</code>；三页导航互通；HTML 自包含、不依赖外网资源；图用内联 SVG</td></tr><tr><td>DOC-07</td><td>文档中的 ID 引用必须真实存在（<code>MOD/CMP/TBL/CTR/ERR/DEV/IMPL/DEC/PEND/MS/NC/...</code>）；改号/删号禁止；废弃保留；跨文件引用带文件名或简称</td></tr><tr><td>DOC-08</td><td>文档本身也不写空话：结论先写、规则可执行、每条待定要么有归属人/最晚时间（<code>PEND</code>），要么已按授权决定（<code>DEC</code>）；不把已决定的问题重新抛回给用户</td></tr></tbody></table></div>
+<h2 id="h-15"><a class="anchor" href="#h-15">#</a>10. 自动检查与工具（<code>CHK-xx</code>）</h2>
+<h3 id="h-16"><a class="anchor" href="#h-16">#</a>10.1 注释检查 <code>commentlint</code>（语法感知，禁止纯文本搜索）</h3>
+<div class="table-wrap"><table><thead><tr><th>规则 ID</th><th>规则</th></tr></thead><tbody><tr><td>CHK-01</td><td>提供仓库工具 <code>tools/commentlint</code>（Go 实现，<code>go run ./tools/commentlint [--selftest] [--include-build] [路径...]</code>；默认无路径时扫描全仓受约束文件，<code>--all</code> 为等价全量开关；<code>--include-build</code> 额外纳入 <code>var/gen</code> 生成树；<code>--selftest</code> 运行内置正反例自检）；输出 <code>path:line:col: NC-01 comment (&lt;kind&gt;)</code>；退出码 <code>0</code> 无违规、<code>1</code> 有违规、<code>2</code> 工具/解析错误。<strong>禁止用正则/文本 grep 作为准入门禁</strong>（字符串内的 <code>https://</code>、<code>#</code>、<code>--</code> 会误判）</td></tr><tr><td>CHK-02</td><td>Go 文件：用 <code>go/scanner</code>（开启 <code>ScanComments</code>）或 <code>go/parser</code> 词法扫描，任何 <code>token.COMMENT</code>（<code>//</code>、<code>/* */</code>、构建标签、<code>//go:*</code> 指令）即违规；字符串/原始字符串/字符字面量中的 <code>//</code>、<code>#</code> 属于 token 值，不误判</td></tr><tr><td>CHK-03</td><td><code>.proto</code> 文件：<strong>proto 词法器（识别字符串/转义）为主</strong>，负责逐处扫描并输出 <code>path:line:col</code> 精确定位；<strong><code>protoc --descriptor_set_out --include_source_info</code> 为存在性兜底</strong>——检查 <code>SourceCodeInfo.Location</code> 中 <code>leading_comments/trailing_comments/leading_detached_comments</code> 任一非空；词法器有命中时以词法器定位为准，词法器未命中而 descriptor 发现注释时至少报 1 条兜底违规；任一命中即违规</td></tr><tr><td>CHK-04</td><td>JSON/JSONC：严格 JSON 解析器（<code>encoding/json</code> 等）解析失败且错误指向注释位置即违规；不允许 JSONC 配置。<code>.tools/protoc/toolchain.json</code> 等工具链清单同样按严格 JSON 校验，必须完整记录 <code>protoc</code>、<code>protoc-gen-go</code>、<code>protoc-gen-go-grpc</code> 三个工具的版本与 SHA256（见 NC-06 / CHK-16）</td></tr><tr><td>CHK-05</td><td>YAML：用保留注释的 AST（如 <code>gopkg.in/yaml.v3</code> Node 的 <code>HeadComment/LineComment/FootComment</code>）检查非空即违规；禁止纯文本逐行扫 <code>#</code>（会误判块标量/引号内 <code>#</code>）</td></tr><tr><td>CHK-06</td><td>TOML/INI/conf：用词法扫描器识别字符串、日期、数组与转义后，遇到 <code>#</code>/<code>;</code>/<code>//</code> 注释 token 即违规；不按行 grep</td></tr><tr><td>CHK-07</td><td>JS/TS：用 TypeScript 编译器 API 的 scanner（<code>SingleLineCommentTrivia</code>/<code>MultiLineCommentTrivia</code>）或等价词法器；HTML/CSS 用对应词法（<code>&lt;!-- --&gt;</code>、<code>/* */</code>）并跳过 <code>&lt;pre&gt;</code>/字符串；均不得误判字符串/模板字面量/正则中的 <code>//</code>、<code>/*</code>、<code>#</code></td></tr><tr><td>CHK-08</td><td>Shell：词法扫描（识别单/双引号、<code>\</code> 转义、heredoc、<code>$()</code>）后，仅在 token 起始位置的 <code>#</code>（非首行 shebang）判违规；PowerShell 检查 <code>#</code> 与 <code>&lt;# #&gt;</code>、Batch 检查 <code>REM</code>/<code>::</code>（行首/词法）、Python 检 <code>COMMENT</code> token 与模块/类/函数首条字符串文档注释。<strong>允许纯 Go 离线词法/轻量语法实现</strong>（当前 MS-00 实现即纯 Go 词法/轻量解析），<strong>不要求运行环境提供 PowerShell/Python</strong>；如环境可用可选用官方 AST 解析做交叉校验，但门禁不得依赖外部运行时</td></tr><tr><td>CHK-09</td><td>生成代码流水线：<code>go run ./scripts/generate</code> 调 <code>.tools/protoc/bin/</code> 下固定版本的 protoc 37.1 + protoc-gen-go v1.36.5 + protoc-gen-go-grpc 1.5.1（版本与 SHA256 见 <code>.tools/protoc/toolchain.json</code>），生成到 <code>var/gen</code>（<code>scope.json</code> 的 <code>generated_paths</code>）→ <code>commentstrip</code>（语法感知：Go 用 <code>go/scanner</code> 删除 COMMENT token 并 <code>gofmt</code>）→ 生成树注释行必须为 0；用 <code>go run ./tools/commentlint --include-build</code> 验证生成树 0 注释；生成物不入库；生成后执行 <code>go build ./var/gen/...</code> 验证可编译，并写入 <code>var/gen/toolchain.json</code> 记录实际使用的三工具版本与 SHA256</td></tr><tr><td>CHK-10</td><td><code>commentlint</code> 范围由 <code>tools/commentlint/scope.json</code> 管理：<code>constrained_extensions</code>（含 <code>.yml</code>，故 <code>.github/workflows/*.yml</code> 属受约束代码文件）、<code>constrained_names</code>（<code>Makefile</code>/<code>Dockerfile</code>）、<code>exempt_paths</code>（含 <code>var</code>，默认豁免）、<code>exempt_dir_names</code>（<code>testdata</code>）、<code>generated_paths</code>（<code>var/gen</code>）。默认扫描豁免 <code>var/</code>；<code>--include-build</code> 纳入 <code>generated_paths</code>（<code>var/gen</code>）检查；豁免/生成目录变更需评审；工具代码自身也必须无注释并遵循本规范</td></tr><tr><td>CHK-11</td><td>本地/CI 门禁：本地唯一入口为 <code>go run ./scripts/check</code>（默认步骤：generate → gofmt → go vet → go test → checkimports → commentlint --selftest → commentlint → commentlint --include-build → run-demo；<code>-race</code> 追加 <code>go test -race ./...</code>；<code>-skip-demo</code> 跳过 run-demo；仅此两个开关），<strong>不另建 Makefile</strong>；CI 由 <code>.github/workflows/ci.yml</code> 执行（<code>scripts/generate</code> → gofmt → vet → test → race → commentlint selftest → commentlint → commentlint --include-build → checkimports → run-demo）。本地与 CI 均须全部通过：<code>commentlint</code> 退出 0、<code>go run ./tools/checkimports</code> 通过、<code>scripts/generate</code> 生成树 0 注释、<code>go run ./scripts/run-demo</code> 输出 <code>DEMO PASS</code>。MS-01 清理完成前，<code>scripts/check</code> 会在 <code>commentlint</code> 步骤按 1258 处存量基线退出 1（预期）。各里程碑的验收标准额外要求：<strong>新增或改动的代码文件不含任何形式的注释</strong></td></tr><tr><td>CHK-12</td><td>防误判自测：<code>commentlint</code> 自带 fixture（<code>tools/commentlint/testdata/</code>，豁免区）：含 <code>&quot;https://example.com//path&quot;</code>、<code>raw string</code> 中的 <code>/*</code>、YAML 块标量里的 <code>#</code>、shell 引号内 <code>#</code>、proto 字符串内 <code>//</code>、无注释正例与各类注释反例；<code>go test ./tools/...</code> 与 <code>commentlint --selftest</code> 断言正例 0 违规、反例全部命中。误判率必须为 0 才允许作为门禁</td></tr><tr><td>CHK-16</td><td>工具链固定版本与校验：<code>protoc</code> 37.1、<code>protoc-gen-go</code> v1.36.5、<code>protoc-gen-go-grpc</code> 1.5.1 三个可执行文件固定进项目 <code>.tools/protoc/bin/</code>，版本与 SHA256 记在 <code>.tools/protoc/toolchain.json</code>（protoc 实测 SHA256 <code>cbc01dc80d1e9435b2f1e9e4faafa89c1b001807b46eae5f3ebe0e876f7ef344</code>，其余两工具实测值见 NC-06）；<code>scripts/generate</code> 默认优先使用 <code>.tools/protoc/bin/</code> 下的工具（环境变量覆盖时仍按 <code>.tools/protoc/toolchain.json</code> 校验版本与 SHA256，<code>.tools</code> 缺失才回退 GOPATH → PATH）并输出实际来源；<code>scripts/check</code> / CI 的 <code>generate</code> 步骤须成功且生成树注释行 0</td></tr></tbody></table></div>
+<h3 id="h-17"><a class="anchor" href="#h-17">#</a>10.2 其它结构检查</h3>
+<div class="table-wrap"><table><thead><tr><th>规则 ID</th><th>检查</th><th>实现建议</th></tr></thead><tbody><tr><td>CHK-13</td><td>依赖方向</td><td><code>tools/checkimports</code>：用 <code>go list -deps -json</code> 断言 <code>SD §5.2</code> 禁行（<code>core</code> 不依赖 <code>touchpoint/demo</code>；<code>inference</code> 不依赖 <code>store</code>；<code>touchpoint</code> 不依赖 <code>core</code>；<code>core</code> 不扫出业务标识 <code>alerting</code>/<code>alert-triage</code>/<code>demo</code> 等）</td></tr><tr><td>CHK-14</td><td>契约/ID 完整性</td><td><code>tools/checkids</code>（可选，MS-01 起）：扫描 <code>docs/design/*.md</code> 的 ID 定义与引用，确认引用存在、无重复定义、错误码字面码唯一；<code>SD §8.9</code> 与代码错误码表一致</td></tr><tr><td>CHK-15</td><td>版本与密钥扫描</td><td>CI 禁止提交私钥/<code>*.key</code>/<code>var/</code>/<code>bin/</code>/<code>*.pb.go</code>；大文件与二进制检查；<code>go mod tidy</code> 后 <code>go.mod/go.sum</code> 变化需评审</td></tr></tbody></table></div>
+  </article>
+  </div>
+  <div class="footer-note">Agent OS · docs/design/development-standards.html · 由 docs/design/development-standards.md 生成（文本一致；图为内联 SVG）</div>
+</div>
+</div>
+<button class="back-top" type="button" aria-label="返回顶部">↑ 顶部</button>
+<script>
+(function(){
+  var links = Array.prototype.slice.call(document.querySelectorAll('.toc a'));
+  var map = {};
+  links.forEach(function(a){ map[a.getAttribute('href').slice(1)] = a; });
+  var heads = Array.prototype.slice.call(document.querySelectorAll('h2[id],h3[id]'));
+  function setActive(id){
+    links.forEach(function(a){ a.classList.remove('active'); });
+    if (map[id]) map[id].classList.add('active');
+  }
+  if ('IntersectionObserver' in window) {
+    var obs = new IntersectionObserver(function(entries){
+      var vis = entries.filter(function(e){ return e.isIntersecting; });
+      if (vis.length) setActive(vis[0].target.id);
+    }, { rootMargin: '-10% 0px -75% 0px', threshold: 0 });
+    heads.forEach(function(h){ obs.observe(h); });
+    if (heads.length) setActive(heads[0].id);
+  }
+  var btn = document.querySelector('.back-top');
+  window.addEventListener('scroll', function(){
+    if (window.scrollY > 600) btn.classList.add('show'); else btn.classList.remove('show');
+  });
+  btn.addEventListener('click', function(){ window.scrollTo({ top: 0, behavior: 'smooth' }); });
+})();
+</script>
+</body>
+</html>

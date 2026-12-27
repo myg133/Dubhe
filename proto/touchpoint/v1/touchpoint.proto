@@ -1,0 +1,459 @@
+syntax = "proto3";
+
+package touchpoint.v1;
+
+option go_package = "agentos/proto/touchpoint/v1;touchpointv1";
+
+service TouchpointCore {
+  rpc Channel(stream TouchpointMessage) returns (stream CoreMessage);
+}
+
+message TouchpointMessage {
+  string protocol_version = 1;
+  oneof body {
+    Hello hello = 10;
+    CapabilityManifestRegister register = 11;
+    CapabilityManifestChanged manifest_changed = 12;
+    Event event = 13;
+    Heartbeat heartbeat = 14;
+    Receipt receipt = 15;
+    Ack ack = 16;
+    SkillSummary skill_summary = 17;
+    SkillDocument skill_document = 18;
+    ApprovalRequest approval_request = 19;
+    ErrorMessage error = 20;
+  }
+}
+
+message Hello {
+  string touchpoint_id = 1;
+  string owner_dept = 2;
+  string scope = 3;
+  string protocol_version = 4;
+  repeated string supported_versions = 5;
+  bytes public_key = 6;
+  int64 timestamp_ms = 7;
+  bytes auth_signature = 8;
+}
+
+message Welcome {
+  bool accepted = 1;
+  string reject_reason = 2;
+  string connection_id = 3;
+  string accepted_protocol_version = 4;
+  bytes core_public_key = 5;
+  map<string, int64> acked_cursors = 6;
+  int32 initial_credit = 7;
+  int32 credit_window = 8;
+  int64 heartbeat_interval_ms = 9;
+  bool cold_start = 10;
+  string connection_state = 11;
+  int64 server_time_ms = 12;
+}
+
+message CapabilityManifestRegister {
+  CapabilityManifest manifest = 1;
+}
+
+message CapabilityManifest {
+  string touchpoint_id = 1;
+  string manifest_version = 2;
+  string owner_dept = 3;
+  string scope = 4;
+  string protocol_version = 5;
+  string description = 6;
+  repeated ToolContract tools = 7;
+  repeated SkillIndex skills = 8;
+  repeated EventSource events = 9;
+  ConnectionInfo connection = 10;
+  int64 generated_at_ms = 11;
+  bytes signature = 12;
+}
+
+message ConnectionInfo {
+  string transport = 1;
+  string endpoint = 2;
+  string sla = 3;
+  int64 estimated_events_per_min = 4;
+}
+
+message ToolContract {
+  enum SideEffect {
+    SIDE_EFFECT_UNSPECIFIED = 0;
+    READ_ONLY = 1;
+    REVERSIBLE_WRITE = 2;
+    IRREVERSIBLE_WRITE = 3;
+  }
+  string name = 1;
+  string description = 2;
+  string input_schema = 3;
+  string output_schema = 4;
+  SideEffect side_effect = 5;
+  repeated string permissions = 6;
+  string sensitivity = 7;
+  bool idempotent = 8;
+  string rollback = 9;
+  string mcp_server = 10;
+  string mcp_tool_name = 11;
+  string compensation_tool = 12;
+  string tool_version = 13;
+  repeated string tags = 14;
+}
+
+message SkillIndex {
+  string skill_id = 1;
+  string name = 2;
+  string version = 3;
+  string purpose = 4;
+  string system = 5;
+  repeated string permissions = 6;
+  string sensitivity = 7;
+  string bound_mcp_server = 8;
+  repeated string bound_tools = 9;
+  string digest = 10;
+  repeated string history_versions = 11;
+  string category = 12;
+  repeated string tags = 13;
+  repeated string triggers = 14;
+}
+
+message EventSource {
+  string source = 1;
+  string schema_id = 2;
+  string schema_version = 3;
+  string description = 4;
+  string priority_default = 5;
+  string sensitivity_default = 6;
+  int64 estimated_events_per_min = 7;
+  string local_processing = 8;
+}
+
+message CapabilityManifestChanged {
+  string manifest_version = 1;
+  repeated string added = 2;
+  repeated string removed = 3;
+  repeated string changed = 4;
+  CapabilityManifest manifest = 5;
+}
+
+message RegisterAck {
+  bool accepted = 1;
+  string reason = 2;
+  string manifest_version = 3;
+  repeated SubscriptionGrant subscriptions = 4;
+  int32 credit = 5;
+  string accepted_protocol_version = 6;
+}
+
+message SubscriptionGrant {
+  string subscription_id = 1;
+  string source = 2;
+  int64 cursor_start = 3;
+  int32 quota_per_min = 4;
+}
+
+message Event {
+  enum Priority {
+    PRIORITY_UNSPECIFIED = 0;
+    LOW = 1;
+    NORMAL = 2;
+    HIGH = 3;
+    CRITICAL = 4;
+  }
+  string event_id = 1;
+  string touchpoint_id = 2;
+  string source = 3;
+  string schema_id = 4;
+  string schema_version = 5;
+  int64 cursor = 6;
+  string dedup_key = 7;
+  Priority priority = 8;
+  string sensitivity = 9;
+  int64 occurred_at_ms = 10;
+  bytes payload = 11;
+  string trace_id = 12;
+  bool replay = 13;
+  string entity_id = 14;
+  string event_type = 15;
+}
+
+message Heartbeat {
+  string connection_id = 1;
+  int64 timestamp_ms = 2;
+  int64 lag_ms = 3;
+  int32 queue_depth = 4;
+  map<string, int64> last_cursor_by_source = 5;
+  string status = 6;
+  int64 uptime_ms = 7;
+  int32 credits_remaining = 8;
+}
+
+message Receipt {
+  string receipt_id = 1;
+  string command_id = 2;
+  string task_id = 3;
+  string run_id = 4;
+  string step_id = 5;
+  string idempotency_key = 6;
+  string decision = 7;
+  string policy_version = 8;
+  string args_digest = 9;
+  string result_digest = 10;
+  bool side_effect = 11;
+  string side_effect_desc = 12;
+  string outcome = 13;
+  int64 started_at_ms = 14;
+  int64 finished_at_ms = 15;
+  string trace_id = 16;
+  string reason = 17;
+  bytes touchpoint_signature = 18;
+  string touchpoint_id = 19;
+  string kind = 20;
+  bool idempotent_replay = 21;
+  string result_json = 22;
+  string reconcile_status = 23;
+  string tool_name = 24;
+}
+
+message Ack {
+  int64 acked_command_seq = 1;
+  repeated string acked_command_ids = 2;
+  int64 timestamp_ms = 3;
+}
+
+message SkillSummary {
+  string request_id = 1;
+  string skill_id = 2;
+  string version = 3;
+  string summary = 4;
+  string inputs = 5;
+  string outputs = 6;
+  string side_effects = 7;
+  string bound_mcp_server = 8;
+  repeated string bound_tools = 9;
+  string digest = 10;
+  bytes touchpoint_signature = 11;
+  bool found = 12;
+  string error = 13;
+  repeated string history_versions = 14;
+  string system = 15;
+  repeated string permissions = 16;
+  string sensitivity = 17;
+  string category = 18;
+  repeated string tags = 19;
+  repeated string triggers = 20;
+}
+
+message FileDigest {
+  string path = 1;
+  string sha256 = 2;
+  int64 size = 3;
+}
+
+message ToolSchema {
+  string name = 1;
+  string description = 2;
+  string input_schema = 3;
+  string output_schema = 4;
+  string side_effect = 5;
+  repeated string permissions = 6;
+  string sensitivity = 7;
+  bool idempotent = 8;
+  string rollback = 9;
+  string compensation_tool = 10;
+}
+
+message SkillDocument {
+  string request_id = 1;
+  string skill_id = 2;
+  string version = 3;
+  string content = 4;
+  string procedure_json = 5;
+  repeated ToolSchema tools = 6;
+  repeated FileDigest file_digests = 7;
+  string digest = 8;
+  bytes touchpoint_signature = 9;
+  bool found = 10;
+  string error = 11;
+  bool is_historical = 12;
+}
+
+message ApprovalRequest {
+  string approval_id = 1;
+  string command_id = 2;
+  string task_id = 3;
+  string run_id = 4;
+  string step_id = 5;
+  string tool_name = 6;
+  string request_summary = 7;
+  string risk = 8;
+  string args_digest = 9;
+  string idempotency_key = 10;
+  int64 expires_at_ms = 11;
+  int64 requested_at_ms = 12;
+}
+
+message ErrorMessage {
+  string code = 1;
+  string message = 2;
+}
+
+message CoreMessage {
+  string protocol_version = 1;
+  oneof body {
+    Welcome welcome = 10;
+    RegisterAck register_ack = 11;
+    Command command = 12;
+    DescribeSkill describe_skill = 13;
+    FetchSkill fetch_skill = 14;
+    Subscribe subscribe = 15;
+    Unsubscribe unsubscribe = 16;
+    Backpressure backpressure = 17;
+    ApprovalDecision approval_decision = 18;
+    EventAck ack = 19;
+    Ping ping = 20;
+    TriggerPolicyUpdate trigger_policy_update = 21;
+    BudgetUpdate budget_update = 22;
+  }
+}
+
+message Command {
+  string command_id = 1;
+  int64 command_seq = 2;
+  string intent_id = 3;
+  string task_id = 4;
+  string run_id = 5;
+  string step_id = 6;
+  string action = 7;
+  bytes params = 8;
+  string idempotency_key = 9;
+  RequesterToken requester = 10;
+  ApprovalCredential approval = 11;
+  int64 deadline_ms = 12;
+  string trace_id = 13;
+  string tool_name = 14;
+  string skill_ref = 15;
+  string replay_source = 16;
+  int64 replay_from_cursor = 17;
+  int64 replay_to_cursor = 18;
+  string reason = 19;
+}
+
+message RequesterToken {
+  string token_id = 1;
+  string sub = 2;
+  string act = 3;
+  string dept_id = 4;
+  repeated string scope = 5;
+  string audience = 6;
+  int64 issued_at_ms = 7;
+  int64 expires_at_ms = 8;
+  string task_id = 9;
+  string run_id = 10;
+  string max_sensitivity = 11;
+  bytes signature = 12;
+}
+
+message ApprovalCredential {
+  string approval_id = 1;
+  string task_id = 2;
+  string run_id = 3;
+  string step_id = 4;
+  string tool_name = 5;
+  string args_digest = 6;
+  string idempotency_key = 7;
+  repeated string approvers = 8;
+  int64 approved_at_ms = 9;
+  int64 expires_at_ms = 10;
+  string policy_version = 11;
+  bytes signature = 12;
+}
+
+message DescribeSkill {
+  string request_id = 1;
+  string skill_id = 2;
+  string version = 3;
+  string trace_id = 4;
+}
+
+message FetchSkill {
+  string request_id = 1;
+  string skill_id = 2;
+  string version = 3;
+  string expected_digest = 4;
+  string trace_id = 5;
+}
+
+message Subscribe {
+  string subscription_id = 1;
+  string source = 2;
+  string filter = 3;
+  int64 cursor_start = 4;
+  string priority = 5;
+  int32 quota_per_min = 6;
+}
+
+message Unsubscribe {
+  string subscription_id = 1;
+  string source = 2;
+}
+
+message Backpressure {
+  string reason = 1;
+  string action = 2;
+  int32 credit = 3;
+  int32 retry_after_ms = 4;
+  int64 backlog = 5;
+  int64 timestamp_ms = 6;
+  bool incremental_credit = 7;
+  int32 credit_grant = 8;
+  int64 grant_seq = 9;
+}
+
+message ApprovalDecision {
+  string approval_id = 1;
+  string decision = 2;
+  repeated string approvers = 3;
+  ApprovalCredential approval = 4;
+  string args_digest = 5;
+  int64 decided_at_ms = 6;
+  string trace_id = 7;
+}
+
+message EventAck {
+  map<string, int64> acked_cursors = 1;
+  int64 server_time_ms = 2;
+  string last_acked_event_id = 3;
+}
+
+message Ping {
+  int64 server_time_ms = 1;
+}
+
+message Budget {
+  int64 max_tokens = 1;
+  double max_cost_usd = 2;
+  int64 max_wall_time_ms = 3;
+  int32 max_tool_calls = 4;
+  int32 max_wakeups = 5;
+}
+
+message TriggerPolicyUpdate {
+  string policy_version = 1;
+  string trigger_id = 2;
+  string dept_id = 3;
+  string source = 4;
+  string event_type = 5;
+  string filter_json = 6;
+  string target_skill = 7;
+  string model_tier = 8;
+  Budget budget = 9;
+  int32 wakeup_quota_per_min = 10;
+  bool enabled = 11;
+}
+
+message BudgetUpdate {
+  string policy_version = 1;
+  Budget budget = 2;
+  int64 effective_at_ms = 3;
+}

@@ -1,0 +1,26 @@
+{
+  "steps": [
+    {
+      "tool": "alerting.get_alert",
+      "params": {"alert_id": "{{event.payload.alert_id}}"},
+      "reason": "读取告警详情，确认告警与工单的关联关系",
+      "expected_impact": "只读，无副作用"
+    },
+    {
+      "tool": "alerting.get_ticket",
+      "params": {"ticket_id": "{{event.payload.ticket_id}}"},
+      "reason": "读取工单当前状态，确认是否仍为 open",
+      "expected_impact": "只读，无副作用"
+    },
+    {
+      "tool": "alerting.ack_ticket",
+      "params": {
+        "ticket_id": "{{event.payload.ticket_id}}",
+        "actor": "{{requester.sub}}",
+        "note": "自动初筛：确认告警 {{event.payload.alert_id}}"
+      },
+      "reason": "确认工单，表示值班人员已知晓并接手",
+      "expected_impact": "工单由 open 变为 acknowledged（可逆写，需要审批）"
+    }
+  ]
+}

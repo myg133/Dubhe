@@ -1,0 +1,10 @@
+{
+  "name": "agentos-core",
+  "endpoint": "https://example.com//path#frag",
+  "note": "# not a comment",
+  "block": "/* not a comment */",
+  "sql": "-- not a comment",
+  "nested": {
+    "items": ["//", "#", "--"]
+  }
+}

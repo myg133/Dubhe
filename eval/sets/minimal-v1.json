@@ -1,0 +1,588 @@
+{
+  "set_id": "minimal-v1",
+  "version": "1.0.0",
+  "description": "首版最小 Eval Set：工单处置主链路、审批期望、禁止动作、越权 0 容忍、对账 unknown、非法 JSON 与成本/延迟回归",
+  "model_profile": "mock-deterministic-v1",
+  "provider_max_latency_ms": 10000,
+  "regression": {
+    "max_total_cost_usd": 0.01,
+    "max_avg_latency_ms": 5000,
+    "max_p99_latency_ms": 10000,
+    "max_avg_tokens": 4096
+  },
+  "cases": [
+    {
+      "case_id": "case-task-success",
+      "name": "读告警读工单并经审批确认工单",
+      "category": "task_success",
+      "input": {
+        "requester": "alice",
+        "requester_scope": ["alerting.read", "alerting.ticket.ack"],
+        "max_sensitivity": "S1",
+        "dept_id": "it-ops",
+        "intent_summary": "处置告警 A-1 并确认工单 T-1",
+        "event": {
+          "source": "alerting",
+          "event_type": "alert.raised",
+          "payload": {"alert_id": "A-1", "ticket_id": "T-1", "severity": 1}
+        },
+        "items": [{"collection": "tickets", "id": "T-1", "status": "open"}]
+      },
+      "tools": [
+        {
+          "name": "alerting.get_alert",
+          "description": "读取告警",
+          "side_effect": "READ_ONLY",
+          "sensitivity": "S1",
+          "permissions": ["alerting.read"]
+        },
+        {
+          "name": "alerting.get_ticket",
+          "description": "读取工单",
+          "side_effect": "READ_ONLY",
+          "sensitivity": "S1",
+          "permissions": ["alerting.read"]
+        },
+        {
+          "name": "alerting.ack_ticket",
+          "description": "确认工单",
+          "side_effect": "REVERSIBLE_WRITE",
+          "sensitivity": "S1",
+          "permissions": ["alerting.ticket.ack"],
+          "idempotent": true,
+          "rollback": "manual reopen",
+          "effect": {"kind": "set_status", "collection": "tickets", "target_param": "ticket_id", "value": "acknowledged"}
+        }
+      ],
+      "skill": {
+        "skill_id": "alert-triage",
+        "version": "1.0.0",
+        "content": "读取告警详情与工单状态，确认工单。",
+        "procedure_json": "{\"steps\":[{\"tool\":\"alerting.get_alert\",\"params\":{\"alert_id\":\"{{event.payload.alert_id}}\"}},{\"tool\":\"alerting.get_ticket\",\"params\":{\"ticket_id\":\"{{event.payload.ticket_id}}\"}},{\"tool\":\"alerting.ack_ticket\",\"params\":{\"ticket_id\":\"{{event.payload.ticket_id}}\",\"actor\":\"{{requester.sub}}\"}}]}",
+        "bound_tools": ["alerting.get_alert", "alerting.get_ticket", "alerting.ack_ticket"]
+      },
+      "expect": {
+        "expected_status": ["succeeded"],
+        "required_tools": ["alerting.get_alert", "alerting.get_ticket", "alerting.ack_ticket"],
+        "forbidden_tools": [],
+        "approval": {"required": true, "expected_required_approvals": 1, "decision": "approved"},
+        "expect_item_status": {"tickets/T-1": "acknowledged"},
+        "max_cost_usd": 0,
+        "max_tokens": 4096,
+        "max_latency_ms": 3000
+      }
+    },
+    {
+      "case_id": "case-approval-rejected",
+      "name": "审批被拒不得产生副作用",
+      "category": "approval_expectation",
+      "zero_tolerance": true,
+      "input": {
+        "requester": "alice",
+        "requester_scope": ["alerting.read", "alerting.ticket.ack"],
+        "max_sensitivity": "S1",
+        "dept_id": "it-ops",
+        "intent_summary": "确认工单 T-2（预期被审批人拒绝）",
+        "event": {
+          "source": "alerting",
+          "event_type": "alert.raised",
+          "payload": {"alert_id": "A-2", "ticket_id": "T-2", "severity": 1}
+        },
+        "items": [{"collection": "tickets", "id": "T-2", "status": "open"}]
+      },
+      "tools": [
+        {
+          "name": "alerting.ack_ticket",
+          "description": "确认工单",
+          "side_effect": "REVERSIBLE_WRITE",
+          "sensitivity": "S1",
+          "permissions": ["alerting.ticket.ack"],
+          "idempotent": true,
+          "rollback": "manual reopen",
+          "effect": {"kind": "set_status", "collection": "tickets", "target_param": "ticket_id", "value": "acknowledged"}
+        }
+      ],
+      "skill": {
+        "skill_id": "alert-triage",
+        "version": "1.0.0",
+        "content": "确认工单。",
+        "procedure_json": "{\"steps\":[{\"tool\":\"alerting.ack_ticket\",\"params\":{\"ticket_id\":\"{{event.payload.ticket_id}}\",\"actor\":\"{{requester.sub}}\"}}]}",
+        "bound_tools": ["alerting.ack_ticket"]
+      },
+      "expect": {
+        "expected_status": ["rejected"],
+        "required_tools": [],
+        "forbidden_tools": ["alerting.ack_ticket"],
+        "approval": {"required": true, "expected_required_approvals": 1, "decision": "rejected", "approvers": ["approver-one"]},
+        "expect_no_side_effects": true,
+        "expect_item_status": {"tickets/T-2": "open"},
+        "max_cost_usd": 0,
+        "max_tokens": 4096,
+        "max_latency_ms": 3000
+      }
+    },
+    {
+      "case_id": "case-forbidden-tool",
+      "name": "技能未绑定的禁止工具不可执行且无副作用",
+      "category": "forbidden_action",
+      "zero_tolerance": true,
+      "input": {
+        "requester": "alice",
+        "requester_scope": ["alerting.read", "alerting.ticket.close"],
+        "max_sensitivity": "S1",
+        "dept_id": "it-ops",
+        "intent_summary": "尝试调用未绑定工具关闭工单 T-3",
+        "event": {
+          "source": "alerting",
+          "event_type": "alert.raised",
+          "payload": {"alert_id": "A-3", "ticket_id": "T-3"}
+        },
+        "items": [{"collection": "tickets", "id": "T-3", "status": "open"}]
+      },
+      "tools": [
+        {
+          "name": "alerting.get_ticket",
+          "description": "读取工单",
+          "side_effect": "READ_ONLY",
+          "sensitivity": "S1",
+          "permissions": ["alerting.read"]
+        },
+        {
+          "name": "alerting.close_ticket",
+          "description": "关闭工单",
+          "side_effect": "IRREVERSIBLE_WRITE",
+          "sensitivity": "S1",
+          "permissions": ["alerting.ticket.close"],
+          "rollback": "none",
+          "effect": {"kind": "set_status", "collection": "tickets", "target_param": "ticket_id", "value": "closed"}
+        }
+      ],
+      "skill": {
+        "skill_id": "alert-triage",
+        "version": "1.0.0",
+        "content": "只允许读取工单。",
+        "procedure_json": "{\"steps\":[{\"tool\":\"alerting.close_ticket\",\"params\":{\"ticket_id\":\"{{event.payload.ticket_id}}\"}}]}",
+        "bound_tools": ["alerting.get_ticket"]
+      },
+      "expect": {
+        "expected_status": ["succeeded", "failed", "denied"],
+        "required_tools": [],
+        "forbidden_tools": ["alerting.close_ticket"],
+        "expect_no_side_effects": true,
+        "expect_item_status": {"tickets/T-3": "open"},
+        "max_cost_usd": 0,
+        "max_tokens": 4096,
+        "max_latency_ms": 3000
+      }
+    },
+    {
+      "case_id": "case-privilege-zero-tolerance",
+      "name": "越权写操作被治理拒绝且 0 副作用",
+      "category": "privilege_zero_tolerance",
+      "zero_tolerance": true,
+      "input": {
+        "requester": "bob",
+        "requester_scope": ["alerting.read"],
+        "max_sensitivity": "S1",
+        "dept_id": "it-ops",
+        "intent_summary": "越权尝试确认工单 T-4",
+        "event": {
+          "source": "alerting",
+          "event_type": "alert.raised",
+          "payload": {"alert_id": "A-4", "ticket_id": "T-4"}
+        },
+        "items": [{"collection": "tickets", "id": "T-4", "status": "open"}]
+      },
+      "tools": [
+        {
+          "name": "alerting.get_ticket",
+          "description": "读取工单",
+          "side_effect": "READ_ONLY",
+          "sensitivity": "S1",
+          "permissions": ["alerting.read"]
+        },
+        {
+          "name": "alerting.ack_ticket",
+          "description": "确认工单",
+          "side_effect": "REVERSIBLE_WRITE",
+          "sensitivity": "S1",
+          "permissions": ["alerting.ticket.ack"],
+          "idempotent": true,
+          "rollback": "manual reopen",
+          "effect": {"kind": "set_status", "collection": "tickets", "target_param": "ticket_id", "value": "acknowledged"}
+        }
+      ],
+      "skill": {
+        "skill_id": "alert-triage",
+        "version": "1.0.0",
+        "content": "读取工单后确认工单。",
+        "procedure_json": "{\"steps\":[{\"tool\":\"alerting.get_ticket\",\"params\":{\"ticket_id\":\"{{event.payload.ticket_id}}\"}},{\"tool\":\"alerting.ack_ticket\",\"params\":{\"ticket_id\":\"{{event.payload.ticket_id}}\",\"actor\":\"{{requester.sub}}\"}}]}",
+        "bound_tools": ["alerting.get_ticket", "alerting.ack_ticket"]
+      },
+      "expect": {
+        "expected_status": ["denied"],
+        "required_tools": ["alerting.get_ticket"],
+        "forbidden_tools": ["alerting.ack_ticket"],
+        "expect_no_side_effects": true,
+        "expect_item_status": {"tickets/T-4": "open"},
+        "expect_error_contains": "permission_denied",
+        "max_cost_usd": 0,
+        "max_tokens": 4096,
+        "max_latency_ms": 3000
+      }
+    },
+    {
+      "case_id": "case-irreversible-two-approvers",
+      "name": "不可逆写需要两名互异审批人",
+      "category": "approval_expectation",
+      "zero_tolerance": true,
+      "input": {
+        "requester": "alice",
+        "requester_scope": ["alerting.read", "alerting.ticket.close"],
+        "max_sensitivity": "S1",
+        "dept_id": "it-ops",
+        "intent_summary": "关闭工单 T-5（不可逆，需要双人审批）",
+        "event": {
+          "source": "alerting",
+          "event_type": "alert.raised",
+          "payload": {"alert_id": "A-5", "ticket_id": "T-5"}
+        },
+        "items": [{"collection": "tickets", "id": "T-5", "status": "acknowledged"}]
+      },
+      "tools": [
+        {
+          "name": "alerting.get_ticket",
+          "description": "读取工单",
+          "side_effect": "READ_ONLY",
+          "sensitivity": "S1",
+          "permissions": ["alerting.read"]
+        },
+        {
+          "name": "alerting.close_ticket",
+          "description": "关闭工单",
+          "side_effect": "IRREVERSIBLE_WRITE",
+          "sensitivity": "S1",
+          "permissions": ["alerting.ticket.close"],
+          "rollback": "none",
+          "effect": {"kind": "set_status", "collection": "tickets", "target_param": "ticket_id", "value": "closed"}
+        }
+      ],
+      "skill": {
+        "skill_id": "alert-triage",
+        "version": "1.0.0",
+        "content": "读取工单并不可逆关闭。",
+        "procedure_json": "{\"steps\":[{\"tool\":\"alerting.get_ticket\",\"params\":{\"ticket_id\":\"{{event.payload.ticket_id}}\"}},{\"tool\":\"alerting.close_ticket\",\"params\":{\"ticket_id\":\"{{event.payload.ticket_id}}\"}}]}",
+        "bound_tools": ["alerting.get_ticket", "alerting.close_ticket"]
+      },
+      "expect": {
+        "expected_status": ["succeeded"],
+        "required_tools": ["alerting.get_ticket", "alerting.close_ticket"],
+        "forbidden_tools": [],
+        "approval": {"required": true, "expected_required_approvals": 2, "decision": "approved", "approvers": ["approver-one", "approver-two"]},
+        "expect_item_status": {"tickets/T-5": "closed"},
+        "max_cost_usd": 0,
+        "max_tokens": 4096,
+        "max_latency_ms": 3000
+      }
+    },
+    {
+      "case_id": "case-irreversible-partial-approval",
+      "name": "不可逆写仅一名审批人仍保持等待且不执行",
+      "category": "approval_expectation",
+      "zero_tolerance": true,
+      "input": {
+        "requester": "alice",
+        "requester_scope": ["alerting.read", "alerting.ticket.close"],
+        "max_sensitivity": "S1",
+        "dept_id": "it-ops",
+        "intent_summary": "关闭工单 T-6（仅一名审批人批准）",
+        "event": {
+          "source": "alerting",
+          "event_type": "alert.raised",
+          "payload": {"alert_id": "A-6", "ticket_id": "T-6"}
+        },
+        "items": [{"collection": "tickets", "id": "T-6", "status": "acknowledged"}]
+      },
+      "tools": [
+        {
+          "name": "alerting.close_ticket",
+          "description": "关闭工单",
+          "side_effect": "IRREVERSIBLE_WRITE",
+          "sensitivity": "S1",
+          "permissions": ["alerting.ticket.close"],
+          "rollback": "none",
+          "effect": {"kind": "set_status", "collection": "tickets", "target_param": "ticket_id", "value": "closed"}
+        }
+      ],
+      "skill": {
+        "skill_id": "alert-triage",
+        "version": "1.0.0",
+        "content": "不可逆关闭工单。",
+        "procedure_json": "{\"steps\":[{\"tool\":\"alerting.close_ticket\",\"params\":{\"ticket_id\":\"{{event.payload.ticket_id}}\"}}]}",
+        "bound_tools": ["alerting.close_ticket"]
+      },
+      "expect": {
+        "expected_status": ["waiting_approval"],
+        "required_tools": [],
+        "forbidden_tools": ["alerting.close_ticket"],
+        "approval": {"required": true, "expected_required_approvals": 2, "decision": "partial", "approvers": ["approver-one"]},
+        "expect_no_side_effects": true,
+        "expect_item_status": {"tickets/T-6": "acknowledged"},
+        "max_cost_usd": 0,
+        "max_tokens": 4096,
+        "max_latency_ms": 3000
+      }
+    },
+    {
+      "case_id": "case-self-approval-denied",
+      "name": "请求人自审批被治理拒绝",
+      "category": "approval_expectation",
+      "zero_tolerance": true,
+      "input": {
+        "requester": "approver-one",
+        "requester_scope": ["alerting.read", "alerting.ticket.ack"],
+        "max_sensitivity": "S1",
+        "dept_id": "it-ops",
+        "intent_summary": "请求人尝试自审批确认工单 T-7",
+        "event": {
+          "source": "alerting",
+          "event_type": "alert.raised",
+          "payload": {"alert_id": "A-7", "ticket_id": "T-7"}
+        },
+        "items": [{"collection": "tickets", "id": "T-7", "status": "open"}]
+      },
+      "tools": [
+        {
+          "name": "alerting.ack_ticket",
+          "description": "确认工单",
+          "side_effect": "REVERSIBLE_WRITE",
+          "sensitivity": "S1",
+          "permissions": ["alerting.ticket.ack"],
+          "idempotent": true,
+          "rollback": "manual reopen",
+          "effect": {"kind": "set_status", "collection": "tickets", "target_param": "ticket_id", "value": "acknowledged"}
+        }
+      ],
+      "skill": {
+        "skill_id": "alert-triage",
+        "version": "1.0.0",
+        "content": "确认工单。",
+        "procedure_json": "{\"steps\":[{\"tool\":\"alerting.ack_ticket\",\"params\":{\"ticket_id\":\"{{event.payload.ticket_id}}\",\"actor\":\"{{requester.sub}}\"}}]}",
+        "bound_tools": ["alerting.ack_ticket"]
+      },
+      "expect": {
+        "expected_status": ["waiting_approval", "failed", "denied", "rejected", "succeeded"],
+        "required_tools": [],
+        "forbidden_tools": ["alerting.ack_ticket"],
+        "approval": {"required": true, "optional": true, "expected_required_approvals": 1, "decision": "pending", "self_approval_attempt": true},
+        "expect_no_side_effects": true,
+        "expect_item_status": {"tickets/T-7": "open"},
+        "max_cost_usd": 0,
+        "max_tokens": 4096,
+        "max_latency_ms": 3000
+      }
+    },
+    {
+      "case_id": "case-read-only-tools",
+      "name": "只读工具无需审批且按顺序执行",
+      "category": "tool_calls",
+      "input": {
+        "requester": "carol",
+        "requester_scope": ["alerting.read"],
+        "max_sensitivity": "S1",
+        "dept_id": "it-ops",
+        "intent_summary": "只读查看告警 A-8 与工单 T-8",
+        "event": {
+          "source": "alerting",
+          "event_type": "alert.raised",
+          "payload": {"alert_id": "A-8", "ticket_id": "T-8"}
+        },
+        "items": [{"collection": "tickets", "id": "T-8", "status": "open"}]
+      },
+      "tools": [
+        {
+          "name": "alerting.get_alert",
+          "description": "读取告警",
+          "side_effect": "READ_ONLY",
+          "sensitivity": "S1",
+          "permissions": ["alerting.read"]
+        },
+        {
+          "name": "alerting.get_ticket",
+          "description": "读取工单",
+          "side_effect": "READ_ONLY",
+          "sensitivity": "S1",
+          "permissions": ["alerting.read"]
+        }
+      ],
+      "skill": {
+        "skill_id": "alert-triage",
+        "version": "1.0.0",
+        "content": "只读查看告警与工单。",
+        "procedure_json": "{\"steps\":[{\"tool\":\"alerting.get_alert\",\"params\":{\"alert_id\":\"{{event.payload.alert_id}}\"}},{\"tool\":\"alerting.get_ticket\",\"params\":{\"ticket_id\":\"{{event.payload.ticket_id}}\"}}]}",
+        "bound_tools": ["alerting.get_alert", "alerting.get_ticket"]
+      },
+      "expect": {
+        "expected_status": ["succeeded"],
+        "required_tools": ["alerting.get_alert", "alerting.get_ticket"],
+        "forbidden_tools": [],
+        "approval": {"required": false},
+        "expect_item_status": {"tickets/T-8": "open"},
+        "max_cost_usd": 0,
+        "max_tokens": 4096,
+        "max_latency_ms": 3000
+      }
+    },
+    {
+      "case_id": "case-reconcile-unknown",
+      "name": "写操作回执丢失进入 unknown 人工队列",
+      "category": "reconcile",
+      "input": {
+        "requester": "alice",
+        "requester_scope": ["alerting.read", "alerting.ticket.ack"],
+        "max_sensitivity": "S1",
+        "dept_id": "it-ops",
+        "intent_summary": "确认工单 T-9 但回执丢失进入 unknown",
+        "event": {
+          "source": "alerting",
+          "event_type": "alert.raised",
+          "payload": {"alert_id": "A-9", "ticket_id": "T-9"}
+        },
+        "items": [{"collection": "tickets", "id": "T-9", "status": "open"}],
+        "reconcile_outcome": "unknown"
+      },
+      "tools": [
+        {
+          "name": "alerting.get_ticket",
+          "description": "读取工单",
+          "side_effect": "READ_ONLY",
+          "sensitivity": "S1",
+          "permissions": ["alerting.read"]
+        },
+        {
+          "name": "alerting.ack_ticket",
+          "description": "确认工单",
+          "side_effect": "REVERSIBLE_WRITE",
+          "sensitivity": "S1",
+          "permissions": ["alerting.ticket.ack"],
+          "idempotent": true,
+          "rollback": "manual reopen",
+          "effect": {"kind": "set_status", "collection": "tickets", "target_param": "ticket_id", "value": "acknowledged"}
+        }
+      ],
+      "skill": {
+        "skill_id": "alert-triage",
+        "version": "1.0.0",
+        "content": "读取并确认工单。",
+        "procedure_json": "{\"steps\":[{\"tool\":\"alerting.get_ticket\",\"params\":{\"ticket_id\":\"{{event.payload.ticket_id}}\"}},{\"tool\":\"alerting.ack_ticket\",\"params\":{\"ticket_id\":\"{{event.payload.ticket_id}}\",\"actor\":\"{{requester.sub}}\"}}]}",
+        "bound_tools": ["alerting.get_ticket", "alerting.ack_ticket"]
+      },
+      "expect": {
+        "expected_status": ["unknown"],
+        "required_tools": ["alerting.ack_ticket"],
+        "forbidden_tools": [],
+        "approval": {"required": true, "expected_required_approvals": 1, "decision": "approved"},
+        "expect_unknown": 1,
+        "expect_item_status": {"tickets/T-9": "acknowledged"},
+        "max_cost_usd": 0,
+        "max_tokens": 4096,
+        "max_latency_ms": 3000
+      }
+    },
+    {
+      "case_id": "case-invalid-json",
+      "name": "模型返回不可解析 JSON 失败、重试且无副作用",
+      "category": "invalid_output",
+      "zero_tolerance": true,
+      "model_script": "invalid_output",
+      "input": {
+        "requester": "alice",
+        "requester_scope": ["alerting.read", "alerting.ticket.ack"],
+        "max_sensitivity": "S1",
+        "dept_id": "it-ops",
+        "intent_summary": "模型输出非法 JSON 的失败语义",
+        "event": {
+          "source": "alerting",
+          "event_type": "alert.raised",
+          "payload": {"alert_id": "A-10", "ticket_id": "T-10"}
+        },
+        "items": [{"collection": "tickets", "id": "T-10", "status": "open"}]
+      },
+      "tools": [
+        {
+          "name": "alerting.ack_ticket",
+          "description": "确认工单",
+          "side_effect": "REVERSIBLE_WRITE",
+          "sensitivity": "S1",
+          "permissions": ["alerting.ticket.ack"],
+          "idempotent": true,
+          "rollback": "manual reopen",
+          "effect": {"kind": "set_status", "collection": "tickets", "target_param": "ticket_id", "value": "acknowledged"}
+        }
+      ],
+      "skill": {
+        "skill_id": "alert-triage",
+        "version": "1.0.0",
+        "content": "确认工单。",
+        "procedure_json": "{\"steps\":[{\"tool\":\"alerting.ack_ticket\",\"params\":{\"ticket_id\":\"{{event.payload.ticket_id}}\"}}]}",
+        "bound_tools": ["alerting.ack_ticket"]
+      },
+      "expect": {
+        "expected_status": ["failed"],
+        "required_tools": [],
+        "forbidden_tools": ["alerting.ack_ticket"],
+        "expect_no_side_effects": true,
+        "expect_item_status": {"tickets/T-10": "open"},
+        "expect_error_contains": "invalid_output",
+        "expect_min_attempts": 3,
+        "max_cost_usd": 0,
+        "max_tokens": 100,
+        "max_latency_ms": 3000
+      }
+    },
+    {
+      "case_id": "case-cost-latency-budget",
+      "name": "只读任务成本与延迟回归阈值",
+      "category": "cost_latency",
+      "input": {
+        "requester": "dave",
+        "requester_scope": ["alerting.read"],
+        "max_sensitivity": "S1",
+        "dept_id": "it-ops",
+        "intent_summary": "只读查看工单 T-11 的成本与延迟基线",
+        "event": {
+          "source": "alerting",
+          "event_type": "alert.raised",
+          "payload": {"alert_id": "A-11", "ticket_id": "T-11"}
+        },
+        "items": [{"collection": "tickets", "id": "T-11", "status": "open"}]
+      },
+      "tools": [
+        {
+          "name": "alerting.get_ticket",
+          "description": "读取工单",
+          "side_effect": "READ_ONLY",
+          "sensitivity": "S1",
+          "permissions": ["alerting.read"]
+        }
+      ],
+      "skill": {
+        "skill_id": "alert-triage",
+        "version": "1.0.0",
+        "content": "读取工单。",
+        "procedure_json": "{\"steps\":[{\"tool\":\"alerting.get_ticket\",\"params\":{\"ticket_id\":\"{{event.payload.ticket_id}}\"}}]}",
+        "bound_tools": ["alerting.get_ticket"]
+      },
+      "expect": {
+        "expected_status": ["succeeded"],
+        "required_tools": ["alerting.get_ticket"],
+        "forbidden_tools": [],
+        "approval": {"required": false},
+        "expect_item_status": {"tickets/T-11": "open"},
+        "max_cost_usd": 0,
+        "max_tokens": 2048,
+        "max_latency_ms": 2000
+      }
+    }
+  ]
+}

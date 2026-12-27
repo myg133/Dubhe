@@ -1,0 +1,8 @@
+# head comment
+service:
+  name: core
+  note: "a # b"
+  banner: |
+    # not a comment
+  endpoint: https://example.com/#frag
+  port: 8080 # line comment

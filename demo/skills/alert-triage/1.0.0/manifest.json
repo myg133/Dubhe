@@ -1,0 +1,16 @@
+{
+  "skill_id": "alert-triage",
+  "version": "1.0.0",
+  "name": "告警初筛与工单确认",
+  "purpose": "对 P1/P2 告警读取告警与关联工单，并确认（ack）工单",
+  "summary": "适用场景：P1/P2 告警触发后的初步处置。先读取告警详情与工单状态，再对 open 状态的工单执行确认；确认属于可逆写，必须经过人工审批与幂等键保护。",
+  "inputs": "event.payload.alert_id（告警 ID）、event.payload.ticket_id（工单 ID）、requester.sub（请求人）",
+  "outputs": "工单状态从 open 变为 acknowledged",
+  "side_effects": "可逆写：确认工单（alerting.ack_ticket，需人工审批 + 幂等键；重复执行无重复副作用）",
+  "system": "alerting",
+  "permissions": ["alerting.read", "alerting.ticket.ack"],
+  "sensitivity": "S1",
+  "bound_mcp_server": "alerting-demo",
+  "bound_tools": ["alerting.get_alert", "alerting.get_ticket", "alerting.ack_ticket"],
+  "procedure_file": "procedure.json"
+}

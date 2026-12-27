@@ -1,0 +1,5 @@
+.card {
+  background: url(https://example.com/a//b#x);
+  content: "/* not a comment */ #";
+  color: red;
+}

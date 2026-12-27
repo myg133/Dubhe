@@ -1,0 +1,28 @@
+{
+  "namespace": "agent-os-prod",
+  "task_queue": "agent-os-core",
+  "frontend_port": 7233,
+  "ui_port": 8233,
+  "http_port": 7243,
+  "metrics_port": 7244,
+  "worker_deployment": "agent-os-core",
+  "dynamic_config": {
+    "system.enableDeploymentVersions": true
+  },
+  "postgres": {
+    "host": "postgres",
+    "port": 5432,
+    "database": "temporal",
+    "user": "temporal",
+    "password_env": "TEMPORAL_POSTGRES_PASSWORD"
+  },
+  "mtls": {
+    "enabled": false,
+    "note": "disabled: this manifest does not wire Temporal server TLS and the core client.Dial does not configure TLS",
+    "cert_dir": "/etc/temporal/certs",
+    "ca_cert": "ca.pem",
+    "server_cert": "server.pem",
+    "server_key": "server.key",
+    "client_ca_cert": "client-ca.pem"
+  }
+}

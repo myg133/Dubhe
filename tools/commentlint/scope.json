@@ -1,0 +1,54 @@
+{
+  "constrained_extensions": [
+    ".go",
+    ".proto",
+    ".rs",
+    ".js",
+    ".mjs",
+    ".cjs",
+    ".jsx",
+    ".ts",
+    ".tsx",
+    ".html",
+    ".css",
+    ".scss",
+    ".sh",
+    ".bash",
+    ".zsh",
+    ".ps1",
+    ".bat",
+    ".cmd",
+    ".py",
+    ".sql",
+    ".mk",
+    ".yaml",
+    ".yml",
+    ".toml",
+    ".json",
+    ".ini",
+    ".conf"
+  ],
+  "constrained_names": [
+    "Makefile",
+    "Dockerfile"
+  ],
+  "constrained_prefixes": [
+    "Dockerfile."
+  ],
+  "exempt_paths": [
+    "docs",
+    "var",
+    "bin",
+    ".tools",
+    "third_party",
+    ".git",
+    ".worktrees",
+    "node_modules"
+  ],
+  "exempt_dir_names": [
+    "testdata"
+  ],
+  "generated_paths": [
+    "var/gen"
+  ]
+}

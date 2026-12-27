@@ -1,0 +1,26 @@
+{
+  "steps": [
+    {
+      "tool": "alerting.get_alert",
+      "params": {"alert_id": "{{event.payload.alert_id}}"},
+      "reason": "读取告警详情",
+      "expected_impact": "只读，无副作用"
+    },
+    {
+      "tool": "alerting.get_ticket",
+      "params": {"ticket_id": "{{event.payload.ticket_id}}"},
+      "reason": "读取工单当前状态",
+      "expected_impact": "只读，无副作用"
+    },
+    {
+      "tool": "alerting.ack_ticket",
+      "params": {
+        "ticket_id": "{{event.payload.ticket_id}}",
+        "actor": "{{requester.sub}}",
+        "note": "历史版本 v0.9.0：确认告警 {{event.payload.alert_id}}"
+      },
+      "reason": "确认工单",
+      "expected_impact": "工单由 open 变为 acknowledged（可逆写，需要审批）"
+    }
+  ]
+}
