@@ -135,7 +135,28 @@ func (s *Service) AuthenticateToken(raw string) (Identity, *HubError) {
 	}, nil
 }
 
+func (s *Service) RecordAuthDenied(ident Identity, rec AuthDeniedRecord) {
+	if s == nil || s.d.Audit == nil {
+		return
+	}
+	if rec.Principal == "" {
+		rec.Principal = ident.Subject
+	}
+	if rec.DeptID == "" {
+		rec.DeptID = ident.DeptID
+	}
+	raw, _ := json.Marshal(rec)
+	s.auditRecord(ident, audit.Record{
+		DeptID: rec.DeptID, RequesterID: rec.Principal,
+		EventType: audit.TypeAuth, Decision: "denied",
+		TraceID: rec.CorrelationID, Detail: string(raw),
+	})
+}
+
 func (s *Service) auditRecord(ident Identity, rec audit.Record) {
+	if s.d.Audit == nil {
+		return
+	}
 	if rec.DeptID == "" {
 		rec.DeptID = ident.DeptID
 	}

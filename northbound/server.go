@@ -229,6 +229,9 @@ func (s *Server) writeHubError(w http.ResponseWriter, herr *hub.HubError) {
 	if herr == nil {
 		herr = hub.NewError(hub.CodeInternal, "internal error")
 	}
+	if sw, ok := w.(*statusWriter); ok {
+		sw.code = herr.Code
+	}
 	status := herr.Status
 	if status == 0 {
 		status = hub.ErrorStatus(herr.Code)
@@ -260,7 +263,7 @@ func (s *Server) writeHubError(w http.ResponseWriter, herr *hub.HubError) {
 	s.serveJSON(w, status, body)
 }
 
-func (s *Server) authenticateHTTP(r *http.Request) (hub.Identity, *hub.HubError) {
+func tokenFromRequest(r *http.Request) string {
 	token := ""
 	authz := r.Header.Get("Authorization")
 	if strings.HasPrefix(strings.ToLower(authz), "bearer ") {
@@ -272,6 +275,11 @@ func (s *Server) authenticateHTTP(r *http.Request) (hub.Identity, *hub.HubError)
 	if token == "" {
 		token = strings.TrimSpace(r.URL.Query().Get("idp_token"))
 	}
+	return token
+}
+
+func (s *Server) authenticateHTTP(r *http.Request) (hub.Identity, *hub.HubError) {
+	token := tokenFromRequest(r)
 	if token == "" {
 		return hub.Identity{}, hub.NewError(hub.CodeAuthInvalid, "missing bearer idp token")
 	}
@@ -289,6 +297,7 @@ func (s *Server) authenticateHTTP(r *http.Request) (hub.Identity, *hub.HubError)
 type statusWriter struct {
 	http.ResponseWriter
 	status int
+	code   string
 }
 
 func (w *statusWriter) WriteHeader(code int) {
@@ -342,6 +351,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	sw := &statusWriter{ResponseWriter: w, status: http.StatusOK}
 	s.serveHTTP(sw, r)
 	status := sw.status
+	s.recordRESTAuthDenial(r, sw, status)
 	labels := map[string]string{"method": r.Method, "status": strconv.Itoa(status)}
 	rec := obs.Default()
 	rec.Counter("agentos.northbound.requests", labels, 1)
@@ -352,6 +362,77 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	} else {
 		span.End("ok")
 	}
+}
+
+func normalizeHTTPMethodForAudit(method string) string {
+	switch method {
+	case http.MethodGet, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete, http.MethodHead, http.MethodOptions:
+		return method
+	}
+	return "OTHER"
+}
+
+func normalizeWSMethodForAudit(typ string) string {
+	switch typ {
+	case TypeClientHello, TypeIntentSubmit, TypeSensoryInput, TypeApprovalDecision, TypeSubscriptionSet, TypeSubscriptionPull, TypeTaskCancel, TypeTakeoverRequest, TypeTakeoverRelease, TypeEstopEngage, TypeEstopRelease:
+		return typ
+	}
+	return "unknown"
+}
+
+func hubErrorStatus(herr *hub.HubError) int {
+	if herr == nil {
+		return http.StatusInternalServerError
+	}
+	if herr.Status != 0 {
+		return herr.Status
+	}
+	return hub.ErrorStatus(herr.Code)
+}
+
+func (s *Server) recordAuthDenied(ident hub.Identity, method, path, code, correlationID string) {
+	auditor, ok := s.backend.(hub.AuthDenialAuditor)
+	if !ok {
+		return
+	}
+	if len(path) > 256 {
+		path = path[:256]
+	}
+	if len(code) > 64 {
+		code = code[:64]
+	}
+	if len(correlationID) > 128 {
+		correlationID = correlationID[:128]
+	}
+	auditor.RecordAuthDenied(ident, hub.AuthDeniedRecord{
+		Principal: ident.Subject, DeptID: ident.DeptID, Method: method, Path: path,
+		Code: code, CorrelationID: correlationID,
+	})
+}
+
+func (s *Server) recordRESTAuthDenial(r *http.Request, sw *statusWriter, status int) {
+	if status != http.StatusUnauthorized && status != http.StatusForbidden {
+		return
+	}
+	code := sw.code
+	if code == "" {
+		if status == http.StatusUnauthorized {
+			code = hub.CodeAuthInvalid
+		} else {
+			code = hub.CodeForbidden
+		}
+	}
+	ident := hub.Identity{}
+	if token := tokenFromRequest(r); token != "" {
+		if id, herr := s.backend.AuthenticateToken(token); herr == nil {
+			ident = id
+		}
+	}
+	s.recordAuthDenied(ident, normalizeHTTPMethodForAudit(r.Method), r.URL.Path, code, traceIDFromRequest(r))
+}
+
+func (s *Server) recordWSAuthDenial(ident hub.Identity, typ, code, correlationID string) {
+	s.recordAuthDenied(ident, normalizeWSMethodForAudit(typ), "/hub/v1/ws", code, correlationID)
 }
 
 func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
@@ -450,6 +531,10 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if len(parts) == 3 && parts[2] == "cancel" && r.Method == http.MethodPost {
 			s.handleCancelREST(w, r, parts[1])
+			return
+		}
+		if len(parts) == 3 && parts[2] == "input" && r.Method == http.MethodPost {
+			s.handleTaskInputREST(w, r, parts[1])
 			return
 		}
 	case "approvals":
@@ -916,6 +1001,26 @@ func (s *Server) handleCancelREST(w http.ResponseWriter, r *http.Request, id str
 		return
 	}
 	res, herr := s.backend.CancelTask(r.Context(), ident, id, req.Reason)
+	if herr != nil {
+		s.writeHubError(w, herr)
+		return
+	}
+	s.serveJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleTaskInputREST(w http.ResponseWriter, r *http.Request, id string) {
+	ident, herr := s.authenticateHTTP(r)
+	if herr != nil {
+		s.writeHubError(w, herr)
+		return
+	}
+	var req hub.SensoryInputRequest
+	if herr := decodeJSONBody(w, r, s.maxMsg, &req); herr != nil {
+		s.writeHubError(w, herr)
+		return
+	}
+	req.Ref = id
+	res, herr := s.backend.SensoryInput(r.Context(), ident, req)
 	if herr != nil {
 		s.writeHubError(w, herr)
 		return
@@ -1762,6 +1867,21 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) wsSendFatal(conn *WSConn, env Envelope, herr *hub.HubError) {
+	status := hubErrorStatus(herr)
+	if status == http.StatusUnauthorized || status == http.StatusForbidden {
+		code := ""
+		if herr != nil {
+			code = herr.Code
+		}
+		if code == "" {
+			if status == http.StatusUnauthorized {
+				code = hub.CodeAuthInvalid
+			} else {
+				code = hub.CodeForbidden
+			}
+		}
+		s.recordWSAuthDenial(hub.Identity{}, env.Type, code, env.TraceID)
+	}
 	out := EnvelopeError(env, herr, "", env.TraceID)
 	if raw, err := MarshalEnvelope(out); err == nil {
 		_ = conn.WriteText(raw)
@@ -1944,6 +2064,25 @@ func (s *Server) replyError(conn *WSConn, sess *Session, req Envelope, herr *hub
 	if sess != nil {
 		trace = sess.TraceID
 		sid = sess.ID
+	}
+	status := hubErrorStatus(herr)
+	if status == http.StatusUnauthorized || status == http.StatusForbidden {
+		ident := hub.Identity{}
+		if sess != nil {
+			ident = sess.Identity
+		}
+		code := ""
+		if herr != nil {
+			code = herr.Code
+		}
+		if code == "" {
+			if status == http.StatusUnauthorized {
+				code = hub.CodeAuthInvalid
+			} else {
+				code = hub.CodeForbidden
+			}
+		}
+		s.recordWSAuthDenial(ident, req.Type, code, trace)
 	}
 	out := EnvelopeError(req, herr, sid, trace)
 	raw, err := MarshalEnvelope(out)

@@ -250,9 +250,21 @@
           }
         }
       }
+    },
+    "task_input": {
+      "title": "REST `POST /hub/v1/tasks/{id}/input` 请求体（`waiting_input` 续接）",
+      "note": "`POST /hub/v1/tasks/{task_id}/input`（`Authorization: Bearer <IdP access token>`）；路径 `{id}` 即 `ref`（请求体无需 `ref`，若携带以路径为准）；`kind` 合法枚举：`clarification_answer`、`selection`、`upload`、`takeover_request`；`clarification_answer`/`selection` 从 `data` 字符串或 `data.text` 取文本。成功返回 HTTP 200 `{\"ref\":\"<task_id>\",\"kind\":\"clarification_answer\",\"status\":\"accepted\"}`，并写 `intent/sensory_input` 审计、向工作流发送用户输入信号；任务不存在返回 `404 ERR_CN_TASK_NOT_FOUND`，非请求人且无 ops 角色返回 `403 ERR_CN_FORBIDDEN`，`kind` 非法或缺失返回 `400 ERR_CN_UNSUPPORTED_TYPE`。",
+      "body": {
+        "kind": "clarification_answer",
+        "data": {
+          "text": "请只做 os-ops 范围内的主机状态检查（osops.host_status），不要读取凭据或私钥。"
+        }
+      }
     }
   },
-  "root_aliases": "北向路由按 `/hub/v1/` 前缀剥离后匹配，以下根级路径与 `/hub/v1/*` 同名路径行为等价（等价于 `/hub/v1/*` 的兼容别名，新客户端应统一使用 `/hub/v1/*`）：`/tasks`、`/tasks/{id}`、`/tasks/{id}/cancel`、`/approvals`、`/approvals/batch`、`/approvals/{id}`、`/approvals/{id}/decision`、`/situation`、`/situation/correct`、`/registry`、`/registry/{touchpoint_id}`、`/audit`、`/audit/records`、`/audit/chain`、`/events`、`/pipeline`、`/receipts`、`/unknown`、`/unknown/resolve`、`/estop`、`/estop/release`、`/takeover`、`/takeover/release`、`/memories`、`/memories/semantic`、`/memories/procedural`、`/memories/review`、`/memories/correct`、`/memories/flows`、`/oob/approval/{id}`；`/registry/*` 与 `/audit/*` 的任意子路径均被接受并返回与 `/hub/v1/registry`、`/hub/v1/audit` 相同的列表响应（不按子路径过滤）；`/intents`、`/uploads`、`/notifications`、`/capabilities`、`/docs/*`、`/ws`、`/a2a`、`/healthz` 无根级别名（仅 `/hub/v1/*`、`/.well-known/agent-card.json`、`/a2a/v1` 可用）；别名只涉及路由前缀，鉴权、敏感度裁剪、状态机与错误码与 `/hub/v1/*` 完全一致。",
+  "root_aliases": "北向路由按 `/hub/v1/` 前缀剥离后匹配，以下根级路径与 `/hub/v1/*` 同名路径行为等价（等价于 `/hub/v1/*` 的兼容别名，新客户端应统一使用 `/hub/v1/*`）：`/tasks`、`/tasks/{id}`、`/tasks/{id}/cancel`、`/tasks/{id}/input`、`/approvals`、`/approvals/batch`、`/approvals/{id}`、`/approvals/{id}/decision`、`/situation`、`/situation/correct`、`/registry`、`/registry/{touchpoint_id}`、`/audit`、`/audit/records`、`/audit/chain`、`/events`、`/pipeline`、`/receipts`、`/unknown`、`/unknown/resolve`、`/estop`、`/estop/release`、`/takeover`、`/takeover/release`、`/memories`、`/memories/semantic`、`/memories/procedural`、`/memories/review`、`/memories/correct`、`/memories/flows`、`/oob/approval/{id}`；`/registry/*` 与 `/audit/*` 的任意子路径均被接受并返回与 `/hub/v1/registry`、`/hub/v1/audit` 相同的列表响应（不按子路径过滤）；`/intents`、`/uploads`、`/notifications`、`/capabilities`、`/docs/*`、`/ws`、`/a2a`、`/healthz` 无根级别名（仅 `/hub/v1/*`、`/.well-known/agent-card.json`、`/a2a/v1` 可用）；别名只涉及路由前缀，鉴权、敏感度裁剪、状态机与错误码与 `/hub/v1/*` 完全一致。",
+  "auth_denial_audit": "北向 REST 与 WS 的 401/403 授权拒绝响应各写入 1 条签名审计记录（`event_type=auth`、`decision=denied`），`detail` 为固定 6 字段的结构化 JSON：`principal`、`dept_id`、`method`、`path`、`code`、`correlation_id`（不含错误 message、请求体、令牌、审批票据、查询串或任何客户端自由文本）；REST 的 `method` 为 HTTP 方法（非标准方法记为 `OTHER`），`path` 仅请求路径（去查询串，超 256 字符截断）；WS 的 `method` 为已知入站消息类型（未知记为 `unknown`），`path` 固定 `/hub/v1/ws`；401 未通过认证时 `principal`/`dept_id` 为空串；`correlation_id` 与响应 `X-Correlation-Id`/错误信封 `correlation_id` 同源（取得 trace id，超 128 字符截断）。覆盖全部北向 401/403（含 `ERR_CN_AUTH_INVALID`、`ERR_CN_FORBIDDEN`、`ERR_CN_APPROVAL_FORBIDDEN`、`ERR_CN_TAKEOVER_FORBIDDEN`、`ERR_CN_MEMORY_FORBIDDEN`）；409 状态冲突与 400/404/429/5xx 不纳入。审计链哈希算法与旧记录解码不变（仅新增 `auth` 事件类型）；写入按既有 `audit.failure_mode` 处置（默认 outbox 入队补写；block 模式返回错误不改变 401/403 响应与状态码）；取证入口：`GET /hub/v1/audit`（特权角色可见全部，请求人可见本人记录；响应含 `chain.valid/count/last_hash`），保留期沿用审计热保留与冷标记。",
+  "task_input": "`POST /hub/v1/tasks/{id}/input`（Bearer IdP token；请求体 `{kind, data}`，任务 ID 取自路径并作为 `ref`，请求体若带 `ref` 以路径为准；`kind` 合法枚举：`clarification_answer`、`selection`、`upload`、`takeover_request`；`clarification_answer`/`selection` 从 `data` 字符串或 `data.text` 取文本；`upload`/`takeover_request` 与 WS `sensory.input` 同规则）；成功返回 HTTP 200 `{\"ref\":\"<task_id>\",\"kind\":\"<kind>\",\"status\":\"accepted\"}`（与 WS `sensory.accepted` 载荷同形）；`kind` 非法/缺失 → 400 `ERR_CN_UNSUPPORTED_TYPE`；任务不存在 → 404 `ERR_CN_TASK_NOT_FOUND`；非请求人且无 ops 角色 → 403 `ERR_CN_FORBIDDEN`；`takeover_request` 无 takeover 角色 → 403 `ERR_CN_TAKEOVER_FORBIDDEN`；输入信号不可用 → 503 `ERR_CN_STREAM_UNAVAILABLE`。用于 `waiting_input` 任务续接：成功写入 `intent/sensory_input` 审计并向工作流发送用户输入信号，工作流以新 run 重新规划（与 WS `sensory.input` 完全等价，无独立幂等键）；根级别名 `/tasks/{id}/input` 等价。",
   "message_types": {
     "client_to_hub": [
       {
@@ -411,6 +423,13 @@
     {
       "method": "POST",
       "path": "/hub/v1/tasks/{id}/cancel",
+      "auth": "Bearer IdP token",
+      "query": "",
+      "group": "REST 查询/动作"
+    },
+    {
+      "method": "POST",
+      "path": "/hub/v1/tasks/{id}/input",
       "auth": "Bearer IdP token",
       "query": "",
       "group": "REST 查询/动作"
@@ -923,6 +942,14 @@
     {
       "id": "CTR-N-14",
       "name": "公开发现索引与接入指路（G1/G2/G4/G6，R-13 增量，DEC-117）"
+    },
+    {
+      "id": "CTR-N-15",
+      "name": "REST 任务输入续接（R-15，DEC-118）"
+    },
+    {
+      "id": "CTR-N-16",
+      "name": "鉴权拒绝审计（R-14，DEC-118）"
     }
   ]
 }

@@ -27,6 +27,7 @@ const (
 	TypeDegradation = "degradation"
 	TypeSituation   = "situation"
 	TypeMemory      = "memory"
+	TypeAuth        = "auth"
 )
 
 const (

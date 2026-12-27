@@ -226,6 +226,19 @@ type DegradationRecord struct {
 	TraceID    string `json:"trace_id,omitempty"`
 }
 
+type AuthDeniedRecord struct {
+	Principal     string `json:"principal"`
+	DeptID        string `json:"dept_id"`
+	Method        string `json:"method"`
+	Path          string `json:"path"`
+	Code          string `json:"code"`
+	CorrelationID string `json:"correlation_id"`
+}
+
+type AuthDenialAuditor interface {
+	RecordAuthDenied(ident Identity, rec AuthDeniedRecord)
+}
+
 type Backend interface {
 	AuthenticateToken(raw string) (Identity, *HubError)
 	SubmitIntent(ctx context.Context, ident Identity, req IntentRequest) (IntentResult, *HubError)

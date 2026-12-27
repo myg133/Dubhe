@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"agentos/core/app"
+	"agentos/core/audit"
 	"agentos/core/hub"
 	"agentos/core/orchestration"
 	"agentos/core/registry"
@@ -439,8 +440,20 @@ func TestR04CapabilitiesReadOnlyTrimmed(t *testing.T) {
 	}
 
 	auditAfter := r04AuditCount(t, a)
-	if auditAfter != auditBefore {
-		t.Fatalf("capabilities query must not write audit: before=%d after=%d", auditBefore, auditAfter)
+	if auditAfter != auditBefore+1 {
+		t.Fatalf("capabilities queries must only write the 401 denial audit: before=%d after=%d", auditBefore, auditAfter)
+	}
+	allRecs, err := a.Audit.List(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newRecs := allRecs[len(allRecs)-1:]
+	if len(newRecs) != 1 || newRecs[0].EventType != audit.TypeAuth || newRecs[0].Decision != "denied" {
+		t.Fatalf("capabilities 401 must write exactly one auth/denied audit: %+v", newRecs)
+	}
+	authDetail := map[string]any{}
+	if uerr := json.Unmarshal([]byte(newRecs[0].Detail), &authDetail); uerr != nil || authDetail["path"] != "/hub/v1/capabilities" || authDetail["code"] != hub.CodeAuthInvalid || authDetail["principal"] != "" {
+		t.Fatalf("capabilities 401 audit detail unexpected: %q err=%v", newRecs[0].Detail, uerr)
 	}
 	deny, _, st := r04RestHeaders(t, base, nil, http.MethodPost, "/hub/v1/intents", aliceTok, nil, map[string]any{
 		"text": "try forbidden skill", "idempotency_key": "r04-cap-admission",
