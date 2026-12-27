@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 
+	"agentos/osops"
 	"agentos/shared/obs"
 )
 
@@ -118,14 +119,16 @@ type RetentionConfig struct {
 }
 
 type SourceConfig struct {
-	Source          string `json:"source"`
-	Kind            string `json:"kind"`
-	URL             string `json:"url"`
-	SchemaID        string `json:"schema_id"`
-	SchemaVersion   string `json:"schema_version"`
-	PriorityDefault string `json:"priority_default"`
-	Sensitivity     string `json:"sensitivity_default"`
-	QuotaPerMin     int    `json:"quota_per_min"`
+	Source          string   `json:"source"`
+	Kind            string   `json:"kind"`
+	URL             string   `json:"url"`
+	SchemaID        string   `json:"schema_id"`
+	SchemaVersion   string   `json:"schema_version"`
+	PriorityDefault string   `json:"priority_default"`
+	Sensitivity     string   `json:"sensitivity_default"`
+	QuotaPerMin     int      `json:"quota_per_min"`
+	IntervalMs      int64    `json:"interval_ms,omitempty"`
+	Units           []string `json:"units,omitempty"`
 }
 
 type SkillConfig struct {
@@ -280,6 +283,9 @@ func (c *Config) ApplyDefaults() {
 		if s.Sensitivity == "" {
 			s.Sensitivity = "S3"
 		}
+		if (s.Kind == SourceKindSystemdFailed || s.Kind == SourceKindJournalUnit) && s.IntervalMs == 0 {
+			s.IntervalMs = DefaultOSPollIntervalMs
+		}
 	}
 }
 
@@ -305,6 +311,22 @@ func (c *Config) Validate() error {
 	for name, tc := range c.ToolContracts {
 		if err := validateToolMetadata(tc.ToolVersion, tc.Tags); err != nil {
 			return fmt.Errorf("touchpoint: tool_contracts.%s: %w", name, err)
+		}
+	}
+	for _, s := range c.Sources {
+		if s.Kind != SourceKindSystemdFailed && s.Kind != SourceKindJournalUnit {
+			continue
+		}
+		if s.IntervalMs <= 0 {
+			return fmt.Errorf("touchpoint: sources.%s interval_ms must be > 0", s.Source)
+		}
+		if s.Kind == SourceKindJournalUnit && len(s.Units) == 0 {
+			return fmt.Errorf("touchpoint: sources.%s units is required for %s", s.Source, s.Kind)
+		}
+		for _, u := range s.Units {
+			if !osops.ValidUnitName(u) {
+				return fmt.Errorf("touchpoint: sources.%s invalid unit %q", s.Source, u)
+			}
 		}
 	}
 	if c.CommandSeqWindow <= 0 {

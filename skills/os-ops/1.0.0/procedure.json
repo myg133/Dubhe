@@ -1,0 +1,40 @@
+{
+  "steps": [
+    {
+      "tool": "osops.failed_units",
+      "params": {},
+      "reason": "列出当前 systemd 失败单元，确认事件主体是否处于 failed 状态",
+      "expected_impact": "只读，无副作用"
+    },
+    {
+      "tool": "osops.unit_status",
+      "params": {"unit": "{{event.entity_id}}"},
+      "reason": "读取事件单元的负载状态、活动状态、子状态与重启次数",
+      "expected_impact": "只读，无副作用"
+    },
+    {
+      "tool": "osops.query_journal",
+      "params": {"unit": "{{event.entity_id}}", "limit": 20},
+      "reason": "读取该单元最近 journal 条目，确认停止、失败或异常重启的原因",
+      "expected_impact": "只读，无副作用"
+    },
+    {
+      "tool": "osops.host_status",
+      "params": {},
+      "reason": "检查主机根分区磁盘与内存状态，排除资源耗尽导致的异常",
+      "expected_impact": "只读，无副作用"
+    },
+    {
+      "tool": "osops.restart_unit",
+      "params": {"unit": "{{event.entity_id}}"},
+      "reason": "仅当事件单元属于硬白名单 cron.service/rsyslog.service 且经人工审批后执行受控重启",
+      "expected_impact": "可逆写：服务重启，需要审批与幂等键；白名单外单元被硬拒绝"
+    },
+    {
+      "tool": "osops.unit_status",
+      "params": {"unit": "{{event.entity_id}}"},
+      "reason": "核对重启后的单元状态与服务可用性",
+      "expected_impact": "只读，无副作用"
+    }
+  ]
+}

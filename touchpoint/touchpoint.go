@@ -20,6 +20,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"agentos/osops"
 	"agentos/shared/obs"
 	"agentos/shared/sign"
 	pb "agentos/var/gen/proto/touchpoint/v1"
@@ -67,14 +68,15 @@ type counters struct {
 }
 
 type Touchpoint struct {
-	cfg     *Config
-	kp      *sign.KeyPair
-	store   *Store
-	mcp     *MCPClient
-	skills  *SkillManager
-	sandbox *Sandbox
-	breaker *toolCircuitBreaker
-	now     func() time.Time
+	cfg      *Config
+	kp       *sign.KeyPair
+	store    *Store
+	mcp      *MCPClient
+	skills   *SkillManager
+	sandbox  *Sandbox
+	breaker  *toolCircuitBreaker
+	now      func() time.Time
+	osRunner osops.Runner
 
 	credMu sync.RWMutex
 	creds  CredentialProvider
@@ -147,6 +149,7 @@ func New(cfg *Config) (*Touchpoint, error) {
 		skills:          sm,
 		sandbox:         sb,
 		now:             time.Now,
+		osRunner:        osops.ExecRunner,
 		creds:           NewEnvCredentialProvider(cfg.Credentials.KeyPrefix, cfg.Credentials.EnvFile),
 		tools:           map[string]*pb.ToolContract{},
 		scriptTools:     map[string]ScriptPackage{},
@@ -337,9 +340,13 @@ func (t *Touchpoint) Run(ctx context.Context) error {
 		}
 	}
 	for _, src := range t.cfg.Sources {
-		if src.Kind == "alert-poll" {
+		switch src.Kind {
+		case "alert-poll":
 			s := src
 			go t.runAlertPoller(ctx, s)
+		case SourceKindSystemdFailed, SourceKindJournalUnit:
+			s := src
+			go t.runOSSourcePoller(ctx, s)
 		}
 	}
 	if t.cfg.Skills.SourceDir != "" && t.cfg.Skills.WatchIntervalMs > 0 {
@@ -693,9 +700,9 @@ func (t *Touchpoint) BuildManifest(ctx context.Context) error {
 	for _, s := range t.cfg.Sources {
 		events = append(events, &pb.EventSource{
 			Source: s.Source, SchemaId: s.SchemaID, SchemaVersion: s.SchemaVersion,
-			Description: "alert-poll source (" + s.URL + ")", PriorityDefault: s.PriorityDefault,
+			Description: eventSourceDescription(s), PriorityDefault: s.PriorityDefault,
 			SensitivityDefault: s.Sensitivity, EstimatedEventsPerMin: int64(s.QuotaPerMin),
-			LocalProcessing: "touchpoint-side alert poller + normalization",
+			LocalProcessing: eventSourceLocalProcessing(s),
 		})
 	}
 	manifest := &pb.CapabilityManifest{

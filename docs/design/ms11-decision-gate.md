@@ -1,6 +1,6 @@
 # Agent OS MS-11 决策门：首个舱段选型材料包
 
-> 状态：MS-11 通过并关闭（2026-12-27），MS-12 开工；门禁第 4 项已收口（2026-12-27 实测：VM→星核应用层 TLS 握手 + 触点注册 gRPC 端到端），7443 端到端与 mTLS 材料已收口 · 2026-12-27（**用户授权下关闭，非逐项勾完的关闭**：用户 2026-12-27 授权「你确定好门禁就行，完成直接开 MS-12 就行。需要的环境我给你准备好。」——门禁第 9/10 项由该授权覆盖，MS-12 任务拆分随开工产出、不逐项请示；剩余技术验证（7443 端到端、Windows 防火墙 7443 放行、mTLS 证书/CA/服务端名/pin 材料）按授权在 MS-12 接线过程中收口，首舱段用 MS-05 已建本地 CA 机制，企业级 IdP/CA 以后再接；候选 D「操作系统本机运维」已完成只读勘察（2026-12-27，VM 零改动）并记录用户 2026-12-27「按建议定」确认 8 项：配额 2 vCPU / 1.9G / 30G、靶子服务 cron.service + rsyslog.service、事件源 journal + systemd 单元状态两类（单元进入 failed、服务异常重启）、敏感度 S0/S1 为主（日志中用户名与进程参数按 S1、不采凭证内容、缺省从严）、MTTR 先记「演练采基线、目标为基线 50% 以下」、验收时间窗 2 周弹性、域 owner 用户本人、专用账号 agentos-tp 方案；VM 零改动）
+> 状态：MS-11 通过并关闭（2026-12-27），MS-12 开工；门禁第 4 项已收口（2026-12-27 实测：VM→星核应用层 TLS 握手 + 触点注册 gRPC 端到端），7443 端到端与 mTLS 材料已收口；MS-12 第三刀（2026-12-27）已完成 OS 运维 MCP/事件源/skill 部署与 cron 受控演练（见 §0.4） · 2026-12-27（**用户授权下关闭，非逐项勾完的关闭**：用户 2026-12-27 授权「你确定好门禁就行，完成直接开 MS-12 就行。需要的环境我给你准备好。」——门禁第 9/10 项由该授权覆盖，MS-12 任务拆分随开工产出、不逐项请示；剩余技术验证（7443 端到端、Windows 防火墙 7443 放行、mTLS 证书/CA/服务端名/pin 材料）按授权在 MS-12 接线过程中收口，首舱段用 MS-05 已建本地 CA 机制，企业级 IdP/CA 以后再接；候选 D「操作系统本机运维」已完成只读勘察（2026-12-27，VM 零改动）并记录用户 2026-12-27「按建议定」确认 8 项：配额 2 vCPU / 1.9G / 30G、靶子服务 cron.service + rsyslog.service、事件源 journal + systemd 单元状态两类（单元进入 failed、服务异常重启）、敏感度 S0/S1 为主（日志中用户名与进程参数按 S1、不采凭证内容、缺省从严）、MTTR 先记「演练采基线、目标为基线 50% 以下」、验收时间窗 2 周弹性、域 owner 用户本人、专用账号 agentos-tp 方案；VM 零改动）
 > 用途：给 agent/平台组用的工作底稿与可填写模板；给用户看的版本是 `docs/design/ms11-decision-gate.html`（由本文生成，文本一致）。
 > 依据：`docs/design/roadmap.md` §3 MS-11 条目与 §4 执行口径；`docs/design/system-design.md` §8.6 CTR-D-10、§9.5 PEND-02、DEC-11/13/14；`docs/architecture-v3.md` §3.5（G1–G5 接入级别）、§7.2（S0–S3 敏感度）、§14（时间盒建议 4–6 周）；`proto/touchpoint/v1/PROTOCOL.md` §1/§12/§15；`var/ms10-evidence/acceptance-report.md` §6。
 
@@ -11,9 +11,9 @@
 - 候选 D（操作系统本机运维）首舱段：**只读勘察已完成（2026-12-27，VM 零改动）**，**用户 2026-12-27「按建议定」确认 8 项**。勘察事实：Ubuntu 24.04.5 LTS，主机名 testvm，内核 6.8.0-163-generic，KVM；2 vCPU；内存 1.9GiB；磁盘 /dev/vda 30G（已用 4.7G）；QEMU 用户态 NAT（guest enp0s2 10.0.2.15/24，网关 10.0.2.2，宿主 192.168.5.230:2222 端口转发到 guest 22）；ufw active 仅开放 22 与本地 53；VM→开发机 192.168.31.156 ping 通（6–7ms），应用层握手确认 445/3389 真可达（QEMU slirp 对任意端口假回 SYN-ACK，须用应用层验证），7443 无响应（星核未监听，符合预期），VM 出站正常；test 用户全权 sudo（(ALL:ALL) ALL，需密码）、adm 组可直接读 journalctl、systemctl 只读可用；勘察凭据路径 `secrets/vm-ssh.env`（SSH 到宿主端口转发口；只写路径，不写任何凭据值）。用户确认：① 配额按 2 vCPU / 1.9G / 30G 记录（宿主资源紧张，够用定案；示例 4G/40G 不再要求）；② 靶子服务 cron.service + rsyslog.service（现成、零安装）；③ 事件源 journal + systemd 单元状态，先收两类——单元进入 failed、服务异常重启；④ 敏感度 S0/S1 为主（系统状态/服务名/主机名；日志中用户名与进程参数按 S1 处理；不采凭证内容；缺省从严规则不变）；⑤ MTTR 目标先记「演练采基线、目标为基线 50% 以下」，首次故障注入出基线后写死绝对值；⑥ 验收时间窗 2 周弹性（含演练；单人 + AI 开发，不套用企业 4–6 周建议）；⑦ 域 owner 为用户本人；⑧ 专用账号 agentos-tp 于 MS-12 准备时建（只入 adm，不入 sudo/lxd；sudoers.d 逐条写死 cron.service/rsyslog.service 的 start/stop/restart，不用通配；journalctl/df/systemctl status 等只读不进白名单，adm 组已可读），本轮不在 VM 上做任何改动。剩余技术项（按用户 2026-12-27 授权在 MS-12 接线中收口）：星核监听 0.0.0.0:7443、gRPC 端到端验证与 Windows 防火墙放行确认、mTLS 证书/CA/服务端名/pin 材料（首舱段用 MS-05 本地 CA 机制，企业级 IdP/CA 以后再接）；上述各项已于 2026-12-27 第二刀实测收口（见 §7 判定项 4 与 §0.3）。MS-12 任务拆分随开工产出，不逐项请示（见 §3.1、§4、§7）。本材料包**不替用户挑具体系统、不排名、不把候选类型当作推荐**（候选 D 由用户 2026-12-27「按建议定」确认）。
 - MS-11：**通过并关闭（2026-12-27，用户授权下关闭，非逐项勾完的关闭）**——用户 2026-12-27 授权「你确定好门禁就行，完成直接开 MS-12 就行。需要的环境我给你准备好。」；门禁第 9/10 项由该授权覆盖，剩余技术验证（7443 端到端、mTLS 材料）已在 MS-12 接线中收口（2026-12-27 实测：TLS 握手 + 触点注册；首舱段用 MS-05 本地 CA 机制，企业级 IdP/CA 以后再接）。
 - 门禁判定清单（10 项）：PEND-01（判定项 8）已关闭；判定项 1、2、3、5、6、7 已确认（2026-12-27 用户）；判定项 4 已收口（2026-12-27 实测：VM 侧带 cabin1-vm 客户端证书应用层 TLS 1.3 握手成功、无证书被拒，星核 mTLS 监听 0.0.0.0:7443；触点 cabin1-vm 经 gRPC 注册成功（运行时注册 Connected、审计 touchpoint_registered aud-000009，重启重连 aud-000011）；专用账号 agentos-tp（仅 adm）与逐条 sudoers 六条已落地并 visudo -c 通过；首舱段用 MS-05 本地 CA 机制，企业级 IdP/CA 以后再接）；判定项 9 已授权（2026-12-27 用户：MS-12 任务拆分随开工产出，不逐项请示）；判定项 10 已授权（2026-12-27 用户：门禁由 Bunny 确定后直接开工 MS-12，环境由用户准备）。**MS-11 通过并关闭（2026-12-27，用户授权下关闭，非逐项勾完的关闭）**；门禁第 4 项已收口（见 §7）。
-- PEND-02：原 8 项与候选 D 补充 D1–D6 主体已确认/勘察（2026-12-27 用户「按建议定」+ 只读勘察，填入 §4.1）；D4 的 7443 gRPC 端到端验证、Windows 防火墙放行与 mTLS 证书/CA/服务端名/pin 材料已于 2026-12-27 收口（实测：VM 应用层 TLS 握手 + 触点注册；首舱段用 MS-05 本地 CA 机制，企业级 IdP/CA 以后再接）；仍待补：事件源样例与频率统计（MS-12 接线取样回填）；MS-12 任务拆分随开工产出，不逐项请示（见 §4、§4.1）。
+- PEND-02：原 8 项与候选 D 补充 D1–D6 主体已确认/勘察（2026-12-27 用户「按建议定」+ 只读勘察，填入 §4.1）；D4 的 7443 gRPC 端到端验证、Windows 防火墙放行与 mTLS 证书/CA/服务端名/pin 材料已于 2026-12-27 收口（实测：VM 应用层 TLS 握手 + 触点注册；首舱段用 MS-05 本地 CA 机制，企业级 IdP/CA 以后再接）；事件源样例与频率统计已于 2026-12-27 第三刀实测回填（见 §0.4、§5.3.1）；MS-12 任务拆分随开工产出，不逐项请示（见 §4、§4.1）。
 - MS-10：已核对通过（2026-12-26）；残余对首个真实舱段的影响与建议见 §8（其中 Temporal 生产 compose 实跑已于 2026-12-27 收口，见 §8.1）。
-- MS-12：**进行中（2026-12-27 开工）**；用户 2026-12-27 授权门禁由 Bunny 确定、完成直接开工，MS-12 任务拆分随开工产出，不逐项请示；开工首步完成星核 7443 mTLS 接线（本地 CA 签发、运行配置、本机监听与防火墙）；第二刀（2026-12-27）详见 §0.3：TLS 复测通过、VM 首次写操作落地、触点 cabin1-vm 注册成功（审计 `aud-000009`，重启重连 `aud-000011`）；工具契约/skill 本刀仅演示 alerting MCP 占位与占位事件源，无 OS 运维 MCP 工具与 skill 包（下一刀）；不派写操作清单、不出事件 schema 初稿（待 MS-12 准备）。
+- MS-12：**进行中（2026-12-27 开工）**；用户 2026-12-27 授权门禁由 Bunny 确定、完成直接开工，MS-12 任务拆分随开工产出，不逐项请示；开工首步完成星核 7443 mTLS 接线（本地 CA 签发、运行配置、本机监听与防火墙）；第二刀（2026-12-27）详见 §0.3：TLS 复测通过、VM 首次写操作落地、触点 cabin1-vm 注册成功（审计 `aud-000009`，重启重连 `aud-000011`）；第三刀（2026-12-27）详见 §0.4：OS 运维 MCP server（5 工具）、journal/systemd 两类事件源与 os-ops skill 部署并替换占位（审计 `aud-000016`），受控演练 stop/start cron 事件真实入库（`aud-000021`..`aud-000023`），事件 schema 与写操作清单初稿已落档；roadmap/SD 本轮未改（另任务并行处理）。
 
 ### 0.2 门禁怎么走（roadmap §4.1 执行口径）
 
@@ -39,6 +39,51 @@
   7. 临时与清理：VM `/tmp/agentos-tls-check/`、`/tmp/agentos-deploy/` 已删除；WSL 临时辅助脚本已清理；VM 私有 key 临时副本未保留。
 - **gRPC 端到端验证证据**：控制面 `GET http://127.0.0.1:7544/api/registry`：`cabin1-vm` `connected=true`、`connection_id=conn-767f7362-14d`、`owner_dept=it-ops`、`scope=dept-private`、`tools=6`、`event_sources=["placeholder-os-journal"]`；`GET /api/audit`：`aud-000009 seq=9 admin touchpoint_registered cabin1-vm policy_id_version=sha256:ed103cad... detail=connection_id=conn-7a0058e2-ee2 tools=6 skills=0 events=1 warnings=0`、`aud-000010 touchpoint_disconnected`、`aud-000011 touchpoint_registered connection_id=conn-767f7362-14d ...`、`chain.valid=true`；`GET /api/status`：`gateway.connections[0].state=active`、`last_heartbeat_ms` 3 秒推进 3000ms、`heartbeat_timeouts=0`、`register_accepted=2`、`register_rejected=0`、`mtls_rejected=0`；触点 `GET http://127.0.0.1:18082/readyz` = `{"checks":{"channel":"ok","mcp":"ok","storage":"ok"},"status":"ready"}`；`systemctl restart agentos-touchpoint.service` 后自动重连（`aud-000010`/`aud-000011`），`systemctl is-active`/`is-enabled` 两个服务为 active/enabled。
 - **本刀最小化与未做**：工具契约/skill 仅挂演示 alerting MCP 占位（6 工具：`alerting.list_alerts`/`get_alert`/`get_ticket`/`ack_ticket`/`reopen_ticket`/`close_ticket`）与占位事件源 `placeholder-os-journal`（`kind=journal`，不轮询）；无 OS 运维 MCP 工具、无 skill 包、无真实事件采集与写操作演练。下一刀：OS 运维 MCP 工具（cron/rsyslog 启停与查询）与 journal 事件源；事件源样例与频率取样、写操作清单与事件 schema 初稿留待 MS-12 后续。密码、私钥、token 不进文档/回复/日志（只写路径与变量名）。
+
+### 0.4 MS-12 第三刀实测记录（2026-12-27，OS 运维 MCP / 事件源 / skill / 受控演练）
+
+- **新代码（零注释）**：`osops/osops.go`（298 行：命令执行抽象、硬白名单、journal/systemd/主机输出解析）、`osops/mcpserver/server.go`（512 行：MCP JSON-RPC server 与 5 个工具）、`cmd/agentos-mcp-osops/main.go`（29 行）、`touchpoint/os_perceiver.go`（330 行：systemd failed/受监控单元值守与 journal 轮询感知器）；测试 `osops/osops_test.go`（96 行）、`osops/mcpserver/server_test.go`（281 行）、`touchpoint/os_perceiver_test.go`（312 行）；改动 `touchpoint/config.go` 与 `touchpoint/touchpoint.go`（`SourceConfig` 增 `interval_ms`/`units` 及校验、启动 OS 轮询、manifest 事件源描述按 kind 生成；未改 proto/core）。skill 包 `skills/os-ops/1.0.0/{manifest.json,procedure.json,SKILL.md}`（19/40/35 行，category=`os-operations`、tags=`os,systemd,journal,restart`、triggers=`os.unit.failed,os.service.abnormal_restart`）。
+- **工具与契约（core registry 实测，manifest `sha256:f9b42af4068ffe05c68284ba1b4d195f33eef660b2f9ba546e8547b7bc422a3a`）**：
+  1. `osops.query_journal`：只读（`READ_ONLY`、`S1`、`idempotent=true`）；`journalctl --output=json`，必填 `unit`，可选 `since_ms`/`until_ms`/`limit`；默认 15 分钟，窗口上限 24 小时，条数默认 50、上限 200，消息截断 512 字符。
+  2. `osops.unit_status`：只读（`READ_ONLY`、`S1`）；`systemctl show` + `is-active` + `status`，返回 load/active/sub/unit_file 状态、重启次数、主 PID、进入时间与状态首行。
+  3. `osops.failed_units`：只读（`READ_ONLY`、`S1`）；`systemctl list-units --state=failed --no-legend --plain --no-pager`。
+  4. `osops.host_status`：只读（`READ_ONLY`、`S1`）；`df -h /` 与 `free` 解析为 disk/memory 字段。
+  5. `osops.restart_unit`：可逆写（`REVERSIBLE_WRITE`、`S1`、`idempotent=true`、`rollback`=「可逆写：仅硬白名单 cron.service 与 rsyslog.service；重复 restart 幂等收敛到 active；失败或需回滚时由审批人核对状态后再次 restart 或转人工处理」）；`permissions=["osops.service.restart"]`、`tool_version=1.0.0`；硬白名单编译在二进制内（不是配置项），实测 `ssh.service` 与 `cron` 被直接拒绝（`isError=true`，文本含 `hard-coded restart whitelist`）且未执行命令；执行路径为 `sudo -n /usr/bin/systemctl restart <unit>`（agentos-tp sudoers 六条精确白名单）；实测 `cron.service` 重启 PID 741→5502、同 `idempotency_key` 重放返回 `replayed=true` 且 PID 保持 5502、rsyslog PID 614 不动。
+- **事件源架构选择**：感知器与 MCP server **分进程**——MCP server 为独立 systemd 单元 `agentos-mcp-osops`，负责工具执行与 sudo 白名单；OS 事件感知器在触点进程 `touchpointd` 内，沿用现有 `perceiver` 轮询/本地事件库/游标/去重/订阅管线（新增 source kind `systemd-failed-poll` 与 `journal-unit-poll`），以 `agentos-tp`（adm 组）只读调用 `systemctl list-units --state=failed`、`systemctl show` 与 `journalctl --after-cursor`，不需要 sudo。轮询间隔配置化：`interval_ms=15000`（默认 15000）；`units=[cron.service, rsyslog.service]`；`os-systemd` schema `os.unit.failed` v1（`priority_default=HIGH`、`sensitivity_default=S1`、`quota_per_min=30`），`os-journal` schema `os.service.abnormal_restart` v1（`priority_default=NORMAL`、`sensitivity_default=S1`、`quota_per_min=60`）。事件字段定义见 §5.3.1。
+- **VM 变更清单（第三刀，2026-12-27，全部为 SSH 经 test 账号 sudo 执行）**：
+  1. 二进制：`/opt/agentos/bin/touchpointd` 替换为新交叉编译产物（Linux amd64、`CGO_ENABLED=0`、`-trimpath`，23199978 bytes，SHA256 `461439f5d889136a57b1e1645919183e6d6ec326e53fd826970d549ab8465dac`）；新增 `/opt/agentos/bin/agentos-mcp-osops`（9965771 bytes，SHA256 `399bb5a50b99b01fc2decfbf69b34ef69983e2ae191404cf67ba9f7291e5b54f`）；删除 `/opt/agentos/bin/agentos-mcp-placeholder`。
+  2. 单元：新增 `/etc/systemd/system/agentos-mcp-osops.service`（0644 root:root；`User/Group=agentos-tp`，`ExecStart=/opt/agentos/bin/agentos-mcp-osops -addr 127.0.0.1:18081`，`Restart=always`，`enable --now`）；停用并删除 `/etc/systemd/system/agentos-mcp-placeholder.service`（`disable --now` 移除 wants 链接、删 unit 文件、`daemon-reload`、`reset-failed`）；`/etc/systemd/system/agentos-touchpoint.service` 依赖改为 `After/Wants=network-online.target agentos-mcp-osops.service`。
+  3. 配置：`/etc/agentos/touchpoint.json` 更新（2164→3288 bytes，SHA256 `6073bf178eb3a6392ed85e59d95f7ad8edbf7e4461b109ed5c9bb6640e739f86`）：`mcp_server_name=osops`；`sources` 移除 `placeholder-os-journal`，改为 `os-systemd` 与 `os-journal`（见上）；`skills.source_dir=/etc/agentos/skills`、`skills.current={"os-ops":"1.0.0"}`、`watch_interval_ms=1000`；`tool_contracts` 由 6 条占位改为上述 5 条 osops 契约；其余 `transport`/`health`/证书路径不变。
+  4. skill 源：新增 `/etc/agentos/skills/os-ops/1.0.0/{manifest.json,procedure.json,SKILL.md}`（目录 0755 root:root，文件 0644 root:root）；触点启动时加载到 `/var/lib/agentos/skills/os-ops/1.0.0`（skill manifest digest `sha256:1b93fac9b7a898e79ec19ae42e5821a8ffad4abb9b64d10d4ff306ead9913650`）。
+  5. 运行态：`systemctl restart agentos-touchpoint.service`（2026-12-27T11:16:06Z）；`agentos-mcp-osops.service`、`agentos-touchpoint.service` 为 active/enabled；`/var/lib/agentos/touchpoint.db` 由触点自动写入新 KV（感知器游标/单元状态）与事件队列（非人工修改）。
+  6. 未改：账号 `agentos-tp`、`/etc/sudoers.d/agentos-tp` 六条、证书/CA/私钥、防火墙、rsyslog；临时 `/tmp/agentos-deploy` 与 VM `/tmp/ms12-*.sh` 已清理。
+- **部署后注册与 Subscribe 证据**：`GET http://127.0.0.1:7544/api/registry`：`cabin1-vm` `connected=true`、`connection_id=conn-1f6fdeb3-602`、`manifest_version=sha256:f9b42af4...`、5 个工具（`osops.failed_units`/`host_status`/`query_journal`/`unit_status` 为 READ_ONLY S1，`osops.restart_unit` 为 REVERSIBLE_WRITE S1 带 rollback 说明）、skill `os-ops@1.0.0`（bound_tools=5 个、permissions=`osops.read/osops.service.restart`、sensitivity S1）、`event_sources=["os-systemd","os-journal"]`；`/api/audit`：`aud-000016 seq=16 admin touchpoint_registered cabin1-vm ... detail=connection_id=conn-1f6fdeb3-602 tools=5 skills=1 events=2 warnings=0`、`chain.valid=true`（count=23）；core 在 `RegisterAck` 内自动授予两个事件源订阅并下发 `Subscribe`，演练后 `gateway.stats` `events_received=5`/`events_accepted=5`/`duplicate_*=0`/`invalid=0`，连接 `acked_cursors={"os-journal":4,"os-systemd":1}`，两源事件均成功上行（说明两源 Subscribe 授权生效）；`GET http://127.0.0.1:18082/readyz`=`{"checks":{"channel":"ok","mcp":"ok","storage":"ok"},"status":"ready"}`，`GET 127.0.0.1:18081/healthz`=`{"status":"ok","server":"agentos-mcp-osops"}`。
+- **受控演练时间线（2026-12-27，UTC；经 SSH 直接执行，不走星核命令）**：
+  1. 11:15:46Z：部署前基线记录（`var/ms12-evidence/before-deploy.txt`）：占位 MCP 与触点 active/enabled、cron/rsyslog active、failed_units=0；`touchpoint.json` 旧 SHA256 `9b32a7b4...`、占位二进制 SHA256 `84d50f50...`。
+  2. 11:16:04Z–11:16:06Z：部署第三刀并重启触点；11:16:06Z 注册成功（`aud-000016`）。
+  3. 11:16:42Z：MCP 工具实测 `osops.restart_unit(cron.service, idempotency_key=ms12-tool-verify-1)`：cron PID 741→5502，重放同键 PID 保持 5502（`replayed=true`），rsyslog PID 614 不动；产生 seq1/seq2（`evt-be836ee9-f18`/`evt-8a7aec73-28b`，审计 `aud-000018`/`aud-000019`），11:16:51Z 入库。
+  4. 11:17:24.710Z：停止前记录 cron active/running PID 5502、rsyslog active PID 614、failed_units=0；11:17:24.756Z 经 SSH 执行 `sudo systemctl stop cron`；11:17:25.766Z 状态 cron inactive/dead（UnitFileState=enabled，InactiveEnterTimestamp=11:17:24Z），rsyslog active PID 614，`systemctl --failed` 仍为 0（故由 os-systemd 的受监控单元值守捕获）。
+  5. 11:17:36.133Z：seq3 入库（审计 `aud-000021`，`evt-cd188eb2-d2d`，os-journal `os.service.abnormal_restart`，reason=`unexpected_stop`，occurred 11:17:24.756Z，延迟 11.377s）；11:17:36.148Z：seq4 入库（审计 `aud-000022`，`evt-dc8b6681-5c1`，os-systemd `os.unit.failed`，reason=`monitored_unit_inactive`，active_state=inactive/sub_state=dead，延迟 11.392s）。
+  6. 11:18:00.222Z：恢复前 cron inactive、rsyslog active；11:18:00.252Z 经 SSH 执行 `sudo systemctl start cron`；11:18:01.263Z cron active/running PID 5717（ActiveEnterTimestamp=11:18:00Z），rsyslog active PID 614，failed_units=0。
+  7. 11:18:06.151Z：seq5 入库（审计 `aud-000023`，`evt-e295a082-190`，os-journal `os.service.abnormal_restart`，reason=`started_after_stop`，occurred 11:18:00.252Z，延迟 5.899s）。
+  8. 11:18:41Z 收尾：等待 >15s 后 `last_event_seq=5` 不再增长（无重复；received=accepted=5、duplicate_dedup/cursor=0、invalid=0），各 consumer 游标=5；`/api/situation` 记 `os-journal/cron.service event_count=4`、`os-systemd/cron.service event_count=1`；cron、rsyslog、agentos-mcp-osops、agentos-touchpoint 全部 active/enabled，readyz/healthz 正常；占位单元与二进制已从 VM 移除。
+- **事件样例原文（脱敏后，core 事件库拷贝只读导出；未含用户名/进程参数/凭证）**：
+
+```json
+{"seq":3,"received_at_ms":1798370256133,"event_id":"evt-cd188eb2-d2d","touchpoint_id":"cabin1-vm","source":"os-journal","cursor":3,"schema_id":"os.service.abnormal_restart","schema_version":"1","event_type":"os.service.abnormal_restart","entity_id":"cron.service","dedup_key":"sha256:6bf0ade618431f002dca635292753f1ddb8add0a4d2aabee05bc67f66c55d977","priority":"NORMAL","sensitivity":"S1","occurred_at_ms":1798370244756,"trace_id":"a877463e50e391e7685fe32dfbd1cf0d","replay":false,"payload":{"type":"os.service.abnormal_restart","unit":"cron.service","reason":"unexpected_stop"}}
+```
+
+```json
+{"seq":4,"received_at_ms":1798370256148,"event_id":"evt-dc8b6681-5c1","touchpoint_id":"cabin1-vm","source":"os-systemd","cursor":1,"schema_id":"os.unit.failed","schema_version":"1","event_type":"os.unit.failed","entity_id":"cron.service","dedup_key":"sha256:8bf89ab310babf465d63f318810068e720081a23a35dcd26c6d1b0cc0c2f57ca","priority":"HIGH","sensitivity":"S1","occurred_at_ms":1798370256222,"trace_id":"f22680e1c13cd68646068f3b9a1606c0","replay":false,"payload":{"type":"os.unit.failed","unit":"cron.service","reason":"monitored_unit_inactive","load_state":"loaded","active_state":"inactive","sub_state":"dead","observed_at_ms":1798370256222}}
+```
+
+```json
+{"seq":5,"received_at_ms":1798370286151,"event_id":"evt-e295a082-190","touchpoint_id":"cabin1-vm","source":"os-journal","cursor":4,"schema_id":"os.service.abnormal_restart","schema_version":"1","event_type":"os.service.abnormal_restart","entity_id":"cron.service","dedup_key":"sha256:61608d9d3ec0c5a967c2fd650fdea5a4b6f087113eab599c877f0c5b7e18b596","priority":"NORMAL","sensitivity":"S1","occurred_at_ms":1798370280252,"trace_id":"e0ca508594bccf966b46a666f33bf63b","replay":false,"payload":{"type":"os.service.abnormal_restart","unit":"cron.service","reason":"started_after_stop"}}
+```
+
+- **事件频率口径（实测，样本窗口 2 分 35 秒，非 24 小时均值）**：窗口 2026-12-27T11:16:06Z–11:18:41Z（155s）；常态空闲子窗口 11:16:06–11:16:42（36s）与 11:18:06–11:18:41（35s）均 0 条；注入/验证期共 5 条入库（os-journal 4 条：工具重启 2 条 + 演练 stop/start 2 条；os-systemd 1 条：演练 stop），窗口均值 5/155s≈1.94 条/min；其中演练 stop→start 子窗口 11:17:24.756Z–11:18:06.151Z（41.4s）3 条（stop 同时触发两源 2 条 + start 1 条）≈4.35 条/min；事件延迟（发生→core 入库）实测 5.899–11.392s（轮询间隔 15s）；事件为状态迁移触发、非周期事件，稳定态期望≈0 条/min；长期基线留待 24h 观测继续回填，配额按源配置 `quota_per_min` 30/60 上限。
+- **门禁**：`go run ./scripts/check` → `[check] PASS`（本次记录 `var/ms12-evidence/check.log`；注释检查 `commentlint: ok`；新代码零注释；未改 roadmap/SD/architecture/UI/web/proto；未做 git 提交或分支操作）。
+- **本刀未做 / 下一刀**：未启用 Trigger Policy（事件只入库与态势，不创建任务）、未走星核命令/审批/回执闭环、未接真实 anspire 模型决策、未做 L1 规则资产化与 MTTR 正式基线（仅演练延迟/频率样例）；下一刀补「触发器 → 任务 → 审批 → 命令 → 回执 → 对账」闭环（含 Trigger Policy 1 条绑定 os-ops skill、审批人非请求人、PEP 幂等键与回执验签、MTTR 基线回填）。
 
 ## 1. 角色与产出物
 
@@ -167,7 +212,7 @@
 
 ## 4. PEND-02 材料清单（8 项 + 候选 D 补充 6 项）
 
-> 来源：`docs/design/roadmap.md` MS-11「需要用户提供（PEND-02）」。截至 2026-12-27：候选 D「操作系统本机运维」已完成只读勘察（2026-12-27，VM 零改动）并获用户 2026-12-27「按建议定」确认；原 8 项与 D1–D6 的主体答复已填入 §4.1（用户填写区），下表行 1–8 保留原模板与示例，D1–D6 记录候选 D 事实与确认；D4 的 7443 gRPC 端到端验证、Windows 防火墙放行与 mTLS 证书/CA/服务端名/pin 材料已于 2026-12-27 收口（实测：TLS 握手 + 触点注册；首舱段用 MS-05 本地 CA 机制，企业级 IdP/CA 以后再接）；仍待补：事件源样例与频率统计（MS-12 接线取样回填）。
+> 来源：`docs/design/roadmap.md` MS-11「需要用户提供（PEND-02）」。截至 2026-12-27：候选 D「操作系统本机运维」已完成只读勘察（2026-12-27，VM 零改动）并获用户 2026-12-27「按建议定」确认；原 8 项与 D1–D6 的主体答复已填入 §4.1（用户填写区），下表行 1–8 保留原模板与示例，D1–D6 记录候选 D 事实与确认；D4 的 7443 gRPC 端到端验证、Windows 防火墙放行与 mTLS 证书/CA/服务端名/pin 材料已于 2026-12-27 收口（实测：TLS 握手 + 触点注册；首舱段用 MS-05 本地 CA 机制，企业级 IdP/CA 以后再接）；事件源样例与频率统计已由 2026-12-27 第三刀实测回填（见 §0.4、§5.3.1）。
 >
 > **凭证约束**：只填写申请路径（平台/流程/审批人/预计周期/所需角色），**不要在文档、聊天、仓库、日志或证据目录中提供密码、API Key、Token、私钥、连接串口令**；密钥值由用户/系统 owner 在部署时通过公司流程或密钥管理交付。
 
@@ -195,7 +240,7 @@
 | 1 | 业务域与域 owner/联系人 | 已确认（2026-12-27 用户，按建议定）：业务域为候选 D「操作系统本机运维」（首舱段目标系统为虚拟机客户机 OS）；域 owner/联系人为用户本人 | 用户 | 2026-12-27 | 已确认 |
 | 2 | 系统清单与 G1–G5 | 已确认（2026-12-27 用户）：系统清单收窄为 1 个——仅虚拟机客户机 OS 这 1 台（宿主不纳入管辖）；【勘察】Ubuntu 24.04.5 LTS、主机名 testvm、内核 6.8.0-163-generic、KVM、2 vCPU、内存 1.9GiB、磁盘 /dev/vda 30G（已用 4.7G）、QEMU 用户态 NAT；接入级别映射（G1–G5）随 MS-12 准备定稿 | 用户/勘察 | 2026-12-27 | 已确认（勘察完成） |
 | 3 | 只读接口/凭证申请路径（不填密钥） | 已确认（2026-12-27 用户）：专用账号 agentos-tp 于 MS-12 准备时建（只入 adm，不入 sudo/lxd）；journalctl/df/systemctl status 等只读不进白名单（adm 组已可读）；【勘察】adm 组可直接读 journalctl、systemctl 只读可用、test 用户全权 sudo（(ALL:ALL) ALL，需密码）；勘察凭据路径 `secrets/vm-ssh.env`（SSH 到宿主端口转发口；只写路径，不写任何凭据值） | 用户/勘察 | 2026-12-27 | 已落地（2026-12-27：agentos-tp 仅 adm；/etc/sudoers.d/agentos-tp 六条逐条，visudo -c 通过） |
-| 4 | 事件源样例与频率 | 已确认（2026-12-27 用户）：事件源为 journal + systemd 单元状态，先收两类——单元进入 failed、服务异常重启；【勘察】adm 组可直接读 journalctl、systemctl 只读可用；样例与频率统计待 MS-12 接线时取样回填 | 用户/勘察 | 2026-12-27 | 已确认（范围与两类事件；样例频率待取样） |
+| 4 | 事件源样例与频率 | 已确认（2026-12-27 用户）：事件源为 journal + systemd 单元状态，先收两类——单元进入 failed、服务异常重启；【勘察】adm 组可直接读 journalctl、systemctl 只读可用；**已实测回填（2026-12-27 第三刀）**：os-systemd/os-journal 两源已部署并采到真实样例（`evt-cd188eb2-d2d` 异常停止、`evt-dc8b6681-5c1` 单元不可用、`evt-e295a082-190` 停止后启动），频率窗口 155s 共 5 条、稳定态 0 条/min、演练峰值 3 条/41.4s，详见 §0.4 与 §5.3.1 | 用户/勘察 | 2026-12-27 | 已确认（样例与频率已实测回填，见 §5.3.1、§0.4） |
 | 5 | 可写操作与回滚/审批人 | 已确认（2026-12-27 用户）：靶子服务 cron.service + rsyslog.service（现成、零安装）；可写操作为两服务的 start/stop/restart，sudoers.d 逐条写死、不用通配；审批人不能是请求人本人——触发策略请求人写自动化账号、审批人写用户本人；回滚按反向动作（start↔stop，restart 后按状态对账） | 用户 | 2026-12-27 | 已确认 |
 | 6 | 敏感度分级清单 | 已确认（2026-12-27 用户）：以 S0/S1 为主——系统状态/服务名/主机名；日志中用户名与进程参数按 S1 处理；不采凭证内容；缺省从严规则不变（未标注/非法按 S3，DEC-11）；无 S3，暂不涉及强隔离舱段 | 用户 | 2026-12-27 | 已确认 |
 | 7 | 验收指标基线与期望目标 | 已确认（2026-12-27 用户）：故障注入演练采基线（干预前后 MTTR 对比，靶子服务 cron.service + rsyslog.service）；目标为基线 50% 以下；首次故障注入出基线后写死绝对值 | 用户 | 2026-12-27 | 已确认 |
@@ -228,7 +273,7 @@
 | 系统（system_id） | 归属部门 | 系统 owner | 接入级别 G1–G5 | 读能力（接口/账号/字段） | 写能力（动作/是否可逆） | 事件源（push/CDC/poll/无 + 频率） | 敏感度 S0–S3 | SLA | 已知限制 | 勘察日期 | 复核日期 | 确认人 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 示例-告警平台（example-alert，仅示格式） | 示例部门 | 示例 owner | G2；G1（只读副本待核） | 只读 REST：告警列表/详情 | 示例工单 ack（可逆，reopen 补偿） | webhook 告警事件，约 100 条/天 | S1（主机名 S2） | 可用性 99.9%；接口限流 10 QPS | 无沙箱环境；只读账号需走审批 | 2026-12-26 | 2027-03-26 | 域 owner（待签） |
-| 候选 D：虚拟机客户机 OS（testvm，Ubuntu 24.04.5 LTS） | 用户本人（域 owner） | 用户本人 | 待定（接入级别 G1–G5 映射随 MS-12 准备定稿；本机只读：journalctl/systemctl） | 只读：journalctl（adm 组可直接读）；systemctl status 等只读可用（只读命令不进 sudo 白名单） | cron.service + rsyslog.service 的 start/stop/restart（可逆：start↔stop；sudoers.d 逐条写死，不用通配） | journal + systemd 单元状态：单元进入 failed、服务异常重启两类（频率待 MS-12 接线取样） | S0/S1 为主（日志中用户名与进程参数按 S1；不采凭证内容；缺省从严） | 待勘察 | QEMU 用户态 NAT；ufw active 仅开放 22 与本地 53；7443 gRPC 端到端待星核监听后验证；mTLS 材料 MS-12 接线时定 | 2026-12-27 | 待定 | 用户（域 owner） |
+| 候选 D：虚拟机客户机 OS（testvm，Ubuntu 24.04.5 LTS） | 用户本人（域 owner） | 用户本人 | 待定（接入级别 G1–G5 映射随 MS-12 准备定稿；本机只读：journalctl/systemctl；MCP 工具契约已注册 4 只读 + 1 可逆写） | 只读：journalctl（adm 组可直接读）；systemctl status/show/list-units 与 df/free 只读可用；MCP 只读工具 4 个（query_journal/unit_status/failed_units/host_status） | cron.service + rsyslog.service 的 start/stop/restart（可逆：start↔stop；sudoers.d 逐条写死不用通配；MCP 仅暴露 restart_unit，硬白名单） | journal + systemd 单元状态：os-journal `os.service.abnormal_restart` 与 os-systemd `os.unit.failed` 两类；2026-12-27 第三刀实测频率：155s 窗口 5 条、稳定态 0 条/min、演练峰值 3 条/41.4s（见 §5.3.1） | S0/S1 为主（日志中用户名与进程参数按 S1；不采凭证内容；缺省从严；事件/工具 S1） | 待勘察 | QEMU 用户态 NAT；ufw active 仅开放 22 与本地 53；7443 gRPC 已通（第二刀）；mTLS 已落地；占位 MCP 已替换 | 2026-12-27 | 待定 | 用户（域 owner） |
 |  |  |  |  |  |  |  |  |  |  |  |  |  |
 |  |  |  |  |  |  |  |  |  |  |  |  |  |
 
@@ -247,8 +292,8 @@
 | 编号 | 系统/触点 | 动作（工具名） | 动作说明/参数摘要 | 是否可逆（可逆/不可逆） | 回滚/补偿方式 | 审批人/审批规则 | 幂等键/去重字段 | 敏感度 | 备注/限制 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | W-01（示例，仅示格式） | 示例-ITSM | ticket.ack | 确认告警对应工单（参数：ticket_id） | 可逆 | 调用 ticket.reopen 恢复原状态；补偿命令使用独立幂等键 comp-步骤 | 1 名审批人（域 owner 指定，非请求人） | ticket_id + 状态版本 | S1 | 仅限已分派给本组的工单 |
-| W-02 |  |  |  |  |  |  |  |  |  |
-| W-03 |  |  |  |  |  |  |  |  |  |
+| W-02 | cabin1-vm（OS 运维）/ os-ops | osops.restart_unit（unit="cron.service"） | 受控重启 cron.service；参数：unit（硬白名单仅 cron.service/rsyslog.service）、可选 idempotency_key（≤128 字符） | 可逆 | 可逆写：重复 restart 幂等收敛到 active；失败或需回滚时由审批人核对状态后再次 restart 或转人工处理（不暴露任意 start/stop 工具） | 1 名非请求人审批人（域 owner 用户本人；触发策略请求人写自动化账号，审批人≠请求人） | 触点 PEP 幂等键 Idem=H(task_id,run_id,step_id) 强制；工具层 idempotency_key 10 分钟缓存重放（可选，同键不重复重启） | S1 | 硬白名单编译在二进制内不可配置；sudoers 仅 `/usr/bin/systemctl restart cron.service`；tool_version 1.0.0；真实 sudo 白名单执行已实测 |
+| W-03 | cabin1-vm（OS 运维）/ os-ops | osops.restart_unit（unit="rsyslog.service"） | 受控重启 rsyslog.service；参数：unit（硬白名单仅 cron.service/rsyslog.service）、可选 idempotency_key（≤128 字符） | 可逆 | 可逆写：重复 restart 幂等收敛到 active；失败或需回滚时由审批人核对状态后再次 restart 或转人工处理（不暴露任意 start/stop 工具） | 1 名非请求人审批人（域 owner 用户本人；触发策略请求人写自动化账号，审批人≠请求人） | 触点 PEP 幂等键 Idem=H(task_id,run_id,step_id) 强制；工具层 idempotency_key 10 分钟缓存重放（可选，同键不重复重启） | S1 | 硬白名单编译在二进制内不可配置；sudoers 仅 `/usr/bin/systemctl restart rsyslog.service`；tool_version 1.0.0；本轮演练只读验证未重启 |
 | W-04 |  |  |  |  |  |  |  |  |  |
 
 填写要求：
@@ -257,11 +302,11 @@
 - 回滚方式写到具体接口/工具或人工步骤；没有回滚写「不可逆」并说明为何首舱段必须使用该动作。
 - 幂等键/去重字段尽量填写（如业务单号 + 状态版本），便于触点工具契约与对账；不知道写「待勘察」。
 - 每个动作的副作用等级、权限、敏感度、幂等、回滚会登记进触点能力清单与工具契约（MS-12）。
-- 候选 D 已确认口径（2026-12-27 用户）：靶子服务 cron.service + rsyslog.service（现成、零安装），可写操作为两服务的 start/stop/restart（sudoers.d 逐条写死，不用通配）；回滚按反向动作（start↔stop，restart 后按状态对账）；审批人不能是请求人本人——触发策略请求人写自动化账号、审批人写用户本人；正式可写操作清单与幂等/回滚细节随 MS-12 准备定稿。
+- 候选 D 已确认口径（2026-12-27 用户）：靶子服务 cron.service + rsyslog.service（现成、零安装），可写操作为两服务的 start/stop/restart（sudoers.d 逐条写死，不用通配）；回滚按反向动作（start↔stop，restart 后按状态对账）；审批人不能是请求人本人——触发策略请求人写自动化账号、审批人写用户本人；正式可写操作清单已定稿（2026-12-27 第三刀，W-02/W-03）：MCP 工具面只开放 `osops.restart_unit`（两服务各一行），sudoers 六条中的 start/stop 保留供后续审批动作扩展但当前不作为 MCP 工具暴露；回滚按重复 restart 收敛 active + 状态对账/转人工；幂等口径为触点 PEP 强制幂等键 + 工具层可选 `idempotency_key` 10 分钟缓存重放。
 
 ### 5.3 事件 schema 与 L1 规则/Trigger Policy 初稿骨架（DEC-13）
 
-> DEC-13：过滤/关联规则资产化；具体规则由首个舱段事件 schema 派生。下面骨架以真实脱敏事件样例填写，**不凭假设定规则**；在联合小组拿到真实样例前保持空白或「待勘察」。
+> DEC-13：过滤/关联规则资产化；具体规则由首个舱段事件 schema 派生。下面骨架以真实脱敏事件样例填写，**不凭假设定规则**；在联合小组拿到真实样例前保持空白或「待勘察」。首舱段真实样例已于 2026-12-27 第三刀采集，两类事件 schema 初稿与频率口径见 §5.3.1 末与 §0.4。
 
 #### 5.3.1 事件 schema 骨架
 
@@ -303,6 +348,65 @@
 }
 ```
 
+**首舱段（候选 D：操作系统本机运维）事件 schema 初稿（2026-12-27 第三刀，基于真实脱敏样例）**
+
+事件源与公共字段（对应触点能力清单 `events[]`，实测注册于 `cabin1-vm`）：
+
+| 事件源 source | 触点 kind | schema_id / schema_version | event_type 枚举 | 轮询与配置 | 默认 priority / sensitivity | 实测频率口径 |
+| --- | --- | --- | --- | --- | --- | --- |
+| os-systemd | systemd-failed-poll | os.unit.failed / "1" | os.unit.failed | 每 15s：`systemctl list-units --state=failed` + 对 `units`（cron.service/rsyslog.service）`systemctl show` 值守；`units=[cron.service, rsyslog.service]`；`interval_ms=15000`；`quota_per_min=30` | HIGH / S1 | 观察窗口 155s：1 条（仅演练 stop 触发 monitored_unit_inactive）；稳定态 0 条/min |
+| os-journal | journal-unit-poll | os.service.abnormal_restart / "1" | os.service.abnormal_restart | 每 15s：`journalctl --output=json --after-cursor=<cursor> -u cron.service -u rsyslog.service`，游标持久化 `perceiver:os-journal:journal_cursor`；`interval_ms=15000`；`quota_per_min=60` | NORMAL / S1 | 观察窗口 155s：4 条（工具重启验证 2 条 + 演练 stop/start 2 条）；稳定态 0 条/min |
+
+公共字段（CTR-S-04 `Event`，实测均落库）：
+
+| 字段 | 类型 | 必填 | 首舱段取值/示例 | 敏感度 | 说明 |
+| --- | --- | --- | --- | --- | --- |
+| event_id | string | 是 | `evt-dc8b6681-5c1` | S0 | 触点生成 `evt-<12hex>` |
+| touchpoint_id | string | 是 | `cabin1-vm` | S0 | 触点 ID |
+| source | string | 是 | `os-systemd` / `os-journal` | S0 | 与触点清单 events[].source 一致 |
+| schema_id | string | 是 | `os.unit.failed` / `os.service.abnormal_restart` | S0 | 两类事件各自稳定标识 |
+| schema_version | string | 是 | `1` | S0 | 与触点清单一致；变更字段须升版本 |
+| cursor | int64 | 是 | 1,2,3,4（按源） | S0 | 每 (touchpoint_id, source) 单调递增，触点本地事件库生成，用于续传/重放 |
+| dedup_key | string | 是 | `sha256:<64hex>` | S0 | 组成见下两表；core 按 (source,cursor) 与 dedup_key 双重去重 |
+| priority | string | 是 | os.unit.failed=HIGH；os.service.abnormal_restart=NORMAL | S0 | 来自 source.priority_default |
+| sensitivity | string | 是 | S1 | S0 | 来自 source.sensitivity_default=S1；非法/缺失 core 按 S3（fail-closed） |
+| occurred_at_ms | int64 | 是 | 1798370244756 | S0 | os-systemd=首次观测到不健康时刻；os-journal=journal `__REALTIME_TIMESTAMP`/1000 |
+| payload | object | 是 | 见下 | S1 | 仅结构化字段；不采 journal 原文、用户名、进程参数与凭证内容 |
+| trace_id | string | 是 | 32hex | S0 | 触点生成，随回执/审计贯通 |
+| replay | bool | 是 | false | S0 | 重放标记 |
+| entity_id | string | 是 | `cron.service` | S0 | 单元名（事件主体） |
+| event_type | string | 是 | `os.unit.failed` / `os.service.abnormal_restart` | S0 | 稳定枚举 |
+
+事件类型 1：`os.unit.failed`（单元进入 failed 或受监控关键服务非计划不可用）
+
+| payload 字段 | 类型 | 必填 | 示例/枚举 | 敏感度 | 说明 |
+| --- | --- | --- | --- | --- | --- |
+| type | string | 是 | `os.unit.failed` | S0 | 固定事件类型（同时被态势校验为合法标识符） |
+| unit | string | 是 | `cron.service` | S0 | systemd 单元名，与 entity_id 相同 |
+| reason | string | 是 | `systemd_failed` / `monitored_unit_inactive` | S0 | `systemd_failed`：`systemctl --failed` 或 show ActiveState=failed；`monitored_unit_inactive`：受监控单元 ActiveState 为 inactive/deactivating（如 clean stop 使 cron 不可用） |
+| load_state | string | 是 | `loaded` | S0 | 仅 LoadState=loaded 的已加载单元产生事件 |
+| active_state | string | 是 | `failed` / `inactive` / `deactivating` | S0 | systemd ActiveState |
+| sub_state | string | 是 | `failed` / `dead` | S0 | systemd SubState |
+| observed_at_ms | int64 | 是 | 1798370256222 | S0 | 首次观测到该不健康 episode 的触点毫秒时间 |
+
+- 触发语义：轮询发现「不健康单元集合」相对上次变化（新单元进入 failed/inactive，或健康后再次进入）时产生 1 条；同一 episode 内重复轮询不重复产生（KV `perceiver:os-systemd:os_episode` 记录 episode 状态与首次观测时间，`episode_seq` 递增）；单元恢复 healthy 后清除 episode。
+- `dedup_key = sha256("<source>|os.unit.failed|<unit>|<reason>|<load_state>|<active_state>|<sub_state>|<observed_at_ms>|<episode_seq>")`；`cursor` 为该源第 N 条事件（实测演练 cron stop 得 cursor=1）。
+- 试探样例（实测 seq4，脱敏）：`{"seq":4,"event_id":"evt-dc8b6681-5c1","source":"os-systemd","cursor":1,"schema_id":"os.unit.failed","schema_version":"1","event_type":"os.unit.failed","entity_id":"cron.service","dedup_key":"sha256:8bf89ab310babf465d63f318810068e720081a23a35dcd26c6d1b0cc0c2f57ca","priority":"HIGH","sensitivity":"S1","occurred_at_ms":1798370256222,"payload":{"type":"os.unit.failed","unit":"cron.service","reason":"monitored_unit_inactive","load_state":"loaded","active_state":"inactive","sub_state":"dead","observed_at_ms":1798370256222}}`（完整记录见 §0.4）。
+
+事件类型 2：`os.service.abnormal_restart`（服务异常停止/异常重启/自动重启）
+
+| payload 字段 | 类型 | 必填 | 示例/枚举 | 敏感度 | 说明 |
+| --- | --- | --- | --- | --- | --- |
+| type | string | 是 | `os.service.abnormal_restart` | S0 | 固定事件类型 |
+| unit | string | 是 | `cron.service` | S0 | systemd 单元名，与 entity_id 相同 |
+| reason | string | 是 | `unexpected_stop` / `started_after_stop` / `scheduled_restart` / `process_failed` / `unit_failed` | S0 | 由 `systemd[1]`（`_COMM=systemd,_PID=1`）且 `UNIT` 匹配受监控单元的 journal 条目状态机产生：`Stopped <unit>`→unexpected_stop（首次停止）；停止/失败后 `Started <unit>`→started_after_stop；`<unit>: Scheduled restart job`→scheduled_restart；`<unit>: Failed with result`→process_failed；`<unit>: Unit entered failed state`→unit_failed |
+
+- 触发语义：`journalctl --output=json --after-cursor=<last>` 增量读取 `units` 列表中单元的新条目；仅解析 systemd[1] 的单元生命周期消息，**不把原始日志文本/用户名/进程参数放入 payload**；`unit_state`（active/stopped/failed/restarting）随事件持久化到 KV `perceiver:os-journal:unit_state` 用于 stop→start 关联；游标只前进到已读条目 `__CURSOR`。
+- `dedup_key = sha256("<source>|os.service.abnormal_restart|<unit>|<reason>|<journal_cursor>")`（`journal_cursor` 为 journald `__CURSOR`，同一日志条目只产生一条事件）；`occurred_at_ms` 取该条日志 `__REALTIME_TIMESTAMP/1000`；实测 stop 条目得 reason=`unexpected_stop`（seq3，cursor=3），start 条目得 reason=`started_after_stop`（seq5，cursor=4）。
+- 试探样例（实测 seq3，脱敏）：`{"seq":3,"event_id":"evt-cd188eb2-d2d","source":"os-journal","cursor":3,"schema_id":"os.service.abnormal_restart","schema_version":"1","event_type":"os.service.abnormal_restart","entity_id":"cron.service","dedup_key":"sha256:6bf0ade618431f002dca635292753f1ddb8add0a4d2aabee05bc67f66c55d977","priority":"NORMAL","sensitivity":"S1","occurred_at_ms":1798370244756,"payload":{"type":"os.service.abnormal_restart","unit":"cron.service","reason":"unexpected_stop"}}`（完整记录见 §0.4）。
+
+实测频率口径（2026-12-27 第三刀，样本窗口 2 分 35 秒）：窗口 11:16:06Z–11:18:41Z（155s）共 5 条（os-journal 4、os-systemd 1）；空闲子窗口 71s 共 0 条（稳定态≈0 条/min）；演练 stop→start 子窗口 41.4s 共 3 条（stop 同时触发两源 2 条 + start 1 条，≈4.35 条/min）；发生→core 入库延迟实测 5.899–11.392s（≤轮询间隔 15s）；配额上限按源配置 30/60 条/min；长期 24h 均值待后续观测回填（当前样本短，不作日外推）。
+
 #### 5.3.2 L1 规则初稿骨架
 
 L1 负责过滤、阈值、风暴抑制（不调用模型）；规则先经真实样例回放验证命中/丢弃数量与样例覆盖，再进入 Trigger Policy。高吞吐源在触点侧预聚合/过滤，星核不接收原始大数据。
@@ -323,7 +427,7 @@ L1 负责过滤、阈值、风暴抑制（不调用模型）；规则先经真�
 | enabled | false | 初稿不启用；MS-12 联调通过后再启用 |
 | dept_id / requester / requester_scope | 待用户提供（requester 写自动化账号已确认（2026-12-27 用户）；dept_id、requester_scope 与具体账号标识待用户提供） | 归属部门、请求人、权限范围；审批人不能是请求人本人——请求人写自动化账号、审批人写用户本人（域 owner 用户本人） |
 | max_sensitivity | S1 | 默认 S1；放宽需评审；与 2026-12-27 用户确认的 S0/S1 为主口径一致 |
-| source_touchpoint / source / event_type | journal + systemd 单元状态；event_type 先收两类——单元进入 failed、服务异常重启（2026-12-27 用户确认）；source_touchpoint 与具体枚举待 MS-12 接线 | 与能力矩阵、事件 schema 对齐 |
+| source_touchpoint / source / event_type | cabin1-vm / source=`os-systemd` + `os-journal` / event_type=`os.unit.failed` + `os.service.abnormal_restart`（2026-12-27 第三刀实测枚举；journal + systemd 单元状态两类事件，用户 2026-12-27 确认） | 与能力矩阵、事件 schema（§5.3.1）对齐 |
 | conditions | 待填 | 由真实事件字段与样例统计得出 |
 | target_skill / skill_version / model_tier | 待填 | 指向触点发布且经门禁的 skill 与模型档位 |
 | intent_template | 待填 | 仅引用白名单事件字段，不得含凭证 |
@@ -441,12 +545,12 @@ Trigger Policy 初稿（JSON 骨架，待填占位符在正式配置前替换为
 | 业务域与系统范围（2–4 个；候选 D 经用户确认收窄为 1 个系统） | 只有用户/域 owner 能选定业务域与系统范围 | 已确认（2026-12-27 用户）：候选 D「操作系统本机运维」，1 个系统（仅虚拟机客户机 OS，宿主不纳入管辖） |
 | 域 owner、系统 owner、参与人员与时间窗 | 需用户确认联系人、投入与时间窗 | 已确认（2026-12-27 用户）：域 owner/联系人为用户本人；单人 + AI 开发；验收时间窗 2 周弹性（含演练，不套用企业 4–6 周建议） |
 | 系统只读接口/只读库账号/API 凭证申请路径与周期 | 取决于真实系统的权限流程与审批人 | 已确认（2026-12-27 用户/勘察）：专用账号 agentos-tp 方案（MS-12 准备时建，只入 adm，不入 sudo/lxd）；adm 组可直接读 journalctl、systemctl 只读可用；勘察凭据路径 secrets/vm-ssh.env（只写路径，不写任何凭据值） |
-| 事件源样例与频率 | 来自真实系统与域方历史数据 | 范围已确认（2026-12-27 用户）：journal + systemd 单元状态，先收两类——单元进入 failed、服务异常重启；样例与频率统计待 MS-12 接线时取样回填 |
+| 事件源样例与频率 | 来自真实系统与域方历史数据 | 范围已确认（2026-12-27 用户）：journal + systemd 单元状态，先收两类——单元进入 failed、服务异常重启；**已实测回填（2026-12-27 第三刀）**：两源真实事件样例与 155s 频率口径见 §5.3.1、§0.4（稳定态 0 条/min、演练峰值 3 条/41.4s） |
 | G1–G5 实际接入级别、读/写能力与限制 | 需联合小组在真实环境只读探查 | 只读勘察已完成（2026-12-27，VM 零改动；journalctl/systemctl 只读可用）；接入级别 G1–G5 映射与能力矩阵定稿随 MS-12 准备 |
-| 可写操作、回滚方式、审批人/审批规则 | 需域 owner 确认动作与审批人 | 已确认（2026-12-27 用户）：靶子服务 cron.service + rsyslog.service 的 start/stop/restart（sudoers.d 逐条写死，不用通配；回滚按反向动作）；审批人不能是请求人本人——触发策略请求人写自动化账号、审批人写用户本人；正式可写操作清单随 MS-12 准备定稿 |
+| 可写操作、回滚方式、审批人/审批规则 | 需域 owner 确认动作与审批人 | 已确认（2026-12-27 用户）：靶子服务 cron.service + rsyslog.service 的 start/stop/restart（sudoers.d 逐条写死，不用通配；回滚按反向动作）；审批人不能是请求人本人——触发策略请求人写自动化账号、审批人写用户本人；**可写操作清单已定稿（2026-12-27 第三刀，§5.2 W-02/W-03）**：MCP 仅开放 `osops.restart_unit`（cron/rsyslog），可逆、幂等口径与回滚方式见 §5.2 |
 | 敏感度分级与是否需强隔离舱段 | 需域 owner 与安全/合规确认；S3 需用户批准强隔离方案 | 已确认（2026-12-27 用户）：S0/S1 为主（系统状态/服务名/主机名；日志中用户名与进程参数按 S1 处理；不采凭证内容；缺省从严规则不变）；无 S3，暂不涉及强隔离舱段 |
 | 验收指标基线与目标值 | 真实业务基线只有域方能提供 | 已确认（2026-12-27 用户）：故障注入演练采基线（干预前后 MTTR 对比，靶子服务 cron.service + rsyslog.service）；目标为基线 50% 以下；首次故障注入出基线后写死绝对值 |
-| 真实事件 schema 与 L1/Trigger Policy 具体条件/阈值 | DEC-13：规则由真实事件 schema 派生 | 事件源与两类事件已确认（2026-12-27 用户）；schema、规则与阈值待 MS-12 接线取样后派生；§5.3 骨架可用 |
+| 真实事件 schema 与 L1/Trigger Policy 具体条件/阈值 | DEC-13：规则由真实事件 schema 派生 | 事件源与两类事件已确认（2026-12-27 用户）；**事件 schema 初稿已按真实样例落档（2026-12-27 第三刀，§5.3.1）**；L1 规则与 Trigger Policy 具体条件/阈值待 MS-12 下一刀派生 |
 | 预算/配额/唤醒配额等实际数值 | DEC-23：配置占位，首舱段实测后回填 | 保留配置占位与校验规则；不拍脑袋填数 |
 | MS-12 周次排期细化与验收人员 | 取决于凭证审批周期、系统环境与时间窗 | 验收时间窗 2 周弹性已确认（2026-12-27 用户）；MS-12 任务拆分随开工按 2 周弹性产出，不逐项请示（2026-12-27 用户授权）；MS-12 已开工（2026-12-27） |
 | §8 中“开工前”残余的最终处理方案（mTLS、连接代次修法等；Docker 实跑已于 2026-12-27 完成） | 连接代次修法等需用户确认后再实施；是否先收口由用户/平台组决定 | 准备方案与验证计划；不改 Go 代码、不接真实系统 |

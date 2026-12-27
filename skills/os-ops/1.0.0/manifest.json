@@ -1,0 +1,19 @@
+{
+  "skill_id": "os-ops",
+  "version": "1.0.0",
+  "name": "操作系统服务巡检与受控重启",
+  "purpose": "读取主机与服务状态，诊断 systemd 失败单元与异常重启，并在硬白名单内受控重启 cron.service 或 rsyslog.service",
+  "summary": "适用于操作系统本机运维事件（单元进入 failed/不可用、服务异常重启）。先只读查询失败单元、单元状态、journal 与主机资源，确认根因后仅对白名单服务执行可逆重启；写操作必须经过人工审批与幂等键保护，白名单外单元一律拒绝。",
+  "inputs": "event.entity_id（systemd 单元名，如 cron.service）；可选 event.payload.reason",
+  "outputs": "只读诊断结果（失败单元、单元状态、journal 条目、磁盘与内存）；白名单服务受控重启结果（state_before/state_after/active/replayed）",
+  "side_effects": "可逆写：仅 osops.restart_unit 可写，硬白名单 cron.service 与 rsyslog.service，需人工审批与幂等键；重复执行收敛到 active",
+  "system": "os-ops",
+  "permissions": ["osops.read", "osops.service.restart"],
+  "sensitivity": "S1",
+  "bound_mcp_server": "osops",
+  "bound_tools": ["osops.query_journal", "osops.unit_status", "osops.failed_units", "osops.host_status", "osops.restart_unit"],
+  "category": "os-operations",
+  "tags": ["os", "systemd", "journal", "restart"],
+  "triggers": ["os.unit.failed", "os.service.abnormal_restart"],
+  "procedure_file": "procedure.json"
+}
