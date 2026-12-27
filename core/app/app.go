@@ -38,6 +38,7 @@ import (
 	"agentos/northbound/adapters/a2a"
 	"agentos/northbound/adapters/console"
 	"agentos/northbound/adapters/im"
+	"agentos/northbound/adapters/onboarding"
 	"agentos/northbound/adapters/web"
 	"agentos/shared/obs"
 	"agentos/shared/sign"
@@ -502,6 +503,11 @@ func (a *App) startNorthbound() error {
 		consoleDir = filepath.Join("web", "console")
 	}
 	srv.SetConsole(console.Handler(consoleDir))
+	onboardingDir := strings.TrimSpace(cfg.OnboardingDir)
+	if onboardingDir == "" {
+		onboardingDir = filepath.Join("docs", "onboarding")
+	}
+	srv.SetOnboarding(onboarding.Handler(onboardingDir))
 	bridge := im.NewBridge(baseURL, a.imOutbound)
 	srv.SetIMWebhook(bridge)
 	a.northStop = append(a.northStop, bridge.Close)

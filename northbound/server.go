@@ -63,11 +63,12 @@ type Server struct {
 	upMu    sync.Mutex
 	uploads map[string]UploadRecord
 
-	extMu     sync.RWMutex
-	imWebhook http.Handler
-	a2a       http.Handler
-	testPage  http.Handler
-	console   http.Handler
+	extMu      sync.RWMutex
+	imWebhook  http.Handler
+	a2a        http.Handler
+	testPage   http.Handler
+	console    http.Handler
+	onboarding http.Handler
 
 	ctx     context.Context
 	cancel  context.CancelFunc
@@ -153,6 +154,12 @@ func (s *Server) SetTestPage(h http.Handler) {
 func (s *Server) SetConsole(h http.Handler) {
 	s.extMu.Lock()
 	s.console = h
+	s.extMu.Unlock()
+}
+
+func (s *Server) SetOnboarding(h http.Handler) {
+	s.extMu.Lock()
+	s.onboarding = h
 	s.extMu.Unlock()
 }
 
@@ -411,6 +418,16 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		s.writeHubError(w, hub.NewError(hub.CodeNotFound, "console is not enabled"))
 		return
+	case strings.HasPrefix(path, "/hub/v1/docs/"):
+		s.extMu.RLock()
+		h := s.onboarding
+		s.extMu.RUnlock()
+		if h != nil {
+			h.ServeHTTP(w, r)
+			return
+		}
+		s.writeHubError(w, hub.NewError(hub.CodeNotFound, "onboarding docs are not enabled"))
+		return
 	}
 	rest := strings.TrimPrefix(path, "/hub/v1/")
 	parts := strings.Split(strings.Trim(rest, "/"), "/")
@@ -611,6 +628,7 @@ func (s *Server) handleAgentCard(w http.ResponseWriter, r *http.Request) {
 		"description":     "Agent OS northbound hub (hub.v1): intent submission, approvals, task status and subscriptions.",
 		"url":             base + "/hub/v1/a2a",
 		"version":         ProtocolVersion,
+		"docs_url":        base + "/hub/v1/docs/hub-onboarding.md",
 		"protocolVersion": "0.3.0",
 		"provider":        map[string]any{"organization": "Agent OS", "url": base},
 		"capabilities": map[string]any{

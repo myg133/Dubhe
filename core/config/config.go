@@ -38,6 +38,7 @@ type Config struct {
 	NorthboundTLSCertFile string               `json:"northbound_tls_cert_file"`
 	NorthboundTLSKeyFile  string               `json:"northbound_tls_key_file"`
 	ConsoleDir            string               `json:"console_dir"`
+	OnboardingDir         string               `json:"onboarding_dir"`
 	ProtocolVersion       string               `json:"protocol_version"`
 	EventLogMaxEvents     int                  `json:"event_log_max_events"`
 	Health                HealthConfig         `json:"health"`
