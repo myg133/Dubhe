@@ -4,7 +4,6 @@
   "frontend_port": 7233,
   "ui_port": 8233,
   "http_port": 7243,
-  "metrics_port": 7244,
   "worker_deployment": "agent-os-core",
   "dynamic_config": {
     "system.enableDeploymentVersions": true
