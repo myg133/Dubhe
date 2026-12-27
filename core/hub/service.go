@@ -1288,11 +1288,16 @@ func (s *Service) ListTasks(ctx context.Context, ident Identity, filter TaskFilt
 		return nil, NewError(CodeInternal, err.Error())
 	}
 	out := []map[string]any{}
+	skipped := 0
 	for _, t := range tasks {
 		if !s.canSeeTask(ident, t) {
 			continue
 		}
 		if filter.Status != "" && t.Status != filter.Status {
+			continue
+		}
+		if filter.Offset > 0 && skipped < filter.Offset {
+			skipped++
 			continue
 		}
 		out = append(out, s.taskView(ident, t))

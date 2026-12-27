@@ -638,12 +638,17 @@ func (s *stubBackend) ListTasks(ctx context.Context, ident hub.Identity, filter 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := []map[string]any{}
+	skipped := 0
 	for _, id := range s.taskOrder {
 		t := s.tasks[id]
 		if t == nil || !s.visible(ident, t) {
 			continue
 		}
 		if filter.Status != "" && t.Status != filter.Status {
+			continue
+		}
+		if filter.Offset > 0 && skipped < filter.Offset {
+			skipped++
 			continue
 		}
 		out = append(out, s.taskMapLocked(ident, t))

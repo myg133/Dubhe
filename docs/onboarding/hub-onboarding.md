@@ -87,10 +87,10 @@ go run ./var/cabin1/tools/idp-mint.go -sub user/it-ops -dept it-ops -roles appro
 | `subscription.set` | `{topics[], filters}` |
 | `subscription.pull` | `{since_seq, after_seq?}` |
 | `task.cancel` | `{task_id, reason?}` |
-| `takeover.request` | `{scope, target, reason}` |
-| `takeover.release` | `{scope, target, reason}` |
-| `estop.engage` | `{scope, target, reason}` |
-| `estop.release` | `{scope, target, reason}` |
+| `takeover.request` | `{scope(task/touchpoint), target, reason?}` |
+| `takeover.release` | `{scope(task/touchpoint), target, reason?}` |
+| `estop.engage` | `{scope(global/dept/touchpoint/task), target, reason?}` |
+| `estop.release` | `{scope(global/dept/touchpoint/task), target, reason?}` |
 
 ### 3.3 中枢 → 客户端
 
@@ -140,7 +140,9 @@ REST 所有响应头 `X-Correlation-Id` 与现有 `X-Trace-Id`/`traceparent` tra
 
 ### 3.10 订阅推送
 
-员工订阅 `funnel/tasks/approvals/audit/situation/notices`；按请求人权限/部门/敏感度裁剪（S2/S3 态势只给计数摘要 `trimmed=true`）；推送内容与 REST/WS 拉取一致；推送不可用（能力 `push=false`）或连接写失败时降级为拉取队列（`subscription.pull` / `GET /hub/v1/notifications`）并写 `push_mode` 降级审计
+员工订阅 `funnel/tasks/approvals/audit/situation/notices`；按请求人权限/部门/敏感度裁剪（S2/S3 态势只给计数摘要 `trimmed=true`）；推送内容与 REST/WS 拉取一致；推送不可用（能力 `push=false`）或连接写失败时降级为本 WS 会话的拉取队列（`subscription.pull` 或 `GET /hub/v1/notifications`；队列自 hello 起为空，仅含 `subscription.set` 订阅后进入拉取的消息，会话断开即删除）并写 `push_mode` 降级审计；纯 REST 客户端无存活 WS 会话访问 `/hub/v1/notifications` 返回 404 `ERR_CN_NOT_FOUND`（`session not found`），应改用 `GET /hub/v1/events?after_seq=` 获取全局事件流，状态用 `GET /hub/v1/tasks/{id}` 与 `GET /hub/v1/approvals`
+
+拉取通道（`subscription.pull` / `GET /hub/v1/notifications`）仅读取存活 WS 会话的拉取队列，与 `GET /hub/v1/events` 全局事件流的差异及纯 REST 客户端替代见 §4.2。
 
 ## 4. REST 端点表（`/hub/v1/*` 与 OOB）
 
@@ -151,7 +153,7 @@ REST 所有响应头 `X-Correlation-Id` 与现有 `X-Trace-Id`/`traceparent` tra
 | GET | `/` | 无（公开） | — | 发现入口 |
 | POST | `/hub/v1/intents` | Bearer IdP token | — | REST 查询/动作 |
 | GET | `/hub/v1/tasks/{id}` | Bearer IdP token | — | REST 查询/动作 |
-| GET | `/hub/v1/tasks` | Bearer IdP token | — | REST 查询/动作 |
+| GET | `/hub/v1/tasks` | Bearer IdP token | status, limit, offset | REST 查询/动作 |
 | POST | `/hub/v1/tasks/{id}/cancel` | Bearer IdP token | — | REST 查询/动作 |
 | POST | `/hub/v1/tasks/{id}/input` | Bearer IdP token | — | REST 查询/动作 |
 | GET | `/hub/v1/approvals/{id}` | Bearer IdP token | — | REST 查询/动作 |
@@ -173,7 +175,7 @@ REST 所有响应头 `X-Correlation-Id` 与现有 `X-Trace-Id`/`traceparent` tra
 | GET | `/hub/v1/oob/approval/{id}` | 无 Bearer；`ticket` 查询参数 | — | REST 查询/动作 |
 | POST | `/hub/v1/oob/approval/{id}` | Bearer IdP token + `ticket` + `args_digest` | — | REST 查询/动作 |
 | POST | `/hub/v1/a2a` | Bearer IdP token | — | REST 查询/动作 |
-| POST | `/hub/v1/adapters/im/webhook` | Bearer（IM 适配器令牌） | — | REST 查询/动作 |
+| POST | `/hub/v1/adapters/im/webhook` | 事件体 `idp_token`（IM 适配器令牌） | — | REST 查询/动作 |
 | GET | `/hub/v1/events` | Bearer IdP token | after_seq, limit | 控制台补充（MS-07） |
 | GET | `/hub/v1/pipeline` | Bearer IdP token | — | 控制台补充（MS-07） |
 | GET | `/hub/v1/receipts` | Bearer IdP token | task_id, limit | 控制台补充（MS-07） |
@@ -194,6 +196,34 @@ REST 所有响应头 `X-Correlation-Id` 与现有 `X-Trace-Id`/`traceparent` tra
 说明：`POST /hub/v1/intents` 等价于 `intent.submit`；`POST /hub/v1/tasks/{id}/cancel` 等价于 `task.cancel`；`POST /hub/v1/tasks/{id}/input` 等价于 `sensory.input`（用于 `waiting_input` 任务续接）；`POST /hub/v1/approvals/{id}/decision` 等价于 `approval.decision`；`POST /hub/v1/approvals/batch` 为批量审批（仅合格审批人可用）；OOB 页面 `GET` 用 `ticket` 渲染，`POST` 需 Bearer + `ticket` + `args_digest`。
 
 `POST /hub/v1/tasks/{id}/input`（Bearer IdP token；请求体 `{kind, data}`，任务 ID 取自路径并作为 `ref`，请求体若带 `ref` 以路径为准；`kind` 合法枚举：`clarification_answer`、`selection`、`upload`、`takeover_request`；`clarification_answer`/`selection` 从 `data` 字符串或 `data.text` 取文本；`upload`/`takeover_request` 与 WS `sensory.input` 同规则）；成功返回 HTTP 200 `{"ref":"<task_id>","kind":"<kind>","status":"accepted"}`（与 WS `sensory.accepted` 载荷同形）；`kind` 非法/缺失 → 400 `ERR_CN_UNSUPPORTED_TYPE`；任务不存在 → 404 `ERR_CN_TASK_NOT_FOUND`；非请求人且无 ops 角色 → 403 `ERR_CN_FORBIDDEN`；`takeover_request` 无 takeover 角色 → 403 `ERR_CN_TAKEOVER_FORBIDDEN`；输入信号不可用 → 503 `ERR_CN_STREAM_UNAVAILABLE`。用于 `waiting_input` 任务续接：成功写入 `intent/sensory_input` 审计并向工作流发送用户输入信号，工作流以新 run 重新规划（与 WS `sensory.input` 完全等价，无独立幂等键）；根级别名 `/tasks/{id}/input` 等价。
+
+### 4.1 REST 请求体 schema（九类 POST 端点，cut11）
+
+字段定义以此表为唯一事实来源，客户端不得依赖报错反推；本节由 design-gen 原样提取进接入手册 §4.1 与 JSON `request_schemas`。除 `POST /hub/v1/uploads` 外所有请求体为 JSON；未知字段忽略；空 body 等价于空对象。`POST /hub/v1/estop` 与 `POST /hub/v1/estop/release`、`POST /hub/v1/takeover` 与 `POST /hub/v1/takeover/release` 分别共用同一请求体；WS 的 `estop.engage`/`estop.release`/`takeover.request`/`takeover.release` 同体同枚举。
+
+| 端点 | 请求体字段（★必填） | 合法枚举与约束 | 最小 JSON 示例 |
+| --- | --- | --- | --- |
+| `POST /hub/v1/uploads` | `name`（或 `filename`；也可用 `X-File-Name` 头或 `?name=`；缺省 `upload.bin`）；`content_base64`（或 `data_base64`）★（JSON 形态至少一项）；`digest` 可选 | 三种形态：JSON（`Content-Type: application/json` 或 body 以 `{` 开头）、`multipart/form-data`（文件部分 + 可选 `name` 字段）、其它 `Content-Type` 按原始二进制；`digest` 为 `sha256:<64hex>` 且须与内容一致；上限 `max_upload_bytes`（默认 4 MiB）超限 413 `ERR_CN_PAYLOAD_TOO_LARGE`；缺/坏 base64、空内容、摘要不符 400 `ERR_CN_ATTACHMENT_INVALID`；返回 `{attachment_ref, name, digest, size, created_at_ms}` | `{"name":"note.txt","content_base64":"aGVsbG8="}` |
+| `POST /hub/v1/situation/correct` | `kind` ★；`key` 可选（直接定位键）；定位字段：system 用 `system_id`，entity 用 `system_id`+`entity_type`+`entity_id`，anomaly 用 `anomaly_id`，edge 用 `from_ref`+`to_ref`+`edge_type`，capability 用 `system_id`；`changes` ★ 对象；`reason` 可选（缺省 `manual correction`） | `kind` 合法枚举：`system`、`entity`、`anomaly`、`edge`、`capability`；`changes` 允许字段：system `name`/`owner`/`access_levels`/`touchpoint_id`/`capability_summary`/`health`/`confidence`/`ttl`，entity `label`/`health`/`state`/`anomaly_count`/`confidence`/`ttl`（`state` 为标量值对象），anomaly `severity`/`status`/`started_at`/`entity_ref`/`confidence`/`ttl`，edge `confidence`/`ttl`，capability `owner`/`access_levels`/`read`/`write`/`event_sources`/`sla`/`limits`/`surveyed_at`/`review_at`/`confidence`/`ttl`；禁止改 `sensitivity`/`dept_id` 与含 payload/detail/secret 的字段；需 ops 或特权角色（403 `ERR_CN_FORBIDDEN`）；目标不存在 404 `ERR_CN_NOT_FOUND`；kind/字段非法 400 `ERR_CN_UNSUPPORTED_TYPE`；返回 `{correction:{correction_id, kind, key, changes, actor, dept_id, reason, created_at, audit_id, base_hash, memory_ref}}` | `{"kind":"system","system_id":"cabin1-vm","changes":{"health":"healthy"},"reason":"operator confirmed"}` |
+| `POST /hub/v1/memories/semantic` | `category` ★；`summary` ★；`content_ref` ★；`scope` 可选；`dept_id`；`owner_subject`；`sensitivity` 可选；`confidence` 可选（缺省 0.8）；`valid_until` 可选（毫秒时间戳）；`source_ref` 可选（缺省 `semantic:<category>:<content_ref>`）；`source_task_id`；`system_id`；`entity_id`；`tags` 字符串数组；`rule_id`；`admission` 可选 | `category` 合法枚举（完整）：`system_catalog`、`ownership`、`relationship`、`terminology`、`reviewed_preference`、`reviewed_rule`、`conclusion_summary`；其它取值（如 `observation`）或缺失 → 400 `ERR_CN_MEMORY_OUT_OF_SCOPE` 并写审计 `memory rejected_out_of_scope`；`scope` 枚举：`personal`、`dept`、`global`（缺省有部门取 `dept` 否则 `global`；`personal` 缺省归属本人；跨部门 `dept` 或 `global` 写需特权角色，否则 403 `ERR_CN_MEMORY_FORBIDDEN`）；`sensitivity` 取 `S0`–`S3`，缺省为调用者上限且不得越界（403 同码）；`admission=rule` 且 `rule_id` 非空且 category 为 `system_catalog`/`ownership`/`relationship`/`terminology`/`conclusion_summary` 时直接 `active`（`semantic_rule_admitted`），否则 `candidate` 待人工审核；`summary`/`content_ref`/`tags` 等须过记忆范围校验（操作流程、工具调用、凭证类内容被拒 400 `ERR_CN_MEMORY_OUT_OF_SCOPE`）；返回记忆记录（`memory_id`、`kind`、`status`、`category`、`scope`、`sensitivity`、`digest` 等） | `{"category":"ownership","summary":"cabin1-vm owned by it-ops","content_ref":"ref-ops-001","scope":"dept"}` |
+| `POST /hub/v1/memories/procedural` | `ref` ★（格式 `<touchpoint_id>/<id>@<version>#sha256:<64hex>` 或 `<id>@<version>#sha256:<64hex>`）；`summary`；`scope`；`dept_id`；`owner_subject`；`sensitivity`；`confidence`（缺省 0.9）；`valid_until`；`source_ref`（缺省 `procedural:<ref>`）；`source_task_id`；`tags`；`body` | `body` 必须省略或为空串，非空 → 400 `ERR_CN_MEMORY_OUT_OF_SCOPE`（程序记忆只存引用，不存正文）；`ref` 不符合格式或 summary/source_ref/tags 等超范围 → 400 `ERR_CN_MEMORY_OUT_OF_SCOPE`；`scope`/`sensitivity` 约束同 semantic（越权 403 `ERR_CN_MEMORY_FORBIDDEN`）；注册即 `active`（审计 `procedural_created`）；返回记忆记录 | `{"ref":"cabin1-vm/osops@1.0.0#sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","summary":"cabin1-vm osops package reference","scope":"dept"}` |
+| `POST /hub/v1/memories/review` | `memory_id` ★；`decision` ★；`comment` 可选；`extend_ms` 可选（正整数，缺省按语义保留期） | `decision` 合法枚举：`approve`、`refresh`、`reject`（仅语义记忆可审核，其它类型 400 `ERR_CN_UNSUPPORTED_TYPE`）；`approve`/`refresh` 置 `active` 并续期 `valid_until=now+extend_ms`；`reject` 置 `rejected`，已拒绝记录仅允许再次 `reject`（改判 409 `ERR_CN_CONFLICT`）；审核资格：`personal` 属主、`dept` 需同部门特权角色、`global` 需特权角色（否则 403 `ERR_CN_MEMORY_FORBIDDEN`）；不存在 404 `ERR_CN_MEMORY_NOT_FOUND`；目标不可见 403 `ERR_CN_MEMORY_FORBIDDEN`；`comment` 含凭证 → 400 `ERR_CN_MEMORY_OUT_OF_SCOPE`；返回更新后的记忆记录 | `{"memory_id":"mem-0123456789ab","decision":"approve","comment":"verified by owner","extend_ms":86400000}` |
+| `POST /hub/v1/memories/correct` | `memory_id` ★；`summary`；`content_ref`；`category`；`source_task_id`；`source_ref`；`reason`；`tags`；`sensitivity` 必须省略 | 生成新记录并 `supersedes_id=旧 memory_id`，旧记录保留，新记录 `active`；`sensitivity` 非空 → 403 `ERR_CN_MEMORY_FORBIDDEN`（更正不可改敏感度）；`category` 若提供须为 semantic 行的 7 个合法枚举之一；内容/标识符超范围 → 400 `ERR_CN_MEMORY_OUT_OF_SCOPE`；被拒记录不可更正（409 `ERR_CN_CONFLICT`）；需具备审核资格（否则 403 `ERR_CN_MEMORY_FORBIDDEN`）；情景记忆更正由服务端重写固定摘要字段；返回新记录 | `{"memory_id":"mem-0123456789ab","summary":"cabin1-vm owned by it-ops","category":"ownership","reason":"verified by owner"}` |
+| `POST /hub/v1/memories/flows` | `flow_id` ★；`version` ★；`digest` ★；`source_url` 可选；`signature` 可选；`content`/`procedure`/`skill_md` 必须省略或为空 | 需 ops 或特权角色（否则 403 `ERR_CN_FORBIDDEN`）；`content`/`procedure`/`skill_md` 任一非空 → 400 `ERR_CN_MEMORY_OUT_OF_SCOPE`（流程包正文不落星核，仅运行期注册引用）；必填缺失/空 → 400 `ERR_CN_UNSUPPORTED_TYPE`；响应 `{flow_id, version, digest, flow_ref:"<flow_id>@<version>#<digest>", registered:true, loaded_body:false, persisted:false}` | `{"flow_id":"flow-restart","version":"1.0.0","digest":"sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","source_url":"https://flows.example/flow-restart"}` |
+| `POST /hub/v1/approvals/batch` | `items` ★ 至少 1 项：`approval_id` ★；`args_digest` ★；`decision` ★；`comment`（`rejected` 必填）；`idempotency_key` ★；`ticket` 可选 | `decision` 合法枚举：`approved`、`rejected`；`items` 为空/缺失/非数组 → 400 `ERR_CN_UNSUPPORTED_TYPE`；逐项复用单条审批校验（`args_digest`、票据、状态机、拒绝必填理由、审批人资格、非请求人本人、不可逆双人、幂等）；允许部分成功、顶层恒 200；每项错误写入 `results[].error`（`ERR_CN_APPROVAL_*`/`ERR_CN_NOT_FOUND`/`ERR_CN_UNSUPPORTED_TYPE`）；响应 `{total, succeeded, failed, results[{index, approval_id, ok, result?, error?, risk, side_effect, required_approvals}], risk_summary{total, succeeded, failed, approved_final, rejected, partial_approved, irreversible, by_side_effect, by_risk}, note}`；后端未实现 404 `ERR_CN_NOT_FOUND` | `{"items":[{"approval_id":"apr-0123456789ab","args_digest":"sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","decision":"approved","comment":"reviewed","idempotency_key":"batch-001"}]}` |
+| `POST /hub/v1/unknown/resolve` | `task_id` ★；`run_id` ★；`step_id` ★；`resolution` ★；`reason` 可选 | `resolution` 合法枚举：`executed`、`not_executed`；需 ops 角色（否则 403 `ERR_CN_FORBIDDEN`）；unknown 记录不存在 → 404 `ERR_CN_NOT_FOUND`；已按同结论解决幂等返回 200，不同结论 → 409 `ERR_CN_CONFLICT`；缺必填/非法 resolution → 400 `ERR_CN_UNSUPPORTED_TYPE`；`executed` 置步骤 succeeded、`not_executed` 置 failed，写审计 `resolved_executed`/`resolved_not_executed` 并结束任务；返回 unknown 记录（含 `status`、`resolution`、`resolved_by`、`resolved_at_ms`） | `{"task_id":"task-0123456789ab","run_id":"run-1","step_id":"step-2","resolution":"not_executed","reason":"checkpoint confirms not executed"}` |
+| `POST /hub/v1/estop`、`POST /hub/v1/estop/release` | `scope` ★；`target`（非 `global` 必填）；`reason`（engage 可选，release 忽略） | `scope` 合法枚举：`global`、`dept`、`touchpoint`、`task`；`target` 对应 `dept_id`/`touchpoint_id`/`task_id`，`global` 时省略；角色：`global` 需 `security.control.roles.estop_global`，其余需 `estop_local`（缺角色 403 `ERR_CN_FORBIDDEN`）；非法 scope/缺 target/释放未触发 → 400 `ERR_CN_UNSUPPORTED_TYPE`；`reason` 含凭据 → 400 `ERR_CN_UNSUPPORTED_TYPE`；响应 `{scope, target, reason, active, signaled_tasks}`；release 同字段（只用 `scope`/`target`） | `{"scope":"task","target":"task-0123456789ab","reason":"stop runaway remediation"}` |
+| `POST /hub/v1/takeover`、`POST /hub/v1/takeover/release` | `scope` ★；`target` ★；`reason` 可选（release 忽略） | `scope` 合法枚举：`task`、`touchpoint`；`target` 为 `task_id` 或 `touchpoint_id`；需 `security.control.roles.takeover` 角色（否则 403 `ERR_CN_TAKEOVER_FORBIDDEN`）；非法 scope/缺 target → 400 `ERR_CN_UNSUPPORTED_TYPE`；任务不存在 404 `ERR_CN_TASK_NOT_FOUND`；任务已终态/不可接管 409 `ERR_CN_CONFLICT`；释放无生效接管 404 `ERR_CN_NOT_FOUND`；响应 `{scope, target, actor, reason, active, at_ms, handoff?}`；release 同字段 | `{"scope":"task","target":"task-0123456789ab","reason":"manual inspection"}` |
+| `POST /hub/v1/oob/approval/{id}` | 查询 `ticket`（或 body `ticket`）；body：`decision` ★；`comment`（`rejected` 必填）；`args_digest` 可选（省略时服务端回填审批记录的 args_digest，给出须一致）；`idempotency_key` 可选；`ticket` 可选 | `decision` 合法枚举：`approved`、`rejected`；`ticket` 缺失 → 401 `ERR_CN_AUTH_INVALID`，票据签名/approval_id/有效期不符 → 403 `ERR_CN_APPROVAL_FORBIDDEN`，审批不存在 → 404 `ERR_CN_NOT_FOUND`；需 Bearer IdP token（401 `ERR_CN_AUTH_INVALID`）；审批人仍须合格且非请求人（403 `ERR_CN_APPROVAL_FORBIDDEN`）；`args_digest` 不符 409 `ERR_CN_APPROVAL_ARGS_MISMATCH`；非 pending 409 `ERR_CN_APPROVAL_NOT_PENDING`；决策非法 400 `ERR_CN_UNSUPPORTED_TYPE`；`rejected` 缺理由 400 `ERR_CN_APPROVAL_REASON_REQUIRED`；路径 `{id}` 即 `approval_id`（body 中 `approval_id` 被忽略）；返回 `{approval_id, task_id, status, args_digest, final, approvers, required_approvals, signaled, signal_error?}` | `{"decision":"approved","comment":"verified by approver","args_digest":"sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","idempotency_key":"oob-001"}` |
+| `POST /hub/v1/adapters/im/webhook` | `type` ★；`chat_id` ★；`idp_token` ★（每个 `chat_id` 首次请求必填，用于建立该 chat 的 WS 会话；复用会话可省略）；`user` 可选（缺省 `chat_id`）；`text`（`intent`）；`idempotency_key` 可选；`task_hint` 可选；`approval_id`/`args_digest`/`ticket`/`decision`/`comment`（`approval_decision`） | `type` 合法枚举：`connect`、`ping`、`intent`、`approval_decision`（其它 400 `ERR_CN_UNSUPPORTED_TYPE`）；仅 POST；需已启用 IM 适配器（否则 404 `ERR_CN_NOT_FOUND`）；缺 `chat_id`/非法 JSON → 400 `ERR_CN_UNSUPPORTED_TYPE`；缺/无效 `idp_token` → 401 `ERR_CN_AUTH_INVALID`；`intent` 的 `text` 非空（空 400）、`idempotency_key` 缺省 `im-<uuid>`；`approval_decision` 需 `approval_id`，`decision` 缺省 `approved`、幂等键缺省 `<approval_id>:<subject>`；响应：`connect`/`ping` → `{ok:true, session_id}`，`intent` → `{ok:true, task_id, status}`，`approval_decision` → `{ok:true, result}` | `{"type":"intent","chat_id":"chat-ops","idp_token":"<IdP access token>","text":"check host status","idempotency_key":"im-001"}` |
+
+### 4.2 行为口径与安全注记（cut11）
+
+- **通知拉取与存活 WS 会话**：`GET /hub/v1/notifications` 只读取调用者当前存活 WS 会话的拉取队列（`session_id` 可选：给出时须为同一 subject 的存活会话，否则取该 subject 最新存活会话；`since_seq`/`after_seq`/`Last-Event-ID` 游标语义同 `subscription.pull`）；没有存活 WS 会话（纯 REST 客户端、会话已断开或过期）→ 404 `ERR_CN_NOT_FOUND`（`message=session not found`）。会话随 `client.hello` 建立、WS 断开即从会话存储删除，因此 `notifications` 不是独立的 REST 事件源；纯 REST 客户端的正确替代：`GET /hub/v1/events?after_seq=<seq>&limit=<n>`（全局事件流，按请求人与敏感度裁剪，`latest_seq` 为全局事件序号），状态用 `GET /hub/v1/tasks[/{id}]` 与 `GET /hub/v1/approvals[/{id}]`。
+- **事件通道差异**：WS `subscription.pull{since_seq}` 返回本会话拉取队列 `{events[], next_seq, latest_seq}`——`seq` 是会话内拉取序号（从 1 递增，`latest_seq` 为当前会话队列末尾），新会话队列为空（`events:[], latest_seq:0`）；只有 `push=false` 或写失败/队列满的会话才会把 `subscription.set` 订阅后由服务端按订阅投递的消息追加进拉取队列（推送正常时直接在 WS 推送，不入拉取队列）。REST `GET /hub/v1/events?after_seq=` 返回全局事件库的可见事件流（`events[]` 为全局 `seq`，`latest_seq` 为全局事件序号，`limit` 缺省 100、上限 500）。两者游标空间不同、不可互换：新会话 `subscription.pull` 为空是预期，历史/全量查询用 `/events`。
+- **任务列表分页**：`GET /hub/v1/tasks?status=&limit=&offset=` 支持可选分页：可见任务先按 `created_at_ms` 升序（同刻按 `task_id`）排序，再做可见性裁剪（请求人本人、同部门、或特权角色），最后应用 `offset`（跳过前 N 条，缺省 0）与 `limit`（最多返回 N 条，缺省或 0 表示不限制）；不传参时返回全部可见任务（旧行为不变）；`limit`/`offset` 非整数或负数 → 400 `ERR_CN_UNSUPPORTED_TYPE`；响应体仍为 `{tasks:[...]}`。
+- **审计可见性与链计数**：`GET /hub/v1/audit?limit=<n>` 先取审计链最近 `n` 条（缺省 50，上限 500）作为候选窗口，再按调用者裁剪输出 `records`：特权角色（`platform_ops`、`oncall`、`security_oncall`、`domain_owner`、`security.control.roles.ops` 或 `*`）可见全部候选；其他调用者仅见 `requester_id` 或 `principal.user_id` 等于本人 `sub` 的记录。响应 `count` 为裁剪后可见条数；`chain`（`{valid, count, last_hash}`）始终是对整条审计链全量校验的结果（`chain.count` 为全链记录总数，与调用者可见条数无关，不可用 `count` 与 `chain.count` 是否相等判断链完整性）；因先取窗后裁剪，非特权调用者单次返回可能少于 `limit`。审计拒绝事件（401/403）口径见 §8.3.1；`/audit/records`、`/audit/chain` 等别名子路径返回同一裁剪结果。
+- **审批票据安全注记**：`GET /hub/v1/approvals/{id}` 的响应（以及 `approval.request`、`notice.proactive`、OOB 页面）包含 `ticket` 与 `out_of_band_url`；`ticket` 是星核 ed25519 签名的带外审批凭据，绑定 `approval_id + args_digest + expires_at_ms`。客户端必须把 `ticket` 与 `out_of_band_url` 视为敏感凭据：不得写入日志、审计、指标、文档、代码仓库或聊天回复，不得展示给请求人或无关人员，仅在合格审批人的审批界面或带外页面使用。持有票据仍须携带本人 IdP Bearer 令牌，服务端仍强制审批人资格（`approvers.allowed`/`approvers.roles`/`approvers.levels`）、非请求人本人、不可逆双人、状态机与 `args_digest` 绑定；请求人本人拿到票据也不能自审批（403 `ERR_CN_APPROVAL_FORBIDDEN`）。`GET /hub/v1/approvals/{id}` 只向请求人、同部门、合格审批人或特权角色返回；`GET /hub/v1/approvals` 列表不含 `ticket`/`out_of_band_url`；票据过期或审批终态后不可再用（403/409）。
 
 ## 5. 错误码表（`ERR_CN_*`）
 
@@ -226,15 +256,16 @@ REST 所有响应头 `X-Correlation-Id` 与现有 `X-Trace-Id`/`traceparent` tra
 
 ## 6. 事件续传（`after_seq` / `Last-Event-ID`）
 
-`GET /hub/v1/events?after_seq&limit` 在未提供 `after_seq` 时接受 `Last-Event-ID` 请求头作为等价游标（取值为现有事件 `seq`；查询参数优先），返回与 `after_seq` 相同的 `{events, count, latest_seq, after_seq}` 且沿用既有敏感度/可见性裁剪与 `seq` 单调语义；`GET /hub/v1/notifications?since_seq=&session_id=` 接受 `since_seq`/`after_seq` 查询或 `Last-Event-ID` 请求头（顺序一致）；WS `subscription.pull{since_seq}` 接受可选别名 `after_seq`，继续使用现有 `seq` 游标；不新增事件类型或 SSE 通道，不改事件语义/裁剪
+`GET /hub/v1/events?after_seq&limit` 在未提供 `after_seq` 时接受 `Last-Event-ID` 请求头作为等价游标（取值为现有事件 `seq`；查询参数优先），返回与 `after_seq` 相同的 `{events, count, latest_seq, after_seq}` 且沿用既有敏感度/可见性裁剪与 `seq` 单调语义；`GET /hub/v1/notifications?since_seq=&session_id=` 接受 `since_seq`/`after_seq` 查询或 `Last-Event-ID` 请求头（顺序一致），但仅读取调用者当前存活 WS 会话的拉取队列（无存活会话 → 404 `ERR_CN_NOT_FOUND`，不返回全局事件历史）；WS `subscription.pull{since_seq}` 接受可选别名 `after_seq`，游标为本会话拉取队列序号（非全局事件序号，新会话为空），全局事件流用 `GET /hub/v1/events`；不新增事件类型或 SSE 通道，不改事件语义/裁剪
 
-- 失败语义：非整数游标（`after_seq`/`Last-Event-ID`/`since_seq`）→ 400 `ERR_CN_UNSUPPORTED_TYPE`；`after_seq<0` 按现有语义截为 0；未认证 401 `ERR_CN_AUTH_INVALID`；旧客户端不传 `Last-Event-ID`/`after_seq` 行为不变
+- 失败语义：非整数游标（`after_seq`/`Last-Event-ID`/`since_seq`）→ 400 `ERR_CN_UNSUPPORTED_TYPE`；`after_seq<0` 按现有语义截为 0；未认证 401 `ERR_CN_AUTH_INVALID`；`notifications` 无调用者存活 WS 会话 → 404 `ERR_CN_NOT_FOUND`（`session not found`）；旧客户端不传 `Last-Event-ID`/`after_seq` 行为不变
 
 调用方式（摘要）：
 
-- 轮询：`GET /hub/v1/events?after_seq=<seq>&limit=<n>`；不传 `after_seq` 时可带 `Last-Event-ID: <seq>` 请求头（查询参数优先）。
-- 通知：`GET /hub/v1/notifications?since_seq=<seq>`（或 `after_seq` / `Last-Event-ID`），与 WS `subscription.pull{since_seq}` 等价。
-- 游标为非负整数事件 `seq`，单调递增；非整数游标返回 `400 ERR_CN_UNSUPPORTED_TYPE`。
+- 轮询：`GET /hub/v1/events?after_seq=<seq>&limit=<n>`；不传 `after_seq` 时可带 `Last-Event-ID: <seq>` 请求头（查询参数优先）；返回全局事件流（可见性/敏感度裁剪，`latest_seq` 为全局事件序号）。
+- 通知：`GET /hub/v1/notifications?since_seq=<seq>&session_id=<WS session_id>`（或 `after_seq` / `Last-Event-ID`）仅读取调用者当前存活 WS 会话的拉取队列，与 WS `subscription.pull{since_seq}` 等价；无存活会话返回 `404 ERR_CN_NOT_FOUND`（`session not found`）。纯 REST 客户端（无 WS 会话）请用 `GET /hub/v1/events` 获取事件流，状态用 `GET /hub/v1/tasks[/{id}]` 与 `GET /hub/v1/approvals[/{id}]`，详见 §4.2。
+- WS `subscription.pull{since_seq}`：返回本会话拉取队列（会话内序号从 1 起，新会话为空），不是全局事件历史；与 `GET /hub/v1/events` 的游标空间不同，详见 §4.2。
+- 全局事件流游标为非负整数事件 `seq`，单调递增；非整数游标返回 `400 ERR_CN_UNSUPPORTED_TYPE`。
 
 ## 7. capabilities 目录用法（`/hub/v1/capabilities`，按身份裁剪）
 
@@ -259,6 +290,7 @@ REST 所有响应头 `X-Correlation-Id` 与现有 `X-Trace-Id`/`traceparent` tra
 - 写操作默认审批、不可逆双人（2 名互异非请求人）、无自审批豁免、拒绝必填理由、审批不可由模型/agent 代签；审批运维增强不放宽这些规则（DEC-101）。
 - 审批人的身份由 IdP 令牌重建；审批人必须属于 `approvers.allowed` 或对应 IdP 角色（生产），或命中 `approvers.levels` 对应审批记录上下文（部门/域/工具/风险，R-05）的多级规则，且不能是请求人本人；模型/agent 不得代签；可选 `approval.sla_ms`/`remind_before_ms` 不改写默认 `approvers.approval_ttl_ms` 行为。
 - 默认按敏感度与权限裁剪；跨部门明细访问走 break-glass（审批 + 时限 + 全审计，MS-05 定义接口）。
+- 审批票据安全：`ticket` 与 `out_of_band_url` 是带外审批凭据，客户端不得写入日志、审计、指标、文档、代码仓库或聊天回复；持有票据仍须携带本人 IdP 令牌并通过审批人资格、非请求人与 `args_digest` 绑定校验（见 §4.2）。
 
 ## 10. 公开安全红线
 
@@ -287,6 +319,7 @@ REST 所有响应头 `X-Correlation-Id` 与现有 `X-Trace-Id`/`traceparent` tra
 | CTR-N-14 | 公开发现索引与接入指路（G1/G2/G4/G6，R-13 增量，DEC-117） |
 | CTR-N-15 | REST 任务输入续接（R-15，DEC-118） |
 | CTR-N-16 | 鉴权拒绝审计（R-14，DEC-118） |
+| CTR-N-17 | REST 请求体 schema 与补充口径（cut11，DEC-119） |
 
 ## 12. 最小可复制示例
 

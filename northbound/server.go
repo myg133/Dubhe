@@ -965,7 +965,25 @@ func (s *Server) handleListTasksREST(w http.ResponseWriter, r *http.Request) {
 		s.writeHubError(w, herr)
 		return
 	}
-	list, herr := s.backend.ListTasks(r.Context(), ident, hub.TaskFilter{Status: r.URL.Query().Get("status")})
+	q := r.URL.Query()
+	filter := hub.TaskFilter{Status: q.Get("status")}
+	if v := strings.TrimSpace(q.Get("limit")); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			s.writeHubError(w, hub.NewError(hub.CodeUnsupportedType, "invalid limit"))
+			return
+		}
+		filter.Limit = n
+	}
+	if v := strings.TrimSpace(q.Get("offset")); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			s.writeHubError(w, hub.NewError(hub.CodeUnsupportedType, "invalid offset"))
+			return
+		}
+		filter.Offset = n
+	}
+	list, herr := s.backend.ListTasks(r.Context(), ident, filter)
 	if herr != nil {
 		s.writeHubError(w, herr)
 		return

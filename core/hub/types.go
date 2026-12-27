@@ -195,6 +195,7 @@ type EstopResult struct {
 type TaskFilter struct {
 	Status string
 	Limit  int
+	Offset int
 }
 
 type ResolveUnknownRequest struct {
