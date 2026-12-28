@@ -371,7 +371,7 @@ async function run() {
   assert.ok(bConnectedText.includes("最近心跳"), "hub-b peer row should show heartbeat column");
 
   await click(".nav-link[data-route='map']");
-  await waitFor("document.querySelector(\"[data-map-node='bridge:hub-a']\") && document.querySelector(\"[data-map-node='bridge:hub-a']\").innerText.includes('已连接')", 15000, "map bridge node connected");
+  await waitFor("(() => { const el = document.querySelector('#map-topology .topo-node[data-node-type=\"bridge\"][data-node-id=\"hub-a\"]') || document.querySelector(\"[data-map-node='bridge:hub-a']\"); return Boolean(el) && ((el.innerText || el.textContent || '').includes('已连接')); })()", 15000, "map bridge node connected");
   await shot("08-b-map-bridge-node.png");
   mark("大屏星桥节点由对端状态驱动", "bridge:hub-a 已连接");
 

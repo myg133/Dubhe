@@ -145,6 +145,9 @@
       quarantine: { peerId: "", mode: "quarantine", reason: "", confirm: false },
       joinReason: {}, joinError: {}, joinBusy: {}
     },
+    topology: { sessions: [], total: 0 },
+    mapView: { zoom: 1, panX: 0, panY: 0 },
+    mapPulse: { queue: [], active: null, timer: null, replayTimer: null, lastStart: 0, lastLiveAt: 0, replayIdx: 0, seenSeq: 0, seenInit: false },
     modal: null,
     lastActionMessage: ""
   };
@@ -169,6 +172,25 @@
         } else {
           el.setAttribute(k, String(v));
         }
+      }
+    }
+    for (const c of children.flat(Infinity)) {
+      if (c === null || c === undefined || c === false) continue;
+      el.appendChild(c instanceof Node ? c : document.createTextNode(String(c)));
+    }
+    return el;
+  }
+
+  const SVG_NS = "http://www.w3.org/2000/svg";
+
+  function svgEl(tag, attrs, ...children) {
+    const el = document.createElementNS(SVG_NS, tag);
+    if (attrs) {
+      for (const [k, v] of Object.entries(attrs)) {
+        if (v === null || v === undefined || v === false) continue;
+        if (k === "text") el.textContent = String(v);
+        else if (k.startsWith("on") && typeof v === "function") el.addEventListener(k.slice(2).toLowerCase(), v);
+        else el.setAttribute(k, String(v));
       }
     }
     for (const c of children.flat(Infinity)) {
@@ -603,6 +625,10 @@
   }
 
   function resetDataState() {
+    stopMapAnimation();
+    state.topology = { sessions: [], total: 0 };
+    state.mapView = { zoom: 1, panX: 0, panY: 0 };
+    state.mapPulse = { queue: [], active: null, timer: null, replayTimer: null, lastStart: 0, lastLiveAt: 0, replayIdx: 0, seenSeq: 0, seenInit: false };
     state.events = [];
     state.latestSeq = 0;
     state.pipeline = {};
@@ -840,6 +866,7 @@
   }
 
   function stopTimers() {
+    stopMapAnimation();
     if (state.pollTimer) { window.clearInterval(state.pollTimer); state.pollTimer = null; }
     if (state.tickTimer) { window.clearInterval(state.tickTimer); state.tickTimer = null; }
     if (state.refreshSoonTimer) { window.clearTimeout(state.refreshSoonTimer); state.refreshSoonTimer = null; }
@@ -951,7 +978,8 @@
         takeover: "/hub/v1/takeover",
         receipts: "/hub/v1/receipts?limit=150",
         registry: "/hub/v1/registry",
-        bridgeOverview: "/hub/v1/bridge-admin/overview"
+        bridgeOverview: "/hub/v1/bridge-admin/overview",
+        topology: "/hub/v1/topology"
       };
       const keys = Object.keys(paths);
       const results = await Promise.allSettled(keys.map((k) => api(paths[k])));
@@ -961,6 +989,7 @@
         const res = results[i];
         if (res.status !== "fulfilled") {
           if (res.reason && res.reason.status === 401) return;
+          if ((key === "bridgeOverview" || key === "topology") && res.reason && (res.reason.status === 404 || res.reason.code === "ERR_CN_NOT_FOUND")) continue;
           failed.push(key + "(" + ((res.reason && (res.reason.code || res.reason.status)) || "ERR") + ")");
           continue;
         }
@@ -995,6 +1024,8 @@
             can_ops: Boolean(data.can_ops),
             can_approve: Boolean(data.can_approve)
           };
+        } else if (key === "topology") {
+          state.topology = { sessions: Array.isArray(data.sessions) ? data.sessions : [], total: Number(data.total || 0) };
         }
       }
       if (!state.selectedReceiptId && state.receipts.length > 0) state.selectedReceiptId = state.receipts[0].receipt_id;
@@ -1004,6 +1035,7 @@
       }
       state.loaded = true;
       state.loadErrors = failed;
+      noteNewMapEvents();
       if (!isTyping()) renderApp();
     } finally {
       state.refreshing = false;
@@ -1144,12 +1176,18 @@
     const regs = (state.registry && state.registry.touchpoints) || [];
     const accessList = (state.registry && state.registry.touchpoint_access && state.registry.touchpoint_access.expected_touchpoints) || [];
     const byId = {};
+    const bridgeIds = new Set();
     for (const r of regs) {
-      if (!r || !r.touchpoint_id || r.kind === "bridge") continue;
+      if (r && r.touchpoint_id && r.kind === "bridge") bridgeIds.add(r.touchpoint_id);
+    }
+    const bInfo = (state.pipeline && state.pipeline.bridge) || null;
+    if (bInfo && bInfo.identity && bInfo.identity.touchpoint_id) bridgeIds.add(bInfo.identity.touchpoint_id);
+    for (const r of regs) {
+      if (!r || !r.touchpoint_id || r.kind === "bridge" || bridgeIds.has(r.touchpoint_id)) continue;
       byId[r.touchpoint_id] = { id: r.touchpoint_id, reg: r, access: null, conn: null };
     }
     for (const a of accessList) {
-      if (!a || !a.touchpoint_id) continue;
+      if (!a || !a.touchpoint_id || a.kind === "bridge" || bridgeIds.has(a.touchpoint_id)) continue;
       if (!byId[a.touchpoint_id]) byId[a.touchpoint_id] = { id: a.touchpoint_id, reg: null, access: null, conn: null };
       byId[a.touchpoint_id].access = a;
     }
@@ -1400,7 +1438,13 @@
     const map = {
       "os.unit.failed": "单元失败", "os.service.abnormal_restart": "服务异常重启", "alert.raised": "告警触发",
       "cmdb.sync": "配置同步", "governance.wakeup_limit": "唤醒配额告警", "governance.cert_expiry": "证书到期提醒",
-      "alert.resolved": "告警恢复", "ticket.updated": "工单更新"
+      "governance.receipt_anomaly": "回执异常告警", "alert.resolved": "告警恢复", "ticket.updated": "工单更新",
+      "bridge.peer.connected": "星桥已连接", "bridge.peer.disconnected": "星桥断开",
+      "bridge.peer.quarantined": "星桥对端已隔离", "bridge.peer.unquarantined": "星桥对端解除隔离",
+      "self.cert.expiring": "自检证书到期", "self.disk.recovered": "磁盘恢复", "self.disk.watermark": "磁盘水位告警",
+      "self.log.growth_anomaly": "日志增长异常", "self.log.growth_recovered": "日志增长恢复",
+      "self.port.recovered": "端口恢复", "self.port.unhealthy": "端口异常",
+      "self.process.unavailable": "自检进程缺失", "self.store.pressure": "存储压力告警", "self.store.recovered": "存储恢复"
     };
     const label = map[name] || name;
     return ev && ev.entity_id ? label + " · " + ev.entity_id : label;
@@ -1444,6 +1488,8 @@
       source: source || "hist",
       taskId,
       auditId: r.audit_id || "",
+      touchpointId: r.touchpoint_id || "",
+      eventType: ev,
       link,
       nodes,
       noise: ev === "degradation"
@@ -1519,6 +1565,7 @@
         ts: now, kind: "任务", title: "任务" + humanStatus(st) + (taken ? " · 接管中" : ""), type: "", ref: "",
         from: "任务", to, status: "",
         tone: tone || "", link: { view: "timeline", param: taskId }, taskId,
+        touchpointId: d.source_touchpoint || (taskById(taskId) ? taskById(taskId).source_touchpoint : "") || "",
         nodes: ["orchestration", node]
       };
     } else if (topic === "approvals") {
@@ -1529,6 +1576,7 @@
         from: "任务", to: "审批", status: humanStatus(st),
         tone: st === "approved" ? "ok" : st === "rejected" ? "danger" : "warn",
         link: { view: "todo", param: "approval:" + id }, taskId: d.task_id || "",
+        touchpointId: (taskById(d.task_id || "") ? taskById(d.task_id).source_touchpoint : "") || "",
         nodes: ["approval", "orchestration"]
       };
     } else if (topic === "audit") {
@@ -1537,6 +1585,7 @@
       item = {
         ts: now, kind: "态势", title: "态势更新", type: "", ref: "",
         from: "事件", to: "态势", status: "", tone: "violet",
+        mapTopic: "situation",
         link: { view: "module", param: "situation-memory" }, nodes: ["events-funnel", "situation-memory"]
       };
     }
@@ -1554,6 +1603,7 @@
       ts: Date.now(), kind: type.startsWith("approval") ? "审批" : (type.startsWith("task") ? "任务" : "通知"),
       title: label, type: "", ref: "",
       from: "星门", to: "控制台", status: (p.title || (p.status ? humanStatus(p.status) : "")), tone: "info",
+      mapTopic: "gateway",
       link, taskId: p.task_id || "", nodes: ["storage-runtime", "orchestration"]
     });
   }
@@ -1566,6 +1616,7 @@
     if (state.wsFeed.length > 60) state.wsFeed.length = 60;
     state.wsPushCount += 1;
     state.wsLastPushAt = item.ts;
+    noteMapLiveItem(item);
     if (state.token && state.route.view === "map" && !isTyping()) {
       renderApp();
       if (!item.noise) flashMapNodes(item.nodes || []);
@@ -1773,57 +1824,684 @@
     });
   }
 
+  const TOPO_W = 1010;
+  const TOPO_BASE_H = 540;
+  const TOPO_SIZES = { core: [148, 154], anchor: [152, 86], system: [172, 86], bridge: [150, 86], peer: [190, 80], gateway: [150, 86], session: [190, 78] };
+
+  function topoNodeKeyFor(type, id) {
+    return type + ":" + id;
+  }
+
+  function topoPeerKey(p, idx) {
+    return String((p && (p.peer_id || p.bridge_id || p.core_id)) || ("peer-" + idx));
+  }
+
+  function topoHealthLabel(s) {
+    if (s === "anomaly") return "异常";
+    if (s === "isolated") return "隔离";
+    if (s === "stale") return "过期";
+    return "正常";
+  }
+
+  function topoAnchorHealth(v) {
+    if (tpQuarantined(v)) return "isolated";
+    const builtin = Boolean((v.reg && v.reg.builtin) || (v.access && v.access.builtin));
+    if (!builtin && v.access && v.access.whitelisted === false) return "isolated";
+    if (!tpConnected(v)) return "anomaly";
+    return "ok";
+  }
+
+  function topoSystemHealth(sys, quarantined, anomalies, freshAnomalies) {
+    if (quarantined) return "isolated";
+    const h = String((sys && sys.health) || "").toLowerCase();
+    if (["critical", "failed", "unavailable", "error", "warning", "degraded"].includes(h)) return "anomaly";
+    if (freshAnomalies > 0) return "anomaly";
+    if (anomalies > 0) return "stale";
+    if (!sys) return "ok";
+    if (!h || h === "unknown" || h === "stale") return "stale";
+    if (sys.stale === true) return "stale";
+    return "ok";
+  }
+
+  function topoSessionType(t) {
+    const map = { web: "网页端", desktop: "桌面端", cli: "命令行", ide: "IDE", a2a: "A2A", im: "IM", other: "其他" };
+    return map[String(t || "").toLowerCase()] || (t || "会话");
+  }
+
+  function mapIsSilent() {
+    const recent = state.wsFeed.filter((it) => !it.noise && it.ts && (Date.now() - it.ts) <= 300000);
+    return Boolean(state.loaded) && recent.length === 0;
+  }
+
+  function mapLatestEvent() {
+    const list = (state.events || []).slice().sort((a, b) => Number(a.seq || 0) - Number(b.seq || 0));
+    return list.length ? list[list.length - 1] : null;
+  }
+
+  function mapPathForEvent(ev) {
+    if (!ev) return null;
+    const tp = String(ev.touchpoint_id || "");
+    if (tp === "bridge" || String(ev.source || "").indexOf("bridge") === 0) {
+      const peers = bridgePeers();
+      for (let i = 0; i < peers.length; i += 1) {
+        const p = peers[i];
+        const pk = topoPeerKey(p, i);
+        if (String(p.core_id || "") === String(ev.entity_id || "") || p.connected) {
+          return { key: "bridge:" + pk, nodes: ["peer:" + pk, "bridge:" + pk, "core"], edges: ["federal:" + pk, "trunk:bridge:" + pk] };
+        }
+      }
+    }
+    if (tp) {
+      const anchor = touchpointViews().find((x) => x.id === tp);
+      if (anchor) {
+        return { key: "anchor:" + tp, nodes: ["sys:" + tp, "anchor:" + tp, "core"], edges: ["access:" + tp, "trunk:" + tp] };
+      }
+    }
+    if (String(ev.source || "") === "northbound") return mapPathForGateway();
+    return null;
+  }
+
+  function mapPathForGateway() {
+    const list = (state.topology && state.topology.sessions) || [];
+    const own = state.sessionId ? String(state.sessionId).slice(0, 10) : "";
+    const pick = list.find((s) => s && s.ref === own) || list[0] || null;
+    if (pick) return { key: "gateway", nodes: ["sess:" + pick.ref, "gateway", "core"], edges: ["north:" + pick.ref, "trunk:gateway"] };
+    return { key: "gateway", nodes: ["gateway", "core"], edges: ["trunk:gateway"] };
+  }
+
+  function mapPathForItem(item) {
+    if (!item) return null;
+    const tp = String(item.touchpointId || "");
+    if (tp) {
+      const p = mapPathForEvent({ touchpoint_id: tp, source: item.eventType || "", entity_id: item.entityId || "" });
+      if (p) return p;
+    }
+    if (item.taskId) {
+      const t = taskById(item.taskId);
+      if (t && t.source_touchpoint) {
+        const p = mapPathForEvent({ touchpoint_id: t.source_touchpoint });
+        if (p) return p;
+      }
+    }
+    if (item.mapTopic === "gateway" || item.from === "星门") return mapPathForGateway();
+    const ev = mapLatestEvent();
+    if (ev) {
+      const p = mapPathForEvent(ev);
+      if (p) return p;
+    }
+    return null;
+  }
+
+  function mapCorePath() {
+    return { key: "core", nodes: ["core"], edges: [] };
+  }
+
+  function enqueueMapPulse(path, source) {
+    if (state.route.view !== "map") return;
+    const p = path || mapCorePath();
+    p.source = source || "live";
+    if (p.source === "live") state.mapPulse.lastLiveAt = Date.now();
+    const q = state.mapPulse.queue;
+    const idx = q.findIndex((x) => x.key === p.key);
+    if (idx >= 0) q.splice(idx, 1);
+    q.push(p);
+    if (q.length > 6) q.splice(0, q.length - 6);
+    if (!state.mapPulse.timer) scheduleMapPulseNext(0);
+  }
+
+  function scheduleMapPulseNext(delay) {
+    if (state.mapPulse.timer) return;
+    state.mapPulse.timer = window.setTimeout(() => {
+      state.mapPulse.timer = null;
+      startNextMapPulse();
+    }, Math.max(0, delay || 0));
+  }
+
+  function startNextMapPulse() {
+    if (state.route.view !== "map") {
+      state.mapPulse.queue = [];
+      state.mapPulse.active = null;
+      return;
+    }
+    const next = state.mapPulse.queue.shift();
+    if (!next) return;
+    const now = Date.now();
+    const gap = now - state.mapPulse.lastStart;
+    if (gap < 280) {
+      state.mapPulse.queue.unshift(next);
+      scheduleMapPulseNext(280 - gap);
+      return;
+    }
+    state.mapPulse.lastStart = now;
+    state.mapPulse.active = { key: next.key, nodes: next.nodes || [], edges: next.edges || [], source: next.source || "live" };
+    applyMapPulseDom();
+    state.mapPulse.timer = window.setTimeout(() => {
+      state.mapPulse.timer = null;
+      state.mapPulse.active = null;
+      applyMapPulseDom();
+      if (state.mapPulse.queue.length) scheduleMapPulseNext(120);
+    }, 1250);
+  }
+
+  function applyMapPulseDom() {
+    const active = state.mapPulse.active;
+    const edges = new Set((active && active.edges) || []);
+    const nodes = new Set((active && active.nodes) || []);
+    document.querySelectorAll("#map-topology [data-edge-key]").forEach((el) => {
+      const key = el.getAttribute("data-edge-key") || "";
+      el.classList.toggle("flowing", edges.has(key));
+    });
+    document.querySelectorAll("#map-topology [data-node-key]").forEach((el) => {
+      const key = el.getAttribute("data-node-key") || "";
+      el.classList.toggle("flowing", nodes.has(key));
+    });
+    const status = $("map-flow-status");
+    if (status) {
+      if (active) {
+        status.textContent = active.source === "replay" ? "回放驱动" : "实时驱动";
+        status.setAttribute("data-source", active.source || "live");
+        status.setAttribute("data-active", "true");
+      } else {
+        status.textContent = mapIsSilent() ? "静默回放待触发" : "等待事件";
+        status.setAttribute("data-active", "false");
+      }
+    }
+  }
+
+  function noteMapLiveItem(item) {
+    if (!item || item.noise) return;
+    state.mapPulse.lastLiveAt = Date.now();
+    if (state.route.view !== "map") return;
+    const path = mapPathForItem(item);
+    if (path) enqueueMapPulse(path, "live");
+  }
+
+  function noteNewMapEvents() {
+    const list = (state.events || []).slice().sort((a, b) => Number(a.seq || 0) - Number(b.seq || 0));
+    const latest = list.length ? Number(list[list.length - 1].seq || 0) : 0;
+    if (!state.mapPulse.seenInit) {
+      state.mapPulse.seenSeq = latest;
+      state.mapPulse.seenInit = true;
+      return;
+    }
+    if (latest > state.mapPulse.seenSeq) {
+      const fresh = list.filter((ev) => Number(ev.seq || 0) > state.mapPulse.seenSeq).slice(-8);
+      state.mapPulse.seenSeq = latest;
+      for (const ev of fresh) {
+        const p = mapPathForEvent(ev);
+        if (p) enqueueMapPulse(p, "live");
+      }
+    }
+  }
+
+  function mapReplayCandidates() {
+    const evs = (state.events || []).slice().sort((a, b) => Number(b.seq || 0) - Number(a.seq || 0)).slice(0, 5);
+    const list = [];
+    for (const ev of evs) {
+      const path = mapPathForEvent(ev);
+      if (path) list.push(path);
+    }
+    if (!list.length) {
+      const recs = (state.audit.records || []).filter((r) => r.event_type !== "degradation").slice().sort((a, b) => Number(b.seq || 0) - Number(a.seq || 0)).slice(0, 4);
+      for (const r of recs) {
+        const p = mapPathForItem({ touchpointId: r.touchpoint_id || "", taskId: r.task_id || "", mapTopic: r.event_type === "auth" ? "gateway" : "" });
+        if (p) list.push(p);
+      }
+    }
+    return list;
+  }
+
+  function startMapReplay() {
+    if (state.route.view !== "map") return;
+    if (state.mapPulse.replayTimer) return;
+    state.mapPulse.replayTimer = window.setInterval(() => {
+      if (state.route.view !== "map" || document.hidden) return;
+      if (!state.loaded || state.mapPulse.active || state.mapPulse.queue.length) return;
+      if (!mapIsSilent()) return;
+      if (Date.now() - (state.mapPulse.lastLiveAt || 0) < 1800) return;
+      const cands = mapReplayCandidates();
+      if (!cands.length) {
+        enqueueMapPulse(mapCorePath(), "replay");
+        return;
+      }
+      state.mapPulse.replayIdx = (state.mapPulse.replayIdx + 1) % cands.length;
+      enqueueMapPulse(cands[state.mapPulse.replayIdx], "replay");
+    }, 1650);
+    window.setTimeout(() => {
+      if (state.route.view !== "map" || !state.loaded) return;
+      if (!mapIsSilent()) return;
+      const cands = mapReplayCandidates();
+      const pick = cands.length ? cands[state.mapPulse.replayIdx % cands.length] : mapCorePath();
+      enqueueMapPulse(pick, "replay");
+    }, 420);
+  }
+
+  function stopMapAnimation() {
+    if (state.mapPulse.replayTimer) {
+      window.clearInterval(state.mapPulse.replayTimer);
+      state.mapPulse.replayTimer = null;
+    }
+    if (state.mapPulse.timer) {
+      window.clearTimeout(state.mapPulse.timer);
+      state.mapPulse.timer = null;
+    }
+    state.mapPulse.queue = [];
+    state.mapPulse.active = null;
+  }
+
+  function buildMapTopology() {
+    const sit = state.situationDetail || {};
+    const systems = sit.systems || [];
+    const entities = sit.entities || [];
+    const anomalies = sit.anomalies || [];
+    const anomalyCounts = sit.anomaly_counts || {};
+    const ownership = sit.ownership || {};
+    const anchors = touchpointViews();
+    const bridge = bridgeInfo();
+    const peers = bridge ? bridgePeers().slice(0, 2) : [];
+    const sessionsAll = (state.topology && Array.isArray(state.topology.sessions)) ? state.topology.sessions : [];
+    const ownRef = state.sessionId ? String(state.sessionId).slice(0, 10) : "";
+    const sessions = sessionsAll.slice().sort((a, b) => {
+      const ao = a && a.ref === ownRef ? 1 : 0;
+      const bo = b && b.ref === ownRef ? 1 : 0;
+      if (ao !== bo) return bo - ao;
+      return Number((b && b.last_seen_ms) || 0) - Number((a && a.last_seen_ms) || 0);
+    });
+    const shownSessions = sessions.slice(0, 3);
+    const sessionTotal = Number((state.topology && state.topology.total) || sessions.length || 0);
+    const leftN = Math.max(anchors.length, 1);
+    const extraH = Math.max((leftN - 2) * 105, (shownSessions.length - 1) * 76, (peers.length - 1) * 100, 0);
+    const H = TOPO_BASE_H + extraH;
+    const topPad = 104;
+    const bottomPad = 78;
+    const anchorYs = anchors.map((_, i) => anchors.length <= 1 ? H / 2 : topPad + ((H - topPad - bottomPad) * i) / (anchors.length - 1));
+    const bridgeYs = peers.map((_, i) => peers.length <= 1 ? 152 : topPad + 26 + i * 104);
+    const gatewayY = peers.length ? H - 142 : H / 2;
+    const sessionYs = shownSessions.map((_, i) => {
+      if (shownSessions.length <= 1) return gatewayY;
+      const span = Math.min(152, 62 * (shownSessions.length - 1));
+      return gatewayY - span / 2 + (span * i) / (shownSessions.length - 1);
+    });
+    const sysToAnchor = {};
+    for (const v of anchors) {
+      const sources = (v.reg && Array.isArray(v.reg.event_sources)) ? v.reg.event_sources : [];
+      for (const s of systems) {
+        if (!s) continue;
+        const sid = String(s.system_id || "");
+        if (!sid) continue;
+        if (String(s.touchpoint_id || "") === v.id || sid === v.id || sources.includes(sid) || (v.reg && v.reg.kind === "self" && sid.indexOf("self-") === 0)) sysToAnchor[sid] = v.id;
+      }
+    }
+    const anchorAnomalies = {};
+    for (const v of anchors) {
+      const sources = new Set((v.reg && Array.isArray(v.reg.event_sources)) ? v.reg.event_sources : []);
+      let count = 0;
+      let fresh = 0;
+      for (const a of anomalies) {
+        if (!a || a.active === false || a.status === "resolved" || a.status === "closed") continue;
+        const src = String(a.source || "");
+        const ref = String(a.entity_ref || "");
+        let hit = src === v.id || ref === v.id || sources.has(src);
+        if (!hit) {
+          const ent = entities.find((e) => e && String(e.entity_id || "") === ref);
+          if (ent && sysToAnchor[String(ent.system_id || "")] === v.id) hit = true;
+        }
+        if (hit) {
+          count += 1;
+          if (a.stale !== true) fresh += 1;
+        }
+      }
+      if (!anomalies.length) {
+        for (const [k, n] of Object.entries(anomalyCounts)) {
+          if (k === v.id || sources.has(k)) count += Number(n || 0);
+        }
+      }
+      anchorAnomalies[v.id] = { total: count, fresh: fresh };
+    }
+    const countEntities = (anchorId) => entities.filter((e) => e && sysToAnchor[String(e.system_id || "")] === anchorId).length;
+    const nodes = [];
+    const edges = [];
+    const chain = state.audit.chain || {};
+    const chainValid = chain.valid !== false;
+    const pipeline = state.pipeline || {};
+    const funnel = pipeline.funnel || {};
+    const govAlerts = Array.isArray(pipeline.governance_alerts) ? pipeline.governance_alerts.length : 0;
+    const pendingApprovals = (state.approvals || []).filter((a) => effectiveApprovalStatus(a) === "pending").length;
+    const pendingUnknown = pendingUnknowns().length;
+    const latestSeq = pipeline.latest_seq || state.latestSeq || 0;
+    const nonTerminal = (state.tasks || []).filter((t) => !["succeeded", "failed", "canceled", "rejected"].includes(t.status)).length;
+    const coreHealth = (!chainValid || state.estop.length > 0) ? "anomaly" : (govAlerts > 0 ? "stale" : "ok");
+    const coreY = H / 2;
+    nodes.push({
+      key: "core", type: "core", id: "core", cx: 494, cy: coreY,
+      badge: "星核", title: "星核 CORE", health: coreHealth, anomalies: 0,
+      lines: [
+        transportText(pipeline.transport_mode) + " · 漏斗 " + latestSeq + " 条",
+        "审计" + (chainValid ? "正常" : "异常") + " · " + (chain.count || (state.audit.records || []).length) + " 条",
+        "在途 " + nonTerminal + " · 待批 " + pendingApprovals + " · 待判定 " + pendingUnknown
+      ],
+      route: { view: "module", param: "events-funnel" }
+    });
+    const sysX = 94, ancX = 304, rmX = 691, farX = 901;
+    anchors.forEach((v, i) => {
+      const ay = anchorYs[i];
+      const reg = v.reg || {};
+      const access = v.access || {};
+      const conn = v.conn || {};
+      const isSelf = Boolean(reg.kind === "self" || (reg.builtin && reg.kind === "self"));
+      const toolsCount = (reg.tools || []).length || access.tools_count || 0;
+      const skillsCount = (reg.skills || []).length || access.skills_count || 0;
+      const aHealth = topoAnchorHealth(v);
+      nodes.push({
+        key: "anchor:" + v.id, type: "anchor", id: v.id, cx: ancX, cy: ay,
+        badge: "星锚", title: shortText(v.id, 16), health: aHealth, anomalies: 0,
+        lines: [
+          (isSelf ? "自锚" : "外部锚") + " · " + humanStatus(tpStatus(v)) + " · " + (conn.lag_ms !== undefined ? conn.lag_ms + "ms" : "延迟 —"),
+          "工具 " + toolsCount + " · Skill " + skillsCount + " · 信用 " + (conn.credits_remaining !== undefined ? conn.credits_remaining : "—")
+        ],
+        route: { view: "touchpoint", param: v.id }
+      });
+      const sys = systems.find((s) => s && (String(s.system_id || "") === v.id || String(s.touchpoint_id || "") === v.id)) || null;
+      const owner = (sys && (sys.owner || sys.dept_id)) || ownership[v.id] || (isSelf ? "平台内置" : (reg.owner_dept || "—"));
+      const anomInfo = anchorAnomalies[v.id] || { total: 0, fresh: 0 };
+      const anom = anomInfo.total;
+      const quarantined = aHealth === "isolated";
+      const sHealth = topoSystemHealth(sys, quarantined, anom, anomInfo.fresh);
+      const sysName = isSelf ? "自身运行时" : (sys && sys.name ? sys.name : v.id);
+      nodes.push({
+        key: "sys:" + v.id, type: "system", id: v.id, cx: sysX, cy: ay,
+        badge: "系统", title: shortText(sysName, 14), health: sHealth, anomalies: anom,
+        lines: [
+          "归属 " + shortText(String(owner || "—"), 10) + " · 状态 " + topoHealthLabel(sHealth),
+          "依赖 星锚 " + (isSelf ? "自锚" : shortText(v.id, 12)) + " · 实体 " + countEntities(v.id)
+        ],
+        route: { view: "touchpoint", param: v.id }
+      });
+      edges.push({ key: "access:" + v.id, type: isSelf ? "self" : "south", role: "access", from: "sys:" + v.id, to: "anchor:" + v.id, x1: 180, y1: ay, x2: 228, y2: ay });
+      edges.push({ key: "trunk:" + v.id, type: "south", role: "trunk", from: "anchor:" + v.id, to: "core", x1: 380, y1: ay, x2: 420, y2: coreY });
+    });
+    peers.forEach((p, i) => {
+      const pk = topoPeerKey(p, i);
+      const by = bridgeYs[i];
+      const bHealth = p.quarantined ? "isolated" : (p.enabled === false ? "stale" : (p.connected ? "ok" : "anomaly"));
+      const peerHealth = bHealth;
+      const peerSkills = p.catalog && Array.isArray(p.catalog.skills) ? p.catalog.skills.length : 0;
+      nodes.push({
+        key: "bridge:" + pk, type: "bridge", id: pk, cx: rmX, cy: by,
+        badge: "星桥", title: "本核星桥", health: bHealth, anomalies: 0,
+        lines: [
+          "对端 " + shortText(p.core_id || p.peer_id || "—", 12) + " · " + bridgePeerStateText(p),
+          "委托 出 " + (p.delegations_out || 0) + " / 入 " + (p.delegations_in || 0) + " · 过桥 " + (p.events_sent || 0)
+        ],
+        route: { view: "manage", param: "bridge" }
+      });
+      nodes.push({
+        key: "peer:" + pk, type: "peer", id: pk, cx: farX, cy: by,
+        badge: "星核 · 对端", title: shortText(p.core_id || p.peer_id || "—", 14), health: peerHealth, anomalies: 0,
+        lines: [
+          "联邦对端 · " + bridgePeerStateText(p),
+          "技能 " + peerSkills + " · 敏感度 " + (p.max_sensitivity || "—")
+        ],
+        route: { view: "manage", param: "bridge" }
+      });
+      edges.push({ key: "federal:" + pk, type: "federal", role: "federal", from: "peer:" + pk, to: "bridge:" + pk, x1: 806, y1: by, x2: 766, y2: by });
+      edges.push({ key: "trunk:bridge:" + pk, type: "bridge", role: "trunk", from: "bridge:" + pk, to: "core", x1: 616, y1: by, x2: 568, y2: coreY });
+    });
+    if (bridge && peers.length === 0) {
+      const by = 152;
+      nodes.push({
+        key: "bridge:none", type: "bridge", id: "none", cx: rmX, cy: by,
+        badge: "星桥", title: "未配置对端", health: "stale", anomalies: 0,
+        lines: ["本核星桥 · 等待对端", "委托 出 0 / 入 0"],
+        route: { view: "manage", param: "bridge" }
+      });
+      edges.push({ key: "trunk:bridge:none", type: "bridge", role: "trunk", from: "bridge:none", to: "core", x1: 616, y1: by, x2: 568, y2: coreY });
+    }
+    const gwHealth = (!state.wsConnected) ? "stale" : ((sessionTotal > 0 || shownSessions.length > 0) ? "ok" : "stale");
+    nodes.push({
+      key: "gateway", type: "gateway", id: "stargate", cx: rmX, cy: gatewayY,
+      badge: "星门", title: "星门", health: gwHealth, anomalies: 0,
+      lines: [
+        "北向入口 · 会话 " + (sessionTotal || shownSessions.length || 0),
+        "hub.v1 · REST / WSS"
+      ],
+      route: { view: "manage", param: "ops-config" }
+    });
+    edges.push({ key: "trunk:gateway", type: "gateway", role: "trunk", from: "gateway", to: "core", x1: 616, y1: gatewayY, x2: 568, y2: coreY });
+    shownSessions.forEach((s, i) => {
+      const ref = String(s.ref || "sess");
+      const sy = sessionYs[i];
+      const isOwn = ownRef && ref === ownRef;
+      nodes.push({
+        key: "sess:" + ref, type: "session", id: ref, cx: farX, cy: sy,
+        badge: "会话", title: shortText((s.subject || "会话") + (isOwn ? " · 本会话" : ""), 19), health: "ok", anomalies: 0,
+        lines: [
+          topoSessionType(s.client_type) + " · " + shortText(s.client_id || "—", 12),
+          "会话 " + ref + " · " + (isOwn ? "当前连接" : fmtWhen(s.last_seen_ms))
+        ],
+        route: null
+      });
+      edges.push({ key: "north:" + ref, type: "north", role: "north", from: "sess:" + ref, to: "gateway", x1: 806, y1: sy, x2: 766, y2: gatewayY });
+    });
+    const sysNodeByAnchor = {};
+    for (const n of nodes) if (n.type === "system") sysNodeByAnchor[n.id] = n;
+    for (const e of (sit.edges || [])) {
+      const fromA = sysToAnchor[String((e && (e.from || e.from_ref)) || "")];
+      const toA = sysToAnchor[String((e && (e.to || e.to_ref)) || "")];
+      if (!fromA || !toA || fromA === toA) continue;
+      const na = sysNodeByAnchor[fromA];
+      const nb = sysNodeByAnchor[toA];
+      if (!na || !nb) continue;
+      edges.push({ key: "dep:" + fromA + ":" + toA, type: "dependency", role: "dependency", from: "sys:" + fromA, to: "sys:" + toA, x1: 180, y1: na.cy, x2: 180, y2: nb.cy, side: true });
+    }
+    return { W: TOPO_W, H: H, nodes: nodes, edges: edges, anchorCount: anchors.length, peerCount: peers.length, sessionTotal: sessionTotal };
+  }
+
+  function topoEdgeD(e) {
+    if (e.side) {
+      const midX = 196;
+      return "M " + e.x1 + " " + e.y1 + " C " + midX + " " + e.y1 + " " + midX + " " + e.y2 + " " + e.x2 + " " + e.y2;
+    }
+    const dir = e.x2 >= e.x1 ? 1 : -1;
+    const dx = Math.max(16, Math.abs(e.x2 - e.x1) * 0.45) * dir;
+    return "M " + e.x1 + " " + e.y1 + " C " + (e.x1 + dx) + " " + e.y1 + " " + (e.x2 - dx) + " " + e.y2 + " " + e.x2 + " " + e.y2;
+  }
+
+  function topoNodeEl(n, activeNodes) {
+    const size = TOPO_SIZES[n.type] || [150, 86];
+    const w = size[0], h = size[1];
+    const x = n.cx - w / 2, y = n.cy - h / 2;
+    const attrs = {
+      class: "topo-node node-" + n.type + " health-" + n.health + (activeNodes.has(n.key) ? " flowing" : ""),
+      "data-node-key": n.key, "data-node-type": n.type, "data-node-id": n.id,
+      "data-health": n.health, "data-anomalies": String(n.anomalies || 0)
+    };
+    if (n.type === "bridge") attrs["data-map-node"] = "bridge:" + n.id;
+    else if (n.type === "anchor") attrs["data-map-node"] = "tp:" + n.id;
+    if (n.route) {
+      attrs["data-route"] = n.route.view;
+      attrs["data-param"] = n.route.param || "";
+      attrs.tabindex = "0";
+      attrs.role = "button";
+    }
+    const kids = [];
+    kids.push(svgEl("rect", { class: "topo-box", x: x, y: y, width: w, height: h, rx: 12 }));
+    const bw = 14 + n.badge.length * 10.4;
+    kids.push(svgEl("rect", { class: "topo-badge-bg", x: x + 10, y: y + 9, width: bw, height: 16, rx: 5 }));
+    kids.push(svgEl("text", { class: "topo-badge", x: x + 17, y: y + 21 }, n.badge));
+    if (n.type === "core") {
+      kids.push(svgEl("text", { class: "topo-state", x: x + w - 10, y: y + 21, "text-anchor": "end" }, "状态 " + topoHealthLabel(n.health)));
+      kids.push(svgEl("text", { class: "topo-title", x: x + 11, y: y + 45 }, n.title));
+      (n.lines || []).forEach((line, i) => {
+        kids.push(svgEl("text", { class: "topo-line", x: x + 11, y: y + 69 + i * 20 }, line));
+      });
+    } else {
+      kids.push(svgEl("text", { class: "topo-title", x: x + 11, y: y + 45 }, n.title));
+      (n.lines || []).forEach((line, i) => {
+        kids.push(svgEl("text", { class: "topo-line", x: x + 11, y: y + (h <= 80 ? 60 : 62) + i * (h <= 80 ? 13 : 15) }, line));
+      });
+    }
+    if (n.anomalies > 0) {
+      const label = "异常 " + n.anomalies;
+      const aw = 14 + label.length * 8.2;
+      const ax = x + w - aw - 8, ay = y + 8;
+      kids.push(svgEl("g", { class: "topo-anom" },
+        svgEl("rect", { class: "topo-anom-bg", x: ax, y: ay, width: aw, height: 17, rx: 8 }),
+        svgEl("text", { class: "topo-anom-t", x: ax + aw / 2, y: ay + 12, "text-anchor": "middle" }, label)
+      ));
+    }
+    return svgEl("g", attrs, kids);
+  }
+
+  function renderTopologySvg(model) {
+    const active = state.mapPulse && state.mapPulse.active;
+    const activeEdges = new Set((active && active.edges) || []);
+    const activeNodes = new Set((active && active.nodes) || []);
+    const defs = svgEl("defs", null,
+      svgEl("marker", { id: "topo-arrow", viewBox: "0 0 10 10", refX: "8", refY: "5", markerWidth: "6", markerHeight: "6", orient: "auto-start-reverse" },
+        svgEl("path", { d: "M 0 0 L 10 5 L 0 10 z", class: "topo-arrow" })
+      )
+    );
+    const edgeNodes = [];
+    for (const e of model.edges) {
+      const d = topoEdgeD(e);
+      edgeNodes.push(svgEl("path", {
+        class: "topo-edge" + (e.type === "dependency" ? " dep" : ""),
+        d: d, "data-edge-key": e.key, "data-edge-type": e.type, "data-edge-role": e.role || "",
+        "data-from": e.from || "", "data-to": e.to || "", "marker-end": "url(#topo-arrow)"
+      }));
+      edgeNodes.push(svgEl("path", {
+        class: "topo-flow flow-" + e.type + (activeEdges.has(e.key) ? " flowing" : ""),
+        d: d, "data-edge-key": e.key, "data-edge-type": e.type, "data-edge-role": e.role || ""
+      }));
+    }
+    const labels = [
+      svgEl("text", { class: "topo-col-label", x: 10, y: 44 }, "系统边界"),
+      svgEl("text", { class: "topo-col-label", x: 214, y: 44 }, "星锚"),
+      svgEl("text", { class: "topo-col-label", x: 812, y: 44 }, model.peerCount ? "星桥 / 星门" : "星门")
+    ];
+    const nodeEls = model.nodes.map((n) => topoNodeEl(n, activeNodes));
+    const svg = svgEl("svg", {
+      id: "map-topology-svg", viewBox: "0 0 " + model.W + " " + model.H,
+      role: "img", "aria-label": "星核关系拓扑", preserveAspectRatio: "xMidYMid meet"
+    }, defs, svgEl("g", { class: "topo-edges" }, edgeNodes), svgEl("g", { class: "topo-labels" }, labels), svgEl("g", { class: "topo-nodes" }, nodeEls));
+    bindMapTopology(svg, model.W, model.H);
+    return svg;
+  }
+
+  function bindMapTopology(svg, baseW, baseH) {
+    if (!svg) return;
+    let drag = null;
+    const applyView = () => {
+      const v = state.mapView;
+      const zoom = Math.max(0.75, Math.min(2.4, Number(v.zoom) || 1));
+      v.zoom = zoom;
+      const w = baseW / zoom;
+      const h = baseH / zoom;
+      const maxX = Math.max(0, baseW - w);
+      const maxY = Math.max(0, baseH - h);
+      v.panX = Math.max(0, Math.min(maxX, Number(v.panX) || 0));
+      v.panY = Math.max(0, Math.min(maxY, Number(v.panY) || 0));
+      svg.setAttribute("viewBox", v.panX.toFixed(1) + " " + v.panY.toFixed(1) + " " + w.toFixed(1) + " " + h.toFixed(1));
+      const lbl = $("map-zoom-label");
+      if (lbl) lbl.textContent = Math.round(zoom * 100) + "%";
+    };
+    svg._applyZoom = applyView;
+    svg.addEventListener("wheel", (ev) => {
+      ev.preventDefault();
+      const v = state.mapView;
+      const rect = svg.getBoundingClientRect();
+      const px = (ev.clientX - rect.left) / Math.max(1, rect.width);
+      const py = (ev.clientY - rect.top) / Math.max(1, rect.height);
+      const oldZoom = Number(v.zoom) || 1;
+      const newZoom = Math.max(0.75, Math.min(2.4, oldZoom * (ev.deltaY < 0 ? 1.15 : 0.87)));
+      const fx = (v.panX + px * (baseW / oldZoom)) / baseW;
+      const fy = (v.panY + py * (baseH / oldZoom)) / baseH;
+      v.zoom = newZoom;
+      v.panX = fx * baseW - px * (baseW / newZoom);
+      v.panY = fy * baseH - py * (baseH / newZoom);
+      applyView();
+    }, { passive: false });
+    svg.addEventListener("pointerdown", (ev) => {
+      if (ev.button !== 0) return;
+      const tgt = ev.target;
+      if (tgt && tgt.closest && tgt.closest("[data-route]")) return;
+      drag = { x: ev.clientX, y: ev.clientY, panX: Number(state.mapView.panX) || 0, panY: Number(state.mapView.panY) || 0 };
+      if (svg.setPointerCapture) svg.setPointerCapture(ev.pointerId);
+    });
+    svg.addEventListener("pointermove", (ev) => {
+      if (!drag) return;
+      const rect = svg.getBoundingClientRect();
+      const zoom = Number(state.mapView.zoom) || 1;
+      const dx = (ev.clientX - drag.x) * (baseW / Math.max(1, rect.width)) / zoom;
+      const dy = (ev.clientY - drag.y) * (baseH / Math.max(1, rect.height)) / zoom;
+      state.mapView.panX = drag.panX - dx;
+      state.mapView.panY = drag.panY - dy;
+      applyView();
+    });
+    const endDrag = () => { drag = null; };
+    svg.addEventListener("pointerup", endDrag);
+    svg.addEventListener("pointercancel", endDrag);
+    applyView();
+  }
+
+  function mapZoomStep(svg, factor) {
+    const v = state.mapView;
+    const baseW = TOPO_W;
+    const baseH = Number(svg && svg.getAttribute("data-base-h")) || TOPO_BASE_H;
+    const oldZoom = Number(v.zoom) || 1;
+    const newZoom = Math.max(0.75, Math.min(2.4, oldZoom * factor));
+    const cx = ((Number(v.panX) || 0) + (baseW / oldZoom) / 2) / baseW;
+    const cy = ((Number(v.panY) || 0) + (baseH / oldZoom) / 2) / baseH;
+    v.zoom = newZoom;
+    v.panX = cx * baseW - (baseW / newZoom) / 2;
+    v.panY = cy * baseH - (baseH / newZoom) / 2;
+    if (svg && svg._applyZoom) svg._applyZoom();
+  }
+
+  function mapLegendEl() {
+    const states = [["ok", "正常"], ["anomaly", "异常"], ["stale", "过期"], ["isolated", "隔离"]];
+    const edges = [["south", "南向关系"], ["federal", "联邦关系"], ["north", "北向关系"], ["self", "自锚关系"], ["dependency", "依赖"]];
+    return e("div", { class: "map-legend" },
+      e("div", { class: "map-legend-row" }, ...states.map(([k, text]) => e("span", { class: "map-legend-item" }, e("i", { class: "lg-dot health-" + k, "data-health": k }), e("span", null, text)))),
+      e("div", { class: "map-legend-row" }, ...edges.map(([k, text]) => e("span", { class: "map-legend-item" }, e("i", { class: "lg-line edge-" + k, "data-edge-type": k }), e("span", null, text))))
+    );
+  }
+
+  function mapDrillsEl() {
+    const defs = [
+      ["事件漏斗", "module", "events-funnel"], ["任务编排", "module", "orchestration"], ["审批", "module", "approval"],
+      ["命令回执", "module", "command-receipt"], ["对账与结果判定", "module", "reconcile-unknown"],
+      ["态势与记忆", "module", "situation-memory"], ["审计与证据", "module", "audit-evidence"], ["存储与注册表", "module", "storage-runtime"]
+    ];
+    return e("div", { class: "map-drills" }, ...defs.map(([label, view, param]) => routeButton(label, view, param, { sm: true })));
+  }
+
   function renderMap() {
     const pipeline = state.pipeline || {};
     const funnel = pipeline.funnel || {};
     const connections = pipeline.connections || [];
     const bridge = bridgeInfo();
     const bridgePeerList = bridgePeers();
-    const stats = pipeline.stats || {};
     const tasks = state.tasks || [];
-    const nonTerminal = tasks.filter((t) => !["succeeded", "failed", "canceled", "rejected"].includes(t.status));
-    const running = tasks.filter((t) => ["running", "planning", "received", "reconciling", "canceling"].includes(t.status));
-    const waitingApproval = tasks.filter((t) => t.status === "waiting_approval");
-    const waitingBudget = tasks.filter((t) => t.status === "waiting_budget");
     const pendingApprovals = (state.approvals || []).filter((a) => effectiveApprovalStatus(a) === "pending");
-    const approvedApprovals = (state.approvals || []).filter((a) => a.status === "approved");
-    const receipts = state.receipts || [];
-    const failedReceipts = receipts.filter((r) => ["failed", "denied"].includes(r.outcome) || ["denied"].includes(r.decision));
-    const verifiedReceipts = receipts.filter((r) => r.signature_valid === true || r.signature_status === "verified");
-    const reconciling = tasks.filter((t) => (t.steps || []).some((st) => st.status === "reconciling") || t.status === "reconciling" || t.taken_over || t.takeover_paused);
-    const unknownPending = pendingUnknowns().length;
-    const unknownResolved = state.unknown.filter((u) => u.status !== "pending_manual_reconciliation").length;
-    const tpViews = touchpointViews();
-    const auditRecs = state.audit.records || [];
-    const chain = state.audit.chain || {};
-    const sitDetail = state.situationDetail || {};
     const latestSeq = pipeline.latest_seq || state.latestSeq || 0;
-    const consumerCount = Object.keys(pipeline.consumers || {}).length;
     const loaded = Boolean(state.loaded);
-    const meaningfulLive = state.wsFeed.filter((it) => !it.noise);
-    const recentLive = meaningfulLive.filter((it) => it.ts && (Date.now() - it.ts) <= 300000);
-    const silent = loaded && recentLive.length === 0;
-    const sit = sitDetail || {};
-    const sitCounts = sit.counts || {};
+    const silent = mapIsSilent();
+    const tpViews = touchpointViews();
+    const sit = state.situationDetail || {};
     const sysList = sit.systems || [];
-    const sysCount = sysList.length || sitCounts.systems || 0;
-    const entCount = (sit.entities || []).length || sitCounts.entities || 0;
-    const anomCount = (sit.anomalies || []).length || sitCounts.anomalies || 0;
+    const sysCount = sysList.length || (sit.counts && sit.counts.systems) || 0;
+    const entCount = (sit.entities || []).length || (sit.counts && sit.counts.entities) || 0;
+    const anomCount = (sit.anomalies || []).length || (sit.counts && sit.counts.anomalies) || 0;
     const healthyCount = sysList.filter((x) => x && (x.health === "healthy" || x.health === "ok")).length;
-    const staleCount = sit.stale_count !== undefined ? sit.stale_count : (sitCounts.stale !== undefined ? sitCounts.stale : 0);
-    const trimmedCount = sit.trimmed_count !== undefined ? sit.trimmed_count : (sitCounts.trimmed !== undefined ? sitCounts.trimmed : 0);
+    const trimmedCount = sit.trimmed_count !== undefined ? sit.trimmed_count : ((sit.counts && sit.counts.trimmed) || 0);
     const tpConnectedCount = tpViews.filter((v) => tpConnected(v)).length;
-    const tpActiveCount = tpViews.filter((v) => tpStatus(v) === "active").length;
     const maxLag = connections.length ? Math.max(...connections.map((c) => Number(c.lag_ms || 0))) : null;
-    const backlog = pipeline.consumer_backlog !== undefined ? pipeline.consumer_backlog : (pipeline.backlog !== undefined ? pipeline.backlog : 0);
     const sortedEvents = (state.events || []).slice().sort((a, b) => (b.occurred_at_ms || b.received_at_ms || 0) - (a.occurred_at_ms || a.received_at_ms || 0));
     const latestEvent = sortedEvents[0] || null;
     const latestEventTs = latestEvent ? (latestEvent.occurred_at_ms || latestEvent.received_at_ms || 0) : 0;
-    const meaningfulAudit = (state.audit.records || []).filter((r) => r.event_type !== "degradation").slice().sort((a, b) => (b.timestamp_ms || 0) - (a.timestamp_ms || 0));
-    const latestAudit = meaningfulAudit[0] || null;
-    const latestAuditTs = latestAudit ? (latestAudit.timestamp_ms || 0) : 0;
     const dropCount = Number(funnel.dropped_no_rule_match || 0) + Number(funnel.dropped_threshold_not_met || 0) + Number(funnel.dropped_storm_suppression || 0);
-    const blockCount = Number(funnel.estop_blocked || 0) + Number(funnel.takeover_blocked || 0);
     const items = feedItems();
 
     const live = e("span", { class: "map-live" + (state.wsConnected ? (silent ? " silent" : "") : " off") },
@@ -1843,15 +2521,6 @@
         e("span", { class: "map-hpill" }, transportText(pipeline.transport_mode) + " · 信用 " + (pipeline.credit !== undefined ? pipeline.credit : "—"))
       )
     );
-
-    const flowbar = e("div", { class: "flowbar" + (state.wsConnected ? "" : " paused") + (silent ? " silent" : "") },
-      e("div", { class: "flow-track" }),
-      e("div", { class: "flow-dots" },
-        e("span", { class: "flow-dot" }), e("span", { class: "flow-dot d2" }),
-        e("span", { class: "flow-dot d3" }), e("span", { class: "flow-dot d4" })
-      ),
-      e("span", { class: "flowbar-label" }, "事件 → 星锚 → 漏斗 → 任务 → 审批 → 命令 → 回执 → 对账 → 审计")
-    );
     const silentBanner = e("div", { class: "map-silent" + (silent ? "" : " hidden") },
       e("span", { class: "map-silent-tag" }, "实时流静默中"),
       e("span", null, "最近事件 " + (latestEventTs ? fmtWhen(latestEventTs) : "—") + " · 以下为静默快照与回放")
@@ -1864,116 +2533,36 @@
     const snapshotStrip = e("div", { class: "map-snapshot", id: "map-snapshot" },
       snapCard("态势快照", loaded ? String(sysCount) + " 系统 · " + entCount + " 实体" : "加载中…", loaded ? "健康 " + healthyCount + "/" + sysCount + " · 异常 " + anomCount + " · 裁剪 " + trimmedCount : "", () => go("module", "situation-memory")),
       snapCard("星锚连接", loaded ? tpConnectedCount + "/" + tpViews.length + " 在线" : "加载中…", loaded ? "延迟 " + (maxLag !== null ? maxLag + "ms" : "—") + " · 信用 " + (pipeline.credit !== undefined ? pipeline.credit : "—") : "", () => { if (tpViews.length) go("touchpoint", tpViews[0].id); }),
-      snapCard("星桥连接", loaded ? (bridge ? (bridge.connected_peers || 0) + "/" + bridgePeerList.length + " 已连接" : "未启用") : "加载中…", loaded ? (bridge ? ("对端 " + (bridgePeerList.map((x) => x.core_id || x.peer_id).join("、") || "未配置") + " · 隔离 " + ((bridge.quarantined_peers || []).length)) : "未配置星桥") : "", () => go("manage", "ops-config")),
+      snapCard("星桥连接", loaded ? (bridge ? (bridge.connected_peers || 0) + "/" + bridgePeerList.length + " 已连接" : "未启用") : "加载中…", loaded ? (bridge ? ("对端 " + (bridgePeerList.map((x) => x.core_id || x.peer_id).join("、") || "未配置") + " · 隔离 " + ((bridge.quarantined_peers || []).length)) : "未配置星桥") : "", () => go("manage", "bridge")),
       snapCard("漏斗状态", loaded ? latestSeq + " 条事件" : "加载中…", loaded ? "L1 " + (funnel.l1_passed || 0) + "/" + (funnel.l1_entered || 0) + " · 触发 " + (funnel.triggered || 0) + " · 丢弃 " + dropCount : "", () => go("module", "events-funnel")),
       snapCard("最近事件回放", loaded ? (latestEventTs ? fmtWhen(latestEventTs) : "暂无事件") : "加载中…", loaded ? (latestEvent ? eventHuman(latestEvent) : "暂无事件") + " · 回放 " + items.length + " 条 · 最近事件 ↓" : "", () => { const t = $("map-feed-table"); if (t) t.scrollIntoView({ behavior: "smooth", block: "start" }); })
     );
-
-    const sourceMap = {};
-    for (const v of tpViews) {
-      const sources = (v.reg && Array.isArray(v.reg.event_sources)) ? v.reg.event_sources : [];
-      for (const s of sources) {
-        if (!sourceMap[s]) sourceMap[s] = { source: s, tpId: v.id };
-      }
-    }
-    if (!Object.keys(sourceMap).length) sourceMap["northbound"] = { source: "northbound", tpId: tpViews.length ? tpViews[0].id : "" };
-    const sysNodes = Object.values(sourceMap).map((item) => e("button", {
-      type: "button", class: "map-node sys", dataset: { mapNode: "sys:" + item.source, route: item.tpId ? "touchpoint" : "module", param: item.tpId || "events-funnel" },
-      title: "事件源 " + item.source
-    },
-      e("div", { class: "mn-k" }, "事件源", e("span", { class: "map-chip ok" }, "在线")),
-      e("div", { class: "mn-title" }, item.source),
-      e("div", { class: "mn-val" }, latestSeq, e("small", null, "条事件")),
-      e("div", { class: "mn-line" }, item.tpId || "northbound")
-    ));
-
-    const tpNodes = tpViews.length ? tpViews.map((v) => {
-      const st = tpStatus(v);
-      const conn = v.conn || {};
-      const reg = v.reg || {};
-      const access = v.access || {};
-      const tools = reg.tools || [];
-      const skills = reg.skills || [];
-      const typeText = tpKindText(v);
-      return e("button", {
-        type: "button", class: "map-node tp", dataset: { mapNode: "tp:" + v.id, route: "touchpoint", param: v.id },
-        title: "星锚 " + v.id + " · " + typeText
-      },
-        e("div", { class: "mn-k" }, "星锚", e("span", { class: "map-chip" }, typeText), e("span", { class: "map-chip " + (tpConnected(v) ? "ok" : "warn") }, humanStatus(st))),
-        e("div", { class: "mn-title" }, v.id),
-        e("div", { class: "mn-val" }, tools.length || access.tools_count || 0, e("small", null, "工具")),
-        e("div", { class: "mn-line" }, (skills.length || access.skills_count || 0) + " skill · " + (reg.event_sources || []).length + " 事件源"),
-        e("div", { class: "mn-line" }, "延迟 " + (conn.lag_ms !== undefined ? conn.lag_ms + "ms" : "—") + " · 信用 " + (conn.credits_remaining !== undefined ? conn.credits_remaining : "—"))
-      );
-    }) : [e("div", { class: "card" }, emptyBox("等待星锚接入"))];
-
-    const bridgeNodes = !bridge ? [e("div", { class: "map-node sat", title: "星桥未启用" },
-      e("div", { class: "mn-k" }, "星桥", e("span", { class: "map-chip" }, "未启用")),
-      e("div", { class: "mn-title" }, "未配置"),
-      e("div", { class: "mn-line" }, "bridge.enabled=false")
-    )] : (bridgePeerList.length ? bridgePeerList.map((p) => e("button", {
-      type: "button", class: "map-node sat", dataset: { mapNode: "bridge:" + (p.peer_id || "") }, onClick: () => go("manage", "bridge"),
-      title: "星桥 " + (p.core_id || p.peer_id) + " · " + bridgePeerStateText(p)
-    },
-      e("div", { class: "mn-k" }, "星桥", e("span", { class: "map-chip" }, "对端"), e("span", { class: "map-chip " + bridgeStateTone(p) }, bridgePeerStateText(p))),
-      e("div", { class: "mn-title" }, p.core_id || p.peer_id || "—"),
-      e("div", { class: "mn-val" }, p.inbox_count || 0, e("small", null, "过桥事件")),
-      e("div", { class: "mn-line" }, "委托 出 " + (p.delegations_out || 0) + " · 入 " + (p.delegations_in || 0)),
-      e("div", { class: "mn-line" }, p.last_error ? "最近错误 " + shortText(p.last_error, 28) : "敏感度 " + (p.max_sensitivity || "—") + " · 部门 " + ((p.allowed_depts || []).join("、") || "—"))
-    )) : [e("button", { type: "button", class: "map-node sat", dataset: { mapNode: "bridge:local" }, onClick: () => go("manage", "bridge"), title: "星桥本核" },
-      e("div", { class: "mn-k" }, "星桥", e("span", { class: "map-chip warn" }, "未配置对端")),
-      e("div", { class: "mn-title" }, bridge.bridge_id || "—"),
-      e("div", { class: "mn-line" }, "本核桥身份 · 等待 peers 配置")
-    )]);
-
-    const chainDefs = [
-      { id: "events-funnel", k: "事件", title: "事件漏斗", val: latestSeq, unit: "条", line: "L1 " + (funnel.l1_passed || 0) + "/" + (funnel.l1_entered || 0) + " · 积压 " + (pipeline.consumer_backlog || 0) },
-      { id: "orchestration", k: "编排", title: "任务编排", val: nonTerminal.length, unit: "在途", line: "待审批 " + pendingApprovals.length + " · 预算暂停 " + waitingBudget.length },
-      { id: "approval", k: "审批", title: "审批", val: pendingApprovals.length, unit: "待批", line: "已批准 " + approvedApprovals.length },
-      { id: "command-receipt", k: "回执", title: "命令回执", val: verifiedReceipts.length + "/" + receipts.length, unit: "验签", line: "失败 " + failedReceipts.length + " · 幂等 " + receipts.filter((r) => r.idempotency_hit).length },
-      { id: "reconcile-unknown", k: "对账", title: "对账", val: unknownPending, unit: "待判定", line: "对账/接管 " + reconciling.length + " · 已判定 " + unknownResolved }
-    ];
-    const chainNodes = chainDefs.map((c) => e("button", {
-      type: "button", class: "map-node chain", dataset: { mapNode: c.id, route: "module", param: c.id }, title: c.title
-    },
-      e("div", { class: "mn-k" }, c.k),
-      e("div", { class: "mn-val" }, c.val, e("small", null, c.unit)),
-      e("div", { class: "mn-title" }, c.title),
-      e("div", { class: "mn-line" }, c.line)
-    ));
-
-    const supportNodes = [
-      e("button", { type: "button", class: "map-node sat", dataset: { mapNode: "situation-memory", route: "module", param: "situation-memory" }, title: "态势" },
-        e("div", { class: "mn-k" }, "态势", e("span", { class: "map-chip ok" }, "rev " + (sitDetail.revision || "—"))),
-        e("div", { class: "mn-val" }, (sitDetail.systems || []).length, e("small", null, "系统")),
-        e("div", { class: "mn-line" }, "实体 " + (sitDetail.entities || []).length + " · 异常 " + (sitDetail.anomalies || []).length)
+    const model = buildMapTopology();
+    const svg = renderTopologySvg(model);
+    svg.setAttribute("data-base-h", String(model.H));
+    const zoomBtn = (label, fn, title) => e("button", { type: "button", class: "map-zoom-btn", title: title || label, onClick: fn }, label);
+    const toolbar = e("div", { class: "topo-toolbar" },
+      e("div", { class: "row wrap" },
+        e("span", { class: "topo-toolbar-title" }, "关系拓扑"),
+        e("span", { class: "topo-flow-status", id: "map-flow-status", "data-active": "false" }, silent ? "静默回放待触发" : "等待事件")
       ),
-      e("button", { type: "button", class: "map-node sat", dataset: { mapNode: "storage-runtime", route: "module", param: "storage-runtime" }, title: "存储与注册表" },
-        e("div", { class: "mn-k" }, "存储", e("span", { class: "map-chip ok" }, pipeline.cold_start ? "冷启动" : "就绪")),
-        e("div", { class: "mn-val" }, connections.length, e("small", null, "连接")),
-        e("div", { class: "mn-line" }, "信用 " + (pipeline.credit !== undefined ? pipeline.credit : "—") + " · 吊销 " + (pipeline.revoked_certs || 0))
-      ),
-      e("button", { type: "button", class: "map-node sat", dataset: { mapNode: "audit-evidence", route: "module", param: "audit-evidence" }, title: "审计与证据" },
-        e("div", { class: "mn-k" }, "审计", e("span", { class: "map-chip " + (chain.valid === false ? "danger" : "ok") }, chain.valid === false ? "异常" : "正常")),
-        e("div", { class: "mn-val" }, chain.count || auditRecs.length, e("small", null, "条")),
-        e("div", { class: "mn-line" }, "回执 " + receipts.length + " · 待判定 " + unknownPending)
+      e("div", { class: "map-zoom" },
+        zoomBtn("−", () => mapZoomStep(svg, 0.85), "缩小"),
+        e("span", { class: "map-zoom-label", id: "map-zoom-label" }, Math.round((Number(state.mapView.zoom) || 1) * 100) + "%"),
+        zoomBtn("+", () => mapZoomStep(svg, 1.18), "放大"),
+        zoomBtn("复位", () => { state.mapView.zoom = 1; state.mapView.panX = 0; state.mapView.panY = 0; if (svg._applyZoom) svg._applyZoom(); }, "复位缩放")
       )
-    ];
-
-    const core = e("div", { class: "map-core" },
-      e("div", { class: "map-core-head" },
-        e("div", { class: "map-core-title" }, "星核 CORE", e("small", null, "hub.v1 · " + transportText(pipeline.transport_mode)))
-      ),
-      e("div", { class: "map-chain" }, chainNodes),
-      e("div", { class: "map-support" }, supportNodes)
     );
-
-    const mapGrid = e("div", { class: "map-grid" },
-      e("div", { class: "map-col" }, e("div", { class: "map-col-title" }, "系统边界"), ...sysNodes),
-      e("div", { class: "map-col" }, e("div", { class: "map-col-title" }, "星锚"), ...tpNodes),
-      e("div", { class: "map-col" }, e("div", { class: "map-col-title" }, "星桥"), ...bridgeNodes),
-      core
+    const topologyWrap = e("div", { class: "map-topology-wrap" },
+      toolbar,
+      e("div", { class: "map-topology", id: "map-topology" }, svg)
     );
+    const rail = e("aside", { class: "map-rail" },
+      snapshotStrip,
+      mapLegendEl(),
+      mapDrillsEl()
+    );
+    const stage = e("div", { class: "map-stage" }, topologyWrap, rail);
 
     const feedRows = items.length ? items.map((it) => {
       const srcKind = it.source === "ws" ? "ws" : (it.source === "event" ? "event" : "hist");
@@ -2011,7 +2600,10 @@
       )
     );
 
-    return e("div", { class: "map-screen", dataset: { mapScreen: "1" } }, e("div", { class: "map-board" }, hud, flowbar, silentBanner, snapshotStrip, mapGrid), feedCard);
+    return e("div", { class: "map-screen", dataset: { mapScreen: "1" } },
+      e("div", { class: "map-board" }, hud, silentBanner, stage),
+      feedCard
+    );
   }
 
   function renderTodo() {
@@ -4649,6 +5241,12 @@
           "部分数据加载失败（" + state.loadErrors.slice(0, 4).join("，") + (state.loadErrors.length > 4 ? "…" : "") + "）；当前已显示静态拓扑与可用快照，请确认星门网关地址与页面同源（控制台 REST 仅支持同源）并点击刷新重试。"));
       }
       root.appendChild(renderCurrentView());
+      if (state.route.view === "map") {
+        applyMapPulseDom();
+        startMapReplay();
+      } else {
+        stopMapAnimation();
+      }
       renderModal();
       tickCountdowns();
     } catch (err) {

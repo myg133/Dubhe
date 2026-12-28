@@ -642,6 +642,11 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 			s.handlePipelineREST(w, r)
 			return
 		}
+	case "topology":
+		if len(parts) == 1 && r.Method == http.MethodGet {
+			s.handleTopologyREST(w, r)
+			return
+		}
 	case "receipts":
 		if len(parts) == 1 && r.Method == http.MethodGet {
 			s.handleReceiptsREST(w, r)
@@ -1749,6 +1754,64 @@ func (s *Server) handleListTakeoverREST(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	s.serveJSON(w, http.StatusOK, map[string]any{"takeovers": list})
+}
+
+func (s *Server) handleTopologyREST(w http.ResponseWriter, r *http.Request) {
+	ident, herr := s.authenticateHTTP(r)
+	if herr != nil {
+		s.writeHubError(w, herr)
+		return
+	}
+	type topologySession struct {
+		Ref         string   `json:"ref"`
+		Subject     string   `json:"subject"`
+		DeptID      string   `json:"dept_id"`
+		ClientID    string   `json:"client_id"`
+		ClientType  string   `json:"client_type"`
+		Roles       []string `json:"roles"`
+		CreatedAtMs int64    `json:"created_at_ms"`
+		LastSeenMs  int64    `json:"last_seen_ms"`
+		Topics      int      `json:"topics"`
+	}
+	priv := hasPrivilege(ident.Roles)
+	nowMs := s.nowMs()
+	sessions := make([]topologySession, 0, 8)
+	total := 0
+	for _, sess := range s.store.ListSessions() {
+		if sess == nil {
+			continue
+		}
+		if !priv && sess.Identity.Subject != ident.Subject {
+			continue
+		}
+		if sess.ExpiresAtMs > 0 && sess.ExpiresAtMs < nowMs {
+			continue
+		}
+		total++
+		ref := sess.ID
+		if len(ref) > 10 {
+			ref = ref[:10]
+		}
+		roles := append([]string{}, sess.Identity.Roles...)
+		topics := 0
+		for _, sub := range sess.ListSubscriptions() {
+			topics += len(sub.Topics)
+		}
+		sessions = append(sessions, topologySession{
+			Ref: ref, Subject: sess.Identity.Subject, DeptID: sess.Identity.DeptID,
+			ClientID: sess.ClientID, ClientType: sess.ClientType, Roles: roles,
+			CreatedAtMs: sess.CreatedAtMs, LastSeenMs: sess.LastSeenMs, Topics: topics,
+		})
+	}
+	for i := 1; i < len(sessions); i++ {
+		for j := i; j > 0 && sessions[j].LastSeenMs > sessions[j-1].LastSeenMs; j-- {
+			sessions[j], sessions[j-1] = sessions[j-1], sessions[j]
+		}
+	}
+	if len(sessions) > 8 {
+		sessions = sessions[:8]
+	}
+	s.serveJSON(w, http.StatusOK, map[string]any{"sessions": sessions, "total": total})
 }
 
 func (s *Server) findSessionForIdentity(ident hub.Identity, sessionID string) (*Session, bool) {
