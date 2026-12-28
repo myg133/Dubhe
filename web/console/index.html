@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Agent OS 运行控制台</title>
-<link rel="stylesheet" href="styles.css?v=20261228e">
-<script src="app.js?v=20261228e" defer></script>
+<link rel="stylesheet" href="styles.css?v=20261228h">
+<script src="app.js?v=20261228h" defer></script>
 </head>
 <body>
 <div id="toast" class="toast" hidden></div>
@@ -15,15 +15,15 @@
     <h1>Agent OS 运行控制台</h1>
     <p class="login-sub">总图大屏 · 组件与模块 · 管理与配置</p>
     <form id="login-form" autocomplete="off">
-      <label for="login-base">北向网关地址</label>
+      <label for="login-base">星门网关地址</label>
       <input id="login-base" type="text" placeholder="https://127.0.0.1:7545" spellcheck="false">
       <label for="login-token">IdP 访问令牌</label>
-      <input id="login-token" type="password" placeholder="Bearer token（仅保存在当前页面内存）" spellcheck="false">
+      <input id="login-token" type="password" placeholder="粘贴访问令牌（仅保存在当前页面内存）" spellcheck="false">
       <button id="login-btn" type="submit" class="btn primary wide">登录并协商能力</button>
     </form>
     <div id="login-error" class="alert error" hidden></div>
-    <p class="login-note">令牌仅保存在当前页面内存；数据与操作经北向 REST / WSS。</p>
-    <p class="login-links"><a href="/hub/v1/docs/hub-onboarding.md" target="_blank" rel="noopener">接入手册</a><span>·</span><a href="/.well-known/agent-card.json" target="_blank" rel="noopener">Agent Card</a></p>
+    <p class="login-note">令牌仅保存在当前页面内存；数据与操作经星门 REST / WSS。</p>
+    <p class="login-links"><a href="/hub/v1/docs/hub-onboarding.md" target="_blank" rel="noopener">星门接入手册</a><span>·</span><a href="/.well-known/agent-card.json" target="_blank" rel="noopener">Agent Card</a></p>
   </div>
 </section>
 <div id="app-view" class="shell" hidden>
@@ -48,7 +48,7 @@
       </div>
       <div class="nav-layer-sep"></div>
       <div class="nav-group-title">组件与模块 <span>L2</span></div>
-      <div class="nav-subtitle">触点</div>
+      <div class="nav-subtitle">星锚</div>
       <div class="nav-compact" id="nav-touchpoints"></div>
       <div class="nav-subtitle">模块</div>
       <div class="nav-compact" id="nav-modules"></div>
@@ -71,7 +71,7 @@
         <label class="toggle"><input id="auto-refresh" type="checkbox" checked><span>自动刷新</span></label>
         <button id="manual-refresh" type="button" class="btn sm">刷新</button>
         <div id="identity-chip" class="identity-chip"></div>
-        <button id="estop-open-btn" type="button" class="estop-btn" aria-label="打开急停控制"><span class="estop-ico">!</span><span class="estop-text"><b>急停</b><span>全局 / 域 / 触点 / 任务</span></span><span class="estop-count" id="estop-count" hidden></span></button>
+        <button id="estop-open-btn" type="button" class="estop-btn" aria-label="打开急停控制"><span class="estop-ico">!</span><span class="estop-text"><b>急停</b><span>全局 / 域 / 星锚 / 任务</span></span><span class="estop-count" id="estop-count" hidden></span></button>
         <button id="logout-btn" type="button" class="btn sm ghost danger">退出</button>
       </div>
     </header>

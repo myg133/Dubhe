@@ -410,7 +410,7 @@ async function run() {
   assert.ok(mapTxt.includes("L1 · 总图大屏") && mapTxt.includes("运行时事件流"), "map L1 header");
   assert.ok(mapTxt.includes(TPID), "map must include registered touchpoint: " + mapTxt.slice(0, 800));
   assert.ok(mapTxt.includes("系统边界") && mapTxt.includes("星核 CORE"), "map static topology must always render");
-  assert.ok(mapTxt.includes("态势快照") && mapTxt.includes("触点连接") && mapTxt.includes("漏斗状态") && mapTxt.includes("最近事件回放"), "map silent snapshot cards");
+  assert.ok(mapTxt.includes("态势快照") && mapTxt.includes("星锚连接") && mapTxt.includes("漏斗状态") && mapTxt.includes("最近事件回放"), "map silent snapshot cards");
   assert.equal(await evaluate("document.querySelectorAll('#map-snapshot .snap-card').length"), 4, "map must render 4 silent snapshot cards");
   assert.ok(mapTxt.includes("实时流静默中") && mapTxt.includes("最近事件 ↓"), "map silent-state guidance");
   assert.equal(await evaluate("location.hash"), "#/map", "default landing route must be L1 map");
@@ -495,12 +495,12 @@ async function run() {
   await clickRoute("touchpoint", TPID);
   await waitFor("document.getElementById('view-root').innerText.includes('身份、连接与租约')", 15000, "touchpoint detail");
   txt = await pageText("#view-root");
-  for (const token of [TPID, "工具契约", "Skill 清单", "急停该触点", "最近活动"]) assert.ok(txt.includes(token), "touchpoint detail missing " + token);
+  for (const token of [TPID, "工具契约", "Skill 清单", "急停该星锚", "最近活动"]) assert.ok(txt.includes(token), "touchpoint detail missing " + token);
   await shot("06-touchpoint-detail.png");
 
   await clickRoute("module", "audit-evidence");
   await waitFor("document.querySelector('[data-chain-valid=\"true\"]')", 15000, "audit chain valid");
-  await waitFor("document.getElementById('view-root').innerText.includes('break_glass_revealed')", 12000, "break-glass audit visible");
+  await waitFor("document.getElementById('view-root').innerText.includes('审批揭示')", 12000, "break-glass audit visible");
   assert.ok((await pageText("#view-root")).includes("valid=true"), "audit page must show valid=true");
   await shot("07-audit-evidence.png");
   await logout();
@@ -514,7 +514,7 @@ async function run() {
   await waitFor("document.getElementById('view-root').innerText.includes('角色矩阵')", 10000, "sec roles page");
   assert.ok((await pageText("#view-root")).includes("角色只读"), "roles page read-only banner");
   await clickRoute("manage", "ops-config");
-  await waitFor("document.getElementById('view-root').innerText.includes('触点接入')", 12000, "sec ops-config touchpoint access");
+  await waitFor("document.getElementById('view-root').innerText.includes('星锚接入')", 12000, "sec ops-config touchpoint access");
   txt = await pageText("#view-root");
   assert.ok(txt.includes("expected_touchpoints 白名单") && txt.includes(TPID), "ops-config must show whitelist and touchpoint status");
   assert.equal(await evaluate("document.querySelector('[data-action=\"open-gate\"]') === null"), true, "security_oncall must stay read-only on ops-config");
@@ -590,7 +590,7 @@ async function run() {
   await clickRoute("touchpoint", TPID);
   await waitFor("document.querySelector('[data-action=\"open-estop-touchpoint\"]')", 12000, "touchpoint estop quick entry");
   await click('[data-action="open-estop-touchpoint"]');
-  await waitFor("document.querySelector('.estop-modal') && document.querySelector('.scope-card.selected')?.innerText.includes('触点急停')", 10000, "touchpoint estop modal preselected");
+  await waitFor("document.querySelector('.estop-modal') && document.querySelector('.scope-card.selected')?.innerText.includes('星锚急停')", 10000, "touchpoint estop modal preselected");
   await fill("#estop-reason", "v2-ui touchpoint drill");
   await evaluate("document.querySelector('#estop-ack').click()");
   assert.equal(await isDisabled("#estop-confirm-phrase"), true, "local scope does not require global phrase");
@@ -615,8 +615,8 @@ async function run() {
 
   await clickRoute("module", "audit-evidence");
   await waitFor("document.querySelector('[data-chain-valid=\"true\"]')", 15000, "ops audit chain valid");
-  await waitFor("document.getElementById('audit-table-body').innerText.includes('resolved_executed')", 12000, "resolved audit visible");
-  await waitFor("document.getElementById('audit-table-body').innerText.includes('break_glass_revealed')", 12000, "break-glass audit visible");
+  await waitFor("document.getElementById('audit-table-body').innerText.includes('结果判定：已执行')", 12000, "resolved audit visible");
+  await waitFor("document.getElementById('audit-table-body').innerText.includes('审批揭示')", 12000, "break-glass audit visible");
   await shot("15-audit-chain.png");
   await logout();
 
