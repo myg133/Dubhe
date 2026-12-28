@@ -58,6 +58,9 @@ func ValidateTriggerConfig(tr config.TriggerConfig) error {
 	if err := config.ValidateIntentTemplate(tr.IntentTemplate); err != nil {
 		return fmt.Errorf("trigger %s intent_template rejected by content policy: %w", tr.TriggerID, err)
 	}
+	if tr.WakeupTotalLimit != nil && *tr.WakeupTotalLimit < 0 {
+		return fmt.Errorf("trigger %s wakeup_total_limit must be >= 0", tr.TriggerID)
+	}
 	return nil
 }
 
@@ -184,7 +187,7 @@ func (e *TriggerEngine) OnCandidate(ctx context.Context, ev *pb.Event, payload m
 			continue
 		}
 		matchedAny = true
-		if allowed, _ := e.gov.AllowWakeupLayers(tr.DeptID, ev.Source, tr.TriggerID, tr.WakeupQuotaPerMin, tr.Budget.MaxWakeups); !allowed {
+		if allowed, _ := e.gov.AllowWakeupLayers(tr.DeptID, ev.Source, tr.TriggerID, tr.WakeupQuotaPerMin, tr.EffectiveWakeupTotalLimit()); !allowed {
 			quotaExceeded = true
 			obs.Default().Counter("agentos.wakeups.blocked", map[string]string{"reason": "quota"}, 1)
 			continue

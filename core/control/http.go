@@ -1024,6 +1024,7 @@ func (s *Server) handleTriggerPolicyUpdate(w http.ResponseWriter, r *http.Reques
 		}
 	}
 	budgetProvided := false
+	wakeupLimitProvided := false
 	if len(strings.TrimSpace(string(rawBody))) > 0 {
 		var top map[string]json.RawMessage
 		if err := json.Unmarshal(rawBody, &top); err != nil {
@@ -1031,6 +1032,7 @@ func (s *Server) handleTriggerPolicyUpdate(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		_, budgetProvided = top["budget"]
+		_, wakeupLimitProvided = top["wakeup_total_limit"]
 	}
 	if tr.TriggerID == "" {
 		writeErr(w, http.StatusBadRequest, "bad_request", "trigger_id is required")
@@ -1076,6 +1078,15 @@ func (s *Server) handleTriggerPolicyUpdate(w http.ResponseWriter, r *http.Reques
 			}
 		}
 	}
+	if !wakeupLimitProvided {
+		if !budgetProvided && s.d.Triggers != nil {
+			if cur, ok := s.d.Triggers.Get(tr.TriggerID); ok && cur.WakeupTotalLimit != nil {
+				v := *cur.WakeupTotalLimit
+				tr.WakeupTotalLimit = &v
+			}
+		}
+		tr.ApplyWakeupTotalLimitDefault()
+	}
 	if tr.WakeupQuotaPerMin == 0 {
 		tr.WakeupQuotaPerMin = s.d.Cfg.Budgets.WakeupQuotaPerMin
 	}
@@ -1090,9 +1101,9 @@ func (s *Server) handleTriggerPolicyUpdate(w http.ResponseWriter, r *http.Reques
 		}
 	}
 	actor := principalFrom(r).Subject
-	baseDetail := fmt.Sprintf("trigger=%s enabled=%s local_prefilter=%s model_tier=%s max_tool_calls=%d max_wall_time_ms=%d max_tokens=%d max_cost_usd=%g max_wakeups=%d",
+	baseDetail := fmt.Sprintf("trigger=%s enabled=%s local_prefilter=%s model_tier=%s max_tool_calls=%d max_wall_time_ms=%d max_tokens=%d max_cost_usd=%g max_wakeups=%d wakeup_total_limit=%d",
 		tr.TriggerID, strconv.FormatBool(tr.Enabled), strconv.FormatBool(tr.LocalPrefilter), tr.ModelTier,
-		tr.Budget.MaxToolCalls, tr.Budget.MaxWallTimeMs, tr.Budget.MaxTokens, tr.Budget.MaxCostUsd, tr.Budget.MaxWakeups)
+		tr.Budget.MaxToolCalls, tr.Budget.MaxWallTimeMs, tr.Budget.MaxTokens, tr.Budget.MaxCostUsd, tr.Budget.MaxWakeups, tr.EffectiveWakeupTotalLimit())
 	rules := config.PolicyRulesConfig{}
 	if tr.PolicyRules != nil {
 		rules = *tr.PolicyRules

@@ -555,7 +555,7 @@ func (a *Activities) PreparePlan(ctx context.Context, in TaskWorkflowInput) (out
 		toolCtxs = append(toolCtxs, inference.ToolContext{
 			Name: tc.Name, Description: tc.Description, SideEffect: tc.SideEffect.String(),
 			Sensitivity: tc.Sensitivity, RequiredPermissions: tc.Permissions,
-			Idempotent: tc.Idempotent, Rollback: tc.Rollback, SchemaDigest: d,
+			Idempotent: tc.Idempotent, Rollback: tc.Rollback,
 		})
 	}
 	skillRef := fmt.Sprintf("%s/%s@%s#%s", ownerTP, summary.SkillId, summary.Version, summary.Digest)

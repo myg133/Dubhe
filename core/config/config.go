@@ -418,10 +418,25 @@ type TriggerConfig struct {
 	ModelTier         string             `json:"model_tier"`
 	IntentTemplate    string             `json:"intent_template"`
 	Budget            BudgetConfig       `json:"budget"`
+	WakeupTotalLimit  *int32             `json:"wakeup_total_limit,omitempty"`
 	WakeupQuotaPerMin int                `json:"wakeup_quota_per_min"`
 	PolicyVersion     string             `json:"policy_version"`
 	LocalPrefilter    bool               `json:"local_prefilter"`
 	PolicyRules       *PolicyRulesConfig `json:"policy_rules,omitempty"`
+}
+
+func (t TriggerConfig) EffectiveWakeupTotalLimit() int32 {
+	if t.WakeupTotalLimit != nil {
+		return *t.WakeupTotalLimit
+	}
+	return t.Budget.MaxWakeups
+}
+
+func (t *TriggerConfig) ApplyWakeupTotalLimitDefault() {
+	if t.WakeupTotalLimit == nil && t.Budget.MaxWakeups > 0 {
+		v := t.Budget.MaxWakeups
+		t.WakeupTotalLimit = &v
+	}
 }
 
 type Condition struct {
@@ -1035,6 +1050,7 @@ func (c *Config) ApplyDefaults() {
 		if t.Budget.MaxWakeups == 0 {
 			t.Budget.MaxWakeups = c.Budgets.Default.MaxWakeups
 		}
+		t.ApplyWakeupTotalLimitDefault()
 		if t.WakeupQuotaPerMin == 0 {
 			t.WakeupQuotaPerMin = c.Budgets.WakeupQuotaPerMin
 		}
@@ -1138,6 +1154,9 @@ func (c *Config) Validate() error {
 	for i := range c.Triggers {
 		if err := ValidateIntentTemplate(c.Triggers[i].IntentTemplate); err != nil {
 			return fmt.Errorf("config: triggers[%d].intent_template rejected by content policy: %w", i, err)
+		}
+		if c.Triggers[i].WakeupTotalLimit != nil && *c.Triggers[i].WakeupTotalLimit < 0 {
+			return fmt.Errorf("config: triggers[%d].wakeup_total_limit must be >= 0", i)
 		}
 	}
 	if err := c.ValidateSecurity(); err != nil {

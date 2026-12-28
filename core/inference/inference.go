@@ -49,7 +49,6 @@ type ToolContext struct {
 	RequiredPermissions []string
 	Idempotent          bool
 	Rollback            string
-	SchemaDigest        string
 }
 
 type StepSummary struct {
