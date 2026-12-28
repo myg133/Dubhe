@@ -135,6 +135,9 @@ func (s *Service) QueryEvents(ctx context.Context, ident Identity, afterSeq int6
 
 func (s *Service) QueryPipeline(ctx context.Context, ident Identity) (map[string]any, *HubError) {
 	out := map[string]any{}
+	if s.d.Cfg != nil && strings.TrimSpace(s.d.Cfg.CoreID) != "" {
+		out["core_id"] = strings.TrimSpace(s.d.Cfg.CoreID)
+	}
 	funnel := map[string]int64{}
 	if s.d.Funnel != nil {
 		funnel = s.d.Funnel.Snapshot()

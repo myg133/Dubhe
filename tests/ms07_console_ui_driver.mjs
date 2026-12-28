@@ -18,6 +18,7 @@ const TPID = ENV.MS07_TPID;
 const TOKENS = {
   alice: ENV.MS07_TOKEN_ALICE,
   bob: ENV.MS07_TOKEN_BOB,
+  dave: ENV.MS07_TOKEN_DAVE,
   ops: ENV.MS07_TOKEN_OPS,
   owner: ENV.MS07_TOKEN_OWNER,
   auditor: ENV.MS07_TOKEN_AUDITOR,
@@ -77,7 +78,7 @@ function killBrowser() {
   }
 }
 
-const WATCHDOG_MS = 190000;
+const WATCHDOG_MS = 290000;
 setTimeout(() => {
   console.error("[ui-e2e] FAILED: driver watchdog timeout after " + WATCHDOG_MS + "ms");
   killBrowser();
@@ -97,6 +98,7 @@ async function fetchWithTimeout(url, opts, timeoutMs) {
 
 let ws = null;
 let msgId = 0;
+let fetchStub = null;
 const pending = new Map();
 const requests = [];
 const pageErrors = [];
@@ -172,6 +174,19 @@ async function connectCDP() {
       pending.delete(msg.id);
       if (msg.error) p.reject(new Error(p.method + ": " + JSON.stringify(msg.error)));
       else p.resolve(msg.result || {});
+      return;
+    }
+    if (msg.method === "Fetch.requestPaused") {
+      const p = msg.params || {};
+      const url = p.request && p.request.url ? p.request.url : "";
+      const hit = fetchStub && fetchStub.match && url.indexOf(fetchStub.match) >= 0;
+      const body = hit ? JSON.stringify(fetchStub.body) : "";
+      const replyId = ++msgId;
+      if (hit) {
+        ws.send(JSON.stringify({ id: replyId, method: "Fetch.fulfillRequest", params: { requestId: p.requestId, responseCode: 200, responseHeaders: [{ name: "Content-Type", value: "application/json" }], body: Buffer.from(body).toString("base64") } }));
+      } else {
+        ws.send(JSON.stringify({ id: replyId, method: "Fetch.continueRequest", params: { requestId: p.requestId } }));
+      }
       return;
     }
     if (msg.method === "Network.requestWillBeSent") {
@@ -261,6 +276,11 @@ async function selectValue(selector, value) {
 async function pageText(selector) {
   const sel = selector || "body";
   return await evaluate("(() => { const el = document.querySelector(" + JSON.stringify(sel) + "); return el ? el.innerText : ''; })()");
+}
+
+async function setViewport(width, height) {
+  await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+  await sleep(320);
 }
 
 async function goto(url) {
@@ -414,8 +434,9 @@ async function run() {
   assert.equal(await evaluate("document.querySelectorAll('#map-snapshot .snap-card').length"), 5, "map must render 5 silent snapshot cards");
   assert.ok(mapTxt.includes("实时流静默中") && mapTxt.includes("最近事件 ↓"), "map silent-state guidance");
   assert.equal(await evaluate("location.hash"), "#/map", "default landing route must be L1 map");
+  await waitFor("document.getElementById('core-identity') && document.getElementById('core-identity').dataset.coreId && document.getElementById('core-identity').innerText.includes('星核')", 12000, "current core identity chip");
   await waitFor("document.querySelectorAll('#map-topology .topo-node[data-node-type=\"session\"]').length >= 1", 12000, "topology gateway session");
-  const topo = await evaluate("(() => { const q = (sel) => document.querySelectorAll(sel); const sys = Array.from(q('#map-topology .topo-node[data-node-type=\"system\"]')); const pal = { ok: 'rgb(52, 168, 119)', anomaly: 'rgb(216, 84, 84)', stale: 'rgb(208, 156, 60)', isolated: 'rgb(154, 123, 224)' }; return { svg: q('#map-topology svg').length, core: q('#map-topology .topo-node[data-node-type=\"core\"]').length, anchors: q('#map-topology .topo-node[data-node-type=\"anchor\"]').length, systems: sys.length, gateway: q('#map-topology .topo-node[data-node-type=\"gateway\"]').length, sessions: q('#map-topology .topo-node[data-node-type=\"session\"]').length, south: q('#map-topology .topo-edge[data-edge-type=\"south\"]').length, north: q('#map-topology .topo-edge[data-edge-type=\"north\"]').length, northFlow: q('#map-topology .topo-flow[data-edge-type=\"north\"]').length, legendStates: q('.map-legend [data-health]').length, sysHealthOk: sys.filter((n) => n.getAttribute('data-health') === 'ok').length, sysHealthValid: sys.every((n) => { const st = n.getAttribute('data-health'); const box = n.querySelector('.topo-box'); return Boolean(pal[st]) && box && getComputedStyle(box).stroke === pal[st] && /^\\d+$/.test(n.getAttribute('data-anomalies') || ''); }) }; })()");
+  const topo = await evaluate("(() => { const q = (sel) => document.querySelectorAll(sel); const sys = Array.from(q('#map-topology .topo-node[data-node-type=\"system\"]')); const pal = { ok: 'rgb(52, 168, 119)', anomaly: 'rgb(216, 84, 84)', stale: 'rgb(208, 156, 60)', isolated: 'rgb(154, 123, 224)' }; return { svg: q('#map-topology svg').length, core: q('#map-topology .topo-node[data-node-type=\"core\"]').length, anchors: q('#map-topology .topo-node[data-node-type=\"anchor\"]').length, systems: sys.length, gateway: q('#map-topology .topo-node[data-node-type=\"gateway\"]').length, sessions: q('#map-topology .topo-node[data-node-type=\"session\"]').length, south: q('#map-topology .topo-edge[data-edge-type=\"south\"]').length, north: q('#map-topology .topo-edge[data-edge-type=\"north\"]').length, northFlow: q('#map-topology .topo-flow[data-edge-type=\"north\"]').length, legendStates: q('.map-legend [data-health]').length, overlap: document.getElementById('map-topology') ? document.getElementById('map-topology').dataset.overlap : '', glyphNodes: q('#map-topology .topo-node .topo-glyph').length, allNodes: q('#map-topology .topo-node').length, legendGlyphs: q('.map-legend .lg-glyph[data-health]').length, sysHealthOk: sys.filter((n) => n.getAttribute('data-health') === 'ok').length, sysHealthValid: sys.every((n) => { const st = n.getAttribute('data-health'); const box = n.querySelector('.topo-box'); return Boolean(pal[st]) && box && getComputedStyle(box).stroke === pal[st] && /^\\d+$/.test(n.getAttribute('data-anomalies') || ''); }) }; })()");
   assert.ok(topo.svg === 1 && topo.core === 1, "topology svg and core node");
   assert.ok(topo.anchors >= 2 && topo.systems >= 2, "topology anchor and system nodes");
   assert.equal(topo.gateway, 1, "topology gateway node");
@@ -423,6 +444,9 @@ async function run() {
   assert.ok(topo.south >= 4, "topology southbound edges");
   assert.ok(topo.north >= 1 && topo.northFlow >= 1, "topology northbound edge and flow path");
   assert.ok(topo.legendStates === 4, "topology situation legend states");
+  assert.equal(topo.overlap, "0", "topology layout must not overlap nodes");
+  assert.ok(topo.allNodes >= 6 && topo.glyphNodes === topo.allNodes, "every topology node must carry a health shape glyph");
+  assert.equal(topo.legendGlyphs, 4, "legend must render four shape glyphs for non-color state identification");
   assert.ok(topo.sysHealthOk >= 1 && topo.sysHealthValid, "topology situation health colors");
   await waitFor("!!document.querySelector('#map-topology .topo-flow.flowing')", 8000, "topology replay flow animation");
   const anchorParam = await evaluate("(() => { const el = document.querySelector('#map-topology .topo-node[data-node-type=\"anchor\"][data-route=\"touchpoint\"]'); if (!el) return ''; const p = el.getAttribute('data-param') || ''; el.dispatchEvent(new MouseEvent('click', { bubbles: true })); return p; })()");
@@ -431,6 +455,12 @@ async function run() {
   assert.equal(await evaluate("location.hash"), "#/touchpoint/" + encodeURIComponent(anchorParam), "topology anchor drilldown route");
   await clickRoute("map", "");
   await waitFor("document.querySelector('#map-topology svg')", 10000, "map topology back after drilldown");
+  await setViewport(390, 844);
+  await sleep(350);
+  const narrow = await evaluate("(() => ({ docW: document.documentElement.scrollWidth, winW: window.innerWidth, topo: !!document.querySelector('#map-topology svg'), core: !!document.getElementById('core-identity') && !document.getElementById('core-identity').hidden }))()");
+  assert.ok(narrow.topo && narrow.core, "narrow viewport keeps topology and core identity: " + JSON.stringify(narrow));
+  assert.ok(narrow.docW <= narrow.winW + 1, "narrow viewport must not overflow horizontally: " + JSON.stringify(narrow));
+  await setViewport(1440, 1020);
   await clickRoute("module", "events-funnel");
   assert.equal(await evaluate("document.getElementById('map-home-btn').hidden"), false, "map home shortcut visible off-map");
   await waitFor("document.getElementById('view-root').innerText.includes('已按敏感度摘要裁剪')", 15000, "alice S2 event trimmed notice");
@@ -484,7 +514,12 @@ async function run() {
     return a && a.status === "approved";
   }, 15000, "S2 approval approved after break-glass");
   await auditHas((r) => r.event_type === "approval" && r.decision === "break_glass_revealed" && String(r.detail || "").includes(FIX.s2Approval), "break-glass audit record");
-  log("S2 approval break-glass reveal and approve ok");
+  await waitFor("location.hash !== " + JSON.stringify("#/todo/" + encodeURIComponent("approval:" + FIX.s2Approval)), 8000, "todo auto-advance after approve");
+  await waitFor("document.querySelector('#todo-queue-status') && document.querySelector('.queue-item.active')", 8000, "next todo item focused");
+  const afterApproveKey = await evaluate("(() => { const el = document.querySelector('.queue-item.active'); return el ? el.dataset.param || '' : ''; })()");
+  assert.ok(afterApproveKey && afterApproveKey !== "approval:" + FIX.s2Approval, "auto-advance should focus next todo item, got " + afterApproveKey);
+  await shot("19-todo-auto-advance.png");
+  log("approval auto-advance after approve ok");
 
   await goHash("#/todo/" + encodeURIComponent("approval:" + FIX.conflictApproval));
   await waitFor("document.querySelector('[data-approval-id=\"" + FIX.conflictApproval + "\"]')", 15000, "conflict approval brief");
@@ -496,7 +531,8 @@ async function run() {
     const a = await findApproval(FIX.conflictApproval);
     return a && a.status === "rejected";
   }, 15000, "approval rejected with reason");
-  log("approval reject reason validation ok");
+  await waitFor("document.querySelector('[data-todo-notice=\"advance\"]') && document.querySelector('.queue-item.active') && (document.querySelector('.queue-item.active').dataset.param || '') !== " + JSON.stringify("approval:" + FIX.conflictApproval), 8000, "todo auto-advance after reject");
+  log("approval reject reason validation and auto-advance ok");
 
   await clickRoute("module", "approval");
   await waitFor("document.querySelector('[data-approval-id=\"" + FIX.expiredApproval + "\"]')", 15000, "expired approval listed");
@@ -520,6 +556,74 @@ async function run() {
   await waitFor("document.getElementById('view-root').innerText.includes('审批揭示')", 12000, "break-glass audit visible");
   assert.ok((await pageText("#view-root")).includes("valid=true"), "audit page must show valid=true");
   await shot("07-audit-evidence.png");
+  await clickRoute("module", "command-receipt");
+  await waitFor("document.querySelector('.receipt-split') && document.getElementById('receipt-table')", 10000, "receipt split layout");
+  const receiptSplit = await evaluate("(() => { const el = document.querySelector('.receipt-split'); const cs = getComputedStyle(el); return { cols: cs.gridTemplateColumns.split(' ').filter((x) => x && x !== '0px').length, panes: el.children.length, detail: !!document.getElementById('receipt-detail') || el.innerText.includes('暂无回执详情') }; })()");
+  assert.equal(receiptSplit.panes, 2, "receipt split has list and detail panes");
+  assert.equal(receiptSplit.cols, 2, "receipt split renders two columns on desktop: " + JSON.stringify(receiptSplit));
+  assert.ok(receiptSplit.detail, "receipt detail pane rendered");
+  const stubNow = Date.now();
+  fetchStub = {
+    match: "/hub/v1/bridge-admin/overview",
+    body: {
+      enabled: true,
+      identity: { enabled: true, bridge_id: "bridge-e2e-a", core_id: "core-e2e-a", touchpoint_id: "bridge", public_key: "ZWVl", fingerprint: "SHA256:e2e-a" },
+      connected_peers: 2,
+      quarantined_peers: [],
+      invitations: [],
+      requests: [],
+      joins: [],
+      peers: [
+        {
+          peer_id: "hub-b", core_id: "core-hub-b", endpoint: "https://hub-b.example:7546", state: "connected", connected: true, quarantined: false, enabled: true,
+          last_heartbeat_ms: stubNow, allowed_depts: ["it-ops"], max_sensitivity: "S1", note: "", origin: "invite", public_key_fingerprint: "SHA256:bbbb",
+          inbox_count: 2, inbox_accepted: 2, inbox_duplicates: 0, inbox_blocked_sensitivity: 0, inbox_blocked_dept: 0,
+          events_sent: 5, events_acked: 5, events_duplicates: 0, events_blocked_sensitivity: 0, events_blocked_dept: 0,
+          delegations_in: 0, delegations_out: 1, delegations_rejected: 0,
+          catalog: { skills: [{ skill_id: "os-ops", version: "1.0.0" }] },
+          situation_summary: {
+            core_id: "core-hub-b", generated_at_ms: stubNow, read_only: true, revision: 7, depts: ["it-ops"], max_sensitivity: "S1",
+            counts: { systems: 2, entities: 3, anomalies: 1, active_anomalies: 1 },
+            systems: [
+              { system_id: "cabin2-vm", name: "cabin2-vm", dept_id: "it-ops", health: "healthy", anomaly_count: 0, sensitivity: "S1" },
+              { system_id: "bridge", name: "bridge", dept_id: "it-ops", health: "degraded", anomaly_count: 1, sensitivity: "S1" }
+            ],
+            anomalies_by_severity: { warning: 1 }
+          }
+        },
+        {
+          peer_id: "hub-c", core_id: "core-hub-c", endpoint: "https://hub-c.example:7546", state: "connected", connected: true, quarantined: false, enabled: true,
+          last_heartbeat_ms: stubNow, allowed_depts: ["it-ops"], max_sensitivity: "S2", note: "", origin: "invite", public_key_fingerprint: "SHA256:cccc",
+          inbox_count: 0, inbox_accepted: 0, inbox_duplicates: 0, inbox_blocked_sensitivity: 0, inbox_blocked_dept: 0,
+          events_sent: 0, events_acked: 0, events_duplicates: 0, events_blocked_sensitivity: 0, events_blocked_dept: 0,
+          delegations_in: 0, delegations_out: 0, delegations_rejected: 0,
+          situation_summary: {
+            core_id: "core-hub-c", generated_at_ms: stubNow, read_only: true, revision: 3, depts: ["it-ops"], max_sensitivity: "S2",
+            counts: { systems: 3, entities: 9, anomalies: 2, active_anomalies: 1 },
+            systems: [{ system_id: "s2-sys", name: "s2-sys", dept_id: "it-ops", health: "healthy", anomaly_count: 0, sensitivity: "S2" }],
+            anomalies_by_severity: { warning: 2 }
+          }
+        }
+      ]
+    }
+  };
+  await send("Fetch.enable", { patterns: [{ urlPattern: "*/hub/v1/bridge-admin/overview*", requestStage: "Request" }] });
+  await waitFor("document.getElementById('core-identity').dataset.coreId === 'core-e2e-a'", 10000, "synthetic core identity");
+  await clickRoute("map", "");
+  await waitFor("document.querySelector('#map-topology .topo-node[data-node-type=\"peer\"]')", 8000, "map peer node from bridge overview");
+  const peerMapTxt = await pageText("#map-topology");
+  assert.ok(peerMapTxt.includes("对端态势 系统2·实体3·异常1"), "map shows peer situation summary: " + peerMapTxt.slice(0, 600));
+  assert.ok(peerMapTxt.includes("对端态势 已裁剪"), "map trims peer summary above caller sensitivity");
+  await clickRoute("module", "situation-memory");
+  await waitFor("document.getElementById('peer-situations')", 10000, "peer situation card");
+  const peerView = await evaluate("(() => { const q = (sel) => document.querySelector(sel); const b = q('[data-peer-core=\"core-hub-b\"]'); const c = q('[data-peer-core=\"core-hub-c\"]'); const txt = q('#peer-situations') ? q('#peer-situations').innerText : ''; return { bTrim: b ? b.dataset.trimmed : '', cTrim: c ? c.dataset.trimmed : '', hasActive: txt.includes('活跃异常'), hasCabin2: txt.includes('cabin2-vm'), hasS2: txt.includes('s2-sys'), hasTrimNotice: txt.includes('已裁剪') }; })()");
+  assert.equal(peerView.bTrim, "false", "peer hub-b summary visible under caller sensitivity");
+  assert.equal(peerView.cTrim, "true", "peer hub-c summary trimmed above caller sensitivity");
+  assert.ok(peerView.hasActive && peerView.hasCabin2, "visible peer summary lists systems and counts");
+  assert.ok(!peerView.hasS2 && peerView.hasTrimNotice, "trimmed peer summary must not leak systems");
+  await shot("16-peer-situation.png");
+  await send("Fetch.disable");
+  fetchStub = null;
   await logout();
 
   await login(TOKENS.sec, "sec.oncall");
@@ -578,12 +682,32 @@ async function run() {
   await auditHas((r) => r.event_type === "reconcile" && r.decision === "resolved_executed" && r.task_id === FIX.taskUnknown, "unknown resolution audit");
   await auditHas((r) => r.event_type === "takeover" && r.decision === "released" && r.task_id === FIX.taskUnknown, "combined release audit");
   log("combined unknown takeover + resolution ok");
+  await goHash("#/timeline/" + encodeURIComponent(FIX.taskUnknown));
+  await waitFor("document.querySelectorAll('.chain-rail .rail-node').length === 7", 12000, "unknown task timeline");
+  await click('.rail-node[data-stage="reconcile"]');
+  await waitFor("document.querySelector('[data-audit-stage=\"reconcile\"]') && document.querySelector('#stage-reconcile .stage-audits [data-action=\"open-audit\"]')", 8000, "timeline reconcile stage linked audits");
+  assert.ok((await pageText(".timeline-side")).includes("审计 · 对账"), "timeline side panel should show stage-filtered audit");
+  const stageAuditText = await pageText("#stage-reconcile .stage-audits");
+  assert.ok(stageAuditText.includes("结果判定：已执行") || stageAuditText.includes("手动接管"), "reconcile stage expands related audit anchors: " + stageAuditText.slice(0, 200));
+  await shot("19b-timeline-stage-audit.png");
+  await click('#stage-reconcile .stage-audits [data-action="open-audit"]');
+  await sleep(450);
+  assert.equal(await evaluate("location.hash"), "#/module/audit-evidence", "timeline audit anchor opens audit page");
+  await waitFor("document.getElementById('view-root').innerText.includes('证据详情')", 8000, "audit evidence visible from timeline link");
+  log("timeline stage to audit anchor link ok");
 
   await clickRoute("map", "");
   await waitFor("document.querySelector('.map-screen')", 10000, "ops map for estop");
   await click("#estop-open-btn");
   await waitFor("document.querySelector('.estop-modal')", 10000, "estop modal");
   assert.equal(await isDisabled("#estop-engage-btn"), true, "estop button disabled initially");
+  const globalPrev = await evaluate("(() => { const p = document.getElementById('estop-preview'); const what = document.getElementById('estop-preview-what'); const anc = document.getElementById('estop-preview-anchors'); const rel = document.getElementById('estop-preview-release'); return { scope: p ? p.dataset.scope : '', tasks: p ? Number(p.dataset.tasks) : -1, anchors: p ? Number(p.dataset.anchors) : -1, what: what ? what.innerText : '', anc: anc ? anc.innerText : '', rel: rel ? rel.innerText : '' }; })()");
+  assert.equal(globalPrev.scope, "global", "estop preview scope global");
+  assert.ok(globalPrev.tasks >= 1, "estop preview counts active tasks: " + JSON.stringify(globalPrev));
+  assert.ok(globalPrev.anchors >= 2, "estop preview lists affected anchors: " + JSON.stringify(globalPrev));
+  assert.ok(globalPrev.what.includes("在途任务") && globalPrev.what.includes("未决审批") && globalPrev.what.includes("新任务触发") && globalPrev.what.includes("命令"), "estop preview describes blocked items: " + globalPrev.what);
+  assert.equal(globalPrev.rel, "全局急停角色", "estop preview shows release role for global scope");
+  assert.ok(globalPrev.anc.length > 0 && globalPrev.anc !== "无", "estop preview lists anchor names");
   await fill("#estop-reason", "v2-ui global drill");
   await evaluate("document.querySelector('#estop-ack').click()");
   await fill("#estop-confirm-phrase", "确认全局");
@@ -608,6 +732,11 @@ async function run() {
   await waitFor("document.querySelector('[data-action=\"open-estop-touchpoint\"]')", 12000, "touchpoint estop quick entry");
   await click('[data-action="open-estop-touchpoint"]');
   await waitFor("document.querySelector('.estop-modal') && document.querySelector('.scope-card.selected')?.innerText.includes('星锚急停')", 10000, "touchpoint estop modal preselected");
+  await waitFor("document.getElementById('estop-preview') && document.getElementById('estop-preview').dataset.scope === 'touchpoint'", 6000, "touchpoint estop preview scope");
+  const localPrev = await evaluate("(() => ({ rel: (document.getElementById('estop-preview-release') || {}).innerText || '', anc: (document.getElementById('estop-preview-anchors') || {}).innerText || '', what: (document.getElementById('estop-preview-what') || {}).innerText || '' }))()");
+  assert.equal(localPrev.rel, "本地急停角色", "local estop preview shows local release role");
+  assert.ok(localPrev.anc.includes(TPID), "touchpoint estop preview lists the selected anchor: " + localPrev.anc);
+  assert.ok(localPrev.what.includes("未决审批") && localPrev.what.includes("命令"), "touchpoint estop preview describes blocked items: " + localPrev.what);
   await fill("#estop-reason", "v2-ui touchpoint drill");
   await evaluate("document.querySelector('#estop-ack').click()");
   assert.equal(await isDisabled("#estop-confirm-phrase"), true, "local scope does not require global phrase");
@@ -634,7 +763,37 @@ async function run() {
   await waitFor("document.querySelector('[data-chain-valid=\"true\"]')", 15000, "ops audit chain valid");
   await waitFor("document.getElementById('audit-table-body').innerText.includes('结果判定：已执行')", 12000, "resolved audit visible");
   await waitFor("document.getElementById('audit-table-body').innerText.includes('审批揭示')", 12000, "break-glass audit visible");
+  await fill("#audit-filter-keyword", "审批");
+  await sleep(450);
+  await evaluate("(() => { window.__auditExport = null; window.__auditExportBlob = null; if (!window.__origCreateObjectURL) window.__origCreateObjectURL = URL.createObjectURL.bind(URL); URL.createObjectURL = (blob) => { window.__auditExportBlob = blob; return window.__origCreateObjectURL(blob); }; if (!window.__origAnchorClick) window.__origAnchorClick = HTMLAnchorElement.prototype.click; HTMLAnchorElement.prototype.click = function() { if (this.download && this.download.endsWith('.json')) { window.__auditExport = { name: this.download }; return; } return window.__origAnchorClick.call(this); }; return true; })()");
+  await click("#audit-export-btn");
+  await waitFor("window.__auditExport && window.__auditExportBlob", 8000, "audit export generated");
+  const exp = await evaluate("(async () => { const j = JSON.parse(await window.__auditExportBlob.text()); return { name: window.__auditExport.name, schema: j.schema, count: j.record_count, records: (j.records || []).length, chainValid: j.chain && j.chain.valid, filter: j.filter, first: (j.records || [])[0] ? { event_type: j.records[0].event_type, record_hash: j.records[0].record_hash, prev_hash: j.records[0].prev_hash } : null }; })()");
+  assert.equal(exp.schema, "agentos.audit.export.v1", "audit export schema");
+  assert.ok(exp.count > 0 && exp.records === exp.count, "audit export record count matches body: " + JSON.stringify(exp).slice(0, 300));
+  assert.equal(exp.chainValid, true, "audit export carries chain validation");
+  assert.equal(exp.filter && exp.filter.keyword, "审批", "audit export carries active filter");
+  assert.ok(exp.first && exp.first.record_hash && exp.first.prev_hash, "audit export includes record hashes: " + JSON.stringify(exp.first));
+  assert.ok(exp.name.endsWith(".json"), "audit export filename ends with .json");
+  await shot("15a-audit-export.png");
+  await click('[data-action="clear-audit-filters"]');
+  await sleep(300);
   await shot("15-audit-chain.png");
+  await logout();
+
+  const finalAlert = await createAlert("v2-ui final approval");
+  await waitTaskForAlert(finalAlert.alert.id, "waiting_approval");
+  await login(TOKENS.dave, "dave");
+  await waitFor("document.querySelector('.map-screen')", 12000, "dave map screen");
+  await clickRoute("todo", "");
+  await waitFor("document.querySelector('[data-action=\"approve\"]')", 15000, "dave single pending approval");
+  const daveQueue = await evaluate("document.querySelectorAll('.queue-item').length");
+  assert.equal(daveQueue, 1, "dave should have exactly one pending todo item: " + daveQueue);
+  await click('[data-action="approve"]');
+  await waitFor("document.querySelector('[data-todo-complete=\"1\"]')", 15000, "todo completion state after last approval");
+  assert.ok((await pageText(".todo-complete")).includes("待办已清空"), "todo completion message");
+  assert.equal(await evaluate("location.hash"), "#/todo", "todo completion clears selected item hash");
+  await shot("17-todo-complete.png");
   await logout();
 
   await login(TOKENS.auditor, "auditor.li");
@@ -655,6 +814,21 @@ async function run() {
   await shot("14-auditor-readonly.png");
   assert.equal(await evaluate("document.querySelector('.estop-modal') === null"), true, "auditor cannot open estop modal");
   log("auditor read-only view and zero write entries ok");
+  await logout();
+
+  await login(TOKENS.ops, "ops");
+  await waitFor("document.querySelector('.map-screen')", 12000, "ops map storm screen");
+  await waitFor("document.getElementById('core-identity').dataset.coreId", 10000, "core identity before storm");
+  const stormAlerts = await Promise.all(Array.from({ length: 10 }, (_, i) => createAlert("v2-ui storm " + i)));
+  assert.equal(stormAlerts.length, 10, "storm alerts created");
+  await waitFor("(() => { const el = document.getElementById('map-ws-count'); return el && !el.innerText.includes('推送 0 条'); })()", 20000, "storm pushes received");
+  await sleep(600);
+  const storm = await evaluate("(() => { const fs = document.getElementById('map-flow-status'); const svg = document.getElementById('map-topology-svg'); return { queue: fs ? Number(fs.dataset.queue || 0) : -1, active: fs ? fs.dataset.active : '', flows: document.querySelectorAll('#map-topology .flowing').length, nodes: document.querySelectorAll('#map-topology .topo-node').length, overlap: svg ? svg.dataset.overlap : '', errors: document.querySelectorAll('#load-error-banner').length }; })()");
+  assert.ok(storm.queue >= 0 && storm.queue <= 6, "storm pulse queue bounded: " + JSON.stringify(storm));
+  assert.ok(storm.nodes >= 6 && storm.overlap === "0", "map remains intact under storm: " + JSON.stringify(storm));
+  assert.ok(storm.flows <= 24, "storm limits concurrent flowing elements: " + JSON.stringify(storm));
+  assert.equal(storm.errors, 0, "storm must not surface load errors");
+  await shot("18-map-storm.png");
   await logout();
 
   const tokenResp = await fetchWithTimeout(TOKEN_URL, {}, 15000);

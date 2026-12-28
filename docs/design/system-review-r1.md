@@ -1,4 +1,4 @@
-# Agent OS 首版高层级自检与 Review（R1）
+# 天枢 · Dubhe 首版高层级自检与 Review（R1）
 
 > 日期：2026-12-28 · 范围：设计一致性、as-built 差异、业务逻辑推演、缺失能力清单、架构理念忠实度
 > 审查对象：`docs/design/system-design.md`（DEC-01..129）、`docs/architecture-v7.md`（概念层与 T-01..T-08）、`core/`、`northbound/`、`touchpoint/`、`shared/` 与测试、既有验收证据、运行态只读查询

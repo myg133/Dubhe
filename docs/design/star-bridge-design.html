@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light">
-<title>Agent OS 星桥设计定稿（StarBridge）</title>
+<title>天枢 · Dubhe 星桥设计定稿（StarBridge）</title>
 <style>
 :root{--bg:#f3f5f8;--panel:#fff;--ink:#1f2937;--ink-strong:#0f172a;--muted:#64748b;--line:#e2e8f0;--line-strong:#cfd8e3;--soft:#f8fafc;--accent:#1d4ed8;--accent-soft:#eff6ff;--th:#f1f5f9;--code-bg:#0f172a;--code-ink:#e2e8f0;--inline-bg:#eef2f7}
 *{box-sizing:border-box}
@@ -123,7 +123,7 @@ tbody td:first-child{color:var(--ink-strong)}
 <div class="layout">
 <aside class="sidebar">
   <div class="side-brand">
-    <a class="brand-title" href="star-bridge-design.html">Agent OS 星桥设计定稿</a>
+    <a class="brand-title" href="star-bridge-design.html">天枢 · Dubhe 星桥设计定稿</a>
     <div class="brand-sub">横向触点 · 两核互认 · 跨核委托双审批 · 过桥裁剪与桥隔离</div>
   </div>
   <nav class="pagenav"><a href="star-bridge-design.html" class="active">星桥设计定稿</a></nav>
@@ -183,7 +183,7 @@ tbody td:first-child{color:var(--ink-strong)}
   </div>
   <div class="page" id="top">
   <article>
-<h1>Agent OS 星桥设计定稿（StarBridge）</h1>
+<h1>天枢 · Dubhe 星桥设计定稿（StarBridge）</h1>
 <blockquote><p>状态：设计定稿 · 2026-12-28（R-19 批次 0；同日按批次 1–3 实施，实装口径以本节与 SD DEC-134 为准）</p><p>依据：用户 2026-12-28 14:46 定「星桥要做完整实现」——星桥从概念层转为一等机制，推翻此前「星云/星桥维持概念层」口径中的星桥部分；<strong>星云多核生态仍留概念层</strong></p><p>关联：<code>docs/architecture-v7.md</code> §0.1 / §4.5 / §5.1 / §5.4 / §13（D52、VC-15）；<code>docs/design/system-design.md</code> §5.1 MOD-38、§7.2、§8.3、§8.5、§8.9、§10 DEC-134；<code>docs/design/roadmap.md</code> §1.4 R-19</p><p>概念输入：v7 §0.1/§5.4 星桥定义、v6 §3.2 星桥联邦章节（仅作概念输入，机制以本定稿为准）；体例参照 <code>docs/design/self-anchor-design.md</code></p><p>说明：本文不含任何密钥、令牌、私钥或凭据值。</p></blockquote>
 <h2 id="h-1"><a class="anchor" href="#h-1">#</a>0. 结论速览</h2>
 <div class="table-wrap"><table><thead><tr><th>维度</th><th>定稿结论</th></tr></thead><tbody><tr><td>定位</td><td><strong>星桥（StarBridge）是一等横向触点组件</strong>：随 agentd 进程内运行（<code>core/bridge</code>，MOD-38），连接两个星体（各自独立的 agentd 实例）；<strong>不承担编排</strong>——发起核编排器唯一持有整体任务状态，目标核把委托作为本地任务执行</td></tr><tr><td>传输承载</td><td><strong>复用星门北向 HTTPS 监听（星门 TLS）+ 桥专属 REST 语义层</strong>，挂载 <code>/hub/v1/bridge/*</code>；不新增监听端口、不新增协议栈、不改南向 <code>tp.v1</code> proto、不动 A2A JSON-RPC 接口；星门 TLS 为单向时对等身份由<strong>桥身份令牌</strong>承担</td></tr><tr><td>对等身份</td><td>每核一把独立 ed25519 桥身份密钥（<code>bridge.key_file</code>，0600）+ <code>bridge_id</code>；每次桥请求携带短时效桥身份令牌（<code>bridge1.&lt;payload&gt;.&lt;sig&gt;</code>，iss/aud/时间窗/jti 防重放）；对端公钥与端点由 <code>bridge.peers[]</code> 显式配置，未配置即拒绝</td></tr><tr><td>能力目录交换</td><td><code>hello</code> 握手双向交换<strong>受限能力目录</strong>（仅 <code>delegate_allowed_skills</code> 白名单内且当前在线注册的 skill 元数据 + 核心摘要）；不含工具实现、凭证、审批记录；目录快照持久化在 <code>kv</code>，供发起核展示与状态查询</td></tr><tr><td>跨核任务委托链</td><td>发起核意图 → <strong>发起核审批</strong> → 桥传递 → 目标核受理（本地新任务 + 本地受限身份 <code>bridge:&lt;peer&gt;</code>）→ <strong>目标核审批</strong> → 目标核执行 → 回执回传（桥签名回执，绑定发起核 task/run/step/args_digest/idempotency_key）→ 发起核对账（验签、绑定、<code>receipt</code>/<code>reconcile matched</code> 审计）；<strong>双治理关口、语义不降级</strong>：不跨核透传用户 IdP 令牌或审批凭证，目标核审批人是目标核审批人，发起核不能代签</td></tr><tr><td>事件过桥</td><td>本地事件日志按 <code>(seq)</code> 游标批量过桥：<strong>敏感度裁剪</strong>（未标注按 S3；超过 <code>peers[].max_sensitivity</code>（默认 S1）不过桥、只计 blocked）+ <strong>部门隔离</strong>（事件部门取 <code>payload.dept_id</code>，缺失回退触点 <code>owner_dept</code>，未知或不在 <code>peers[].allowed_depts</code> 一律不过桥）；接收端二次校验 + 按 <code>(peer, seq)</code> 幂等入库到桥收件箱（<strong>不注入本地事件日志/漏斗/触发器</strong>，避免跨核自动触发与回环）</td></tr><tr><td>态势过桥</td><td>只读摘要：目标核按对端 <code>allowed_depts</code> + <code>max_sensitivity</code> 逐部门调用态势查询并裁剪敏感度，只返回计数 / 系统健康与异常计数 / 严重度分布；不含实体明文、边、更正能力；对端拉取后仅存只读快照</td></tr><tr><td>断线续传</td><td>过桥游标 <code>bridge:cursor:&lt;peer&gt;</code> 仅在收到对端 <code>ack_seq</code> 后推进；断线期间不推进、不丢；接收端按 <code>(peer, seq)</code> 去重，重复批次只回重复计数、不重复入库；委托以 <code>delegation_id</code> 幂等受理，发起核以命令 <code>idempotency_key</code> 幂等重放</td></tr><tr><td>桥隔离</td><td>控制面 <code>POST /api/admin/bridge/peers/{id}/quarantine</code>（<code>ops</code> 角色）显式隔离对端桥身份并持久化：拒绝该对端全部入站（403 <code>ERR_BRIDGE_QUARANTINED</code> + 审计）、停止出站/过桥、隔离本地关联在途任务（发往该对端的在途委托 + 来自该对端的受托任务）并取消其待决审批、新委托在发起核直接拒绝（不发网络请求）、事件/态势停传；<code>unquarantine</code> 后重连并按游标续传（不丢不重）。对端吊销 = 从 <code>peers[]</code> 移除或轮换对端公钥（旧令牌验签失败 401）</td></tr><tr><td>对端脑死亡</td><td>心跳失败 → <code>disconnected</code>；未受理的新委托快速失败（<code>peer_unavailable</code>，无副作用）；已受理的在途委托无法推进，超时回 <code>unknown</code> 回执进入发起核对账，对账查询对端状态；对端恢复后按 <code>executed</code>/<code>not_executed</code> 收敛，仍不明转 <code>unknown</code> 人工判定；不自动重试写操作、不自动二次委托</td></tr><tr><td>与 v7 对齐</td><td>星桥：<strong>概念保留 → 机制实现</strong>（v7 §0.1/§4.5/§5.1/§5.4/§13 同步，D52、VC-15）；星云（多星体联邦生态、跨体结算、多租户、元数据注册中心持久权威目录）<strong>仍留概念层</strong>；代码/协议标识符不改名（P-07）</td></tr><tr><td>控制台</td><td>总图大屏与运维配置页按类型显示「星桥」连接（对端核心、已连接/离线/已隔离、事件/委托计数、只读态势摘要）；遵循 DEC-131：界面用具体概念、内部枚举不出界面、机器层标识符不变</td></tr><tr><td>决定</td><td>SD DEC-134（按 2026-12-26 授权自行决定、待用户复核）；roadmap R-19（批次 1–3 执行记录）</td></tr><tr><td>粗估</td><td>全量 16–24 人日（桥核心与双审批链 6–9、事件/态势过桥与韧性 5–7、真双机部署与演练 3–5、测试/文档/证据 2–3）；本轮 R-19 按批次 1–3 实际落地</td></tr></tbody></table></div>
@@ -315,7 +315,7 @@ disconnected ──hello+heartbeat 成功──▶ connected
 <ol><li>星核安装/升级/证书签发仍是装机行为（一次性安装脚本/手册 + 各核本地 CA），不属于建桥。</li><li>邀请码带外传递由管理员负责；控制台只生成/复制，不内置邮件/IM 自动发送。</li><li>邀请码/建桥申请/pending 请求状态存 bbolt，不纳入 retention 自动清理；限流为进程内固定窗口计数（重启清零、不跨实例共享）。</li><li>建桥审批不走任务审批、不签审批凭证、不进 eval.Gate 发布门禁（管理配置审批）。</li><li>界面不提供本端桥身份密钥轮换（首次启用自动生成 0600；轮换需改配置并让全部对端重新 pin，留作后续）。</li><li>本轮不接受陌生核无邀请码请求；对端同 <code>peer_id</code> 重建按更新覆盖处理；邀请码一次仅绑定一个待审批申请。</li></ol>
   </article>
   </div>
-  <div class="footer-note">Agent OS · docs/design/star-bridge-design.html · 由 docs/design/star-bridge-design.md 生成（文本一致；图为内联 SVG）</div>
+  <div class="footer-note">天枢 · Dubhe · docs/design/star-bridge-design.html · 由 docs/design/star-bridge-design.md 生成（文本一致；图为内联 SVG）</div>
 </div>
 </div>
 <button class="back-top" type="button" aria-label="返回顶部">↑ 顶部</button>

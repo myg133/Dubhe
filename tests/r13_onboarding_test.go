@@ -50,7 +50,7 @@ func TestR13AgentCardDocsURLAndExistingFields(t *testing.T) {
 	if card["docs_url"] != wantDocs {
 		t.Fatalf("docs_url = %v, want %s", card["docs_url"], wantDocs)
 	}
-	if card["name"] != "Agent OS Hub" || card["url"] != base+"/hub/v1/a2a" || card["version"] != "hub.v1" || card["protocolVersion"] != "0.3.0" {
+	if card["name"] != "天枢 · Dubhe Hub" || card["url"] != base+"/hub/v1/a2a" || card["version"] != "hub.v1" || card["protocolVersion"] != "0.3.0" {
 		t.Fatalf("existing agent card identity fields changed: %v", card)
 	}
 	caps, _ := card["capabilities"].(map[string]any)

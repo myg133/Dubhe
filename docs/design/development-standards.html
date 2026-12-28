@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light">
-<title>Agent OS 开发规范</title>
+<title>天枢 · Dubhe 开发规范</title>
 <style>
 :root{--bg:#f3f5f8;--panel:#fff;--ink:#1f2937;--ink-strong:#0f172a;--muted:#64748b;--line:#e2e8f0;--line-strong:#cfd8e3;--soft:#f8fafc;--accent:#1d4ed8;--accent-soft:#eff6ff;--th:#f1f5f9;--code-bg:#0f172a;--code-ink:#e2e8f0;--inline-bg:#eef2f7}
 *{box-sizing:border-box}
@@ -123,7 +123,7 @@ tbody td:first-child{color:var(--ink-strong)}
 <div class="layout">
 <aside class="sidebar">
   <div class="side-brand">
-    <a class="brand-title" href="development-standards.html">Agent OS 开发规范</a>
+    <a class="brand-title" href="development-standards.html">天枢 · Dubhe 开发规范</a>
     <div class="brand-sub">v1.0 · 硬约束：代码零注释</div>
   </div>
   <nav class="pagenav"><a href="system-design.html" class="">系统设计</a><a href="development-standards.html" class="active">开发规范</a><a href="roadmap.html" class="">路线图</a><a href="ms11-decision-gate.html" class="">MS-11 决策门</a><a href="ms13-mcp-binding-eval.html" class="">MS-13 评估</a></nav>
@@ -156,8 +156,8 @@ tbody td:first-child{color:var(--ink-strong)}
   </div>
   <div class="page" id="top">
   <article>
-<h1>Agent OS 开发规范</h1>
-<blockquote><p>状态：v1.0 · 2026-12-26 · 配套 <code>docs/design/system-design.md</code>（系统设计，简写 SD）与 <code>docs/design/roadmap.md</code>（路线图，简写 RM）</p><p>适用对象：所有参与 Agent OS 开发的 Agent 与工程师</p><p>硬约束：<strong>代码文件禁止任何形式的注释</strong>（§2）。规范先行、清理在后：RM MS-00 落地规范与检查工具，MS-01 清理 v0.1 存量注释。</p></blockquote>
+<h1>天枢 · Dubhe 开发规范</h1>
+<blockquote><p>状态：v1.0 · 2026-12-26 · 配套 <code>docs/design/system-design.md</code>（系统设计，简写 SD）与 <code>docs/design/roadmap.md</code>（路线图，简写 RM）</p><p>适用对象：所有参与天枢 · Dubhe 开发的 Agent 与工程师</p><p>硬约束：<strong>代码文件禁止任何形式的注释</strong>（§2）。规范先行、清理在后：RM MS-00 落地规范与检查工具，MS-01 清理 v0.1 存量注释。</p></blockquote>
 <h2 id="h-1"><a class="anchor" href="#h-1">#</a>0. 文档控制</h2>
 <div class="table-wrap"><table><thead><tr><th>项</th><th>规则</th></tr></thead><tbody><tr><td>章节稳定性</td><td>章号 <code>§1–§10</code> 与规则 ID（<code>NC-xx</code>、<code>NAME-xx</code>、<code>ERRH-xx</code>、<code>LOG-xx</code>、<code>TEST-xx</code>、<code>CHG-xx</code>、<code>REV-xx</code>、<code>DOC-xx</code>、<code>CHK-xx</code>）一经发布不改号；新增追加新 ID；废弃保留并标 <code>已废止</code></td></tr><tr><td>引用方式</td><td>开发任务按 <code>DS §2 / NC-01</code> 形式引用本规范；设计按 <code>SD §x / CTR-x / MOD-x</code> 引用系统设计</td></tr><tr><td>与代码冲突</td><td>本规范优先于代码现状；已有代码不符合规范时按 <code>SD §9.3 LEGACY-01</code> 与 RM 计划整改，不在功能改动中顺手夹带大范围格式变动</td></tr><tr><td>可执行性</td><td>每条规则必须可被人工评审或 <code>commentlint</code> / CI 自动检查验证（§10）</td></tr></tbody></table></div>
 <h2 id="h-2"><a class="anchor" href="#h-2">#</a>1. 总则与适用范围</h2>
@@ -192,7 +192,7 @@ tbody td:first-child{color:var(--ink-strong)}
 <div class="table-wrap"><table><thead><tr><th>规则 ID</th><th>检查</th><th>实现建议</th></tr></thead><tbody><tr><td>CHK-13</td><td>依赖方向</td><td><code>tools/checkimports</code>：用 <code>go list -deps -json</code> 断言 <code>SD §5.2</code> 禁行（<code>core</code> 不依赖 <code>touchpoint/demo</code>；<code>inference</code> 不依赖 <code>store</code>；<code>touchpoint</code> 不依赖 <code>core</code>；<code>core</code> 不扫出业务标识 <code>alerting</code>/<code>alert-triage</code>/<code>demo</code> 等）</td></tr><tr><td>CHK-14</td><td>契约/ID 完整性</td><td><code>tools/checkids</code>（可选，MS-01 起）：扫描 <code>docs/design/*.md</code> 的 ID 定义与引用，确认引用存在、无重复定义、错误码字面码唯一；<code>SD §8.9</code> 与代码错误码表一致</td></tr><tr><td>CHK-15</td><td>版本与密钥扫描</td><td>CI 禁止提交私钥/<code>*.key</code>/<code>var/</code>/<code>bin/</code>/<code>*.pb.go</code>；大文件与二进制检查；<code>go mod tidy</code> 后 <code>go.mod/go.sum</code> 变化需评审</td></tr></tbody></table></div>
   </article>
   </div>
-  <div class="footer-note">Agent OS · docs/design/development-standards.html · 由 docs/design/development-standards.md 生成（文本一致；图为内联 SVG）</div>
+  <div class="footer-note">天枢 · Dubhe · docs/design/development-standards.html · 由 docs/design/development-standards.md 生成（文本一致；图为内联 SVG）</div>
 </div>
 </div>
 <button class="back-top" type="button" aria-label="返回顶部">↑ 顶部</button>

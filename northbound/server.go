@@ -727,9 +727,9 @@ func decodeJSONBody(w http.ResponseWriter, r *http.Request, maxBytes int, v any)
 
 func (s *Server) handleDiscoveryIndex(w http.ResponseWriter, r *http.Request) {
 	s.serveJSON(w, http.StatusOK, map[string]any{
-		"name":        "Agent OS Hub",
+		"name":        "天枢 · Dubhe Hub",
 		"protocol":    ProtocolVersion,
-		"description": "Discovery index for the Agent OS northbound gateway (hub.v1); links are relative to this origin.",
+		"description": "Discovery index for the 天枢 · Dubhe northbound gateway (hub.v1); links are relative to this origin.",
 		"links": map[string]any{
 			"agent_card": map[string]any{
 				"url": "/.well-known/agent-card.json", "method": "GET", "auth": "none",
@@ -786,13 +786,13 @@ func (s *Server) handleAgentCard(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	card := map[string]any{
-		"name":            "Agent OS Hub",
-		"description":     "Agent OS northbound hub (hub.v1): intent submission, approvals, task status and subscriptions.",
+		"name":            "天枢 · Dubhe Hub",
+		"description":     "天枢 · Dubhe northbound hub (hub.v1): intent submission, approvals, task status and subscriptions.",
 		"url":             base + "/hub/v1/a2a",
 		"version":         ProtocolVersion,
 		"docs_url":        base + "/hub/v1/docs/hub-onboarding.md",
 		"protocolVersion": "0.3.0",
-		"provider":        map[string]any{"organization": "Agent OS", "url": base},
+		"provider":        map[string]any{"organization": "天枢 · Dubhe", "url": base},
 		"capabilities": map[string]any{
 			"streaming": true, "pushNotifications": false, "stateTransitionHistory": false,
 		},
@@ -1916,7 +1916,7 @@ func (s *Server) handleOOBGet(w http.ResponseWriter, r *http.Request, id string)
 	esc := func(v any) string {
 		return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", "\"", "&quot;").Replace(fmt.Sprint(v))
 	}
-	body := "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Agent OS Approval</title></head><body>" +
+	body := "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>天枢 · Dubhe Approval</title></head><body>" +
 		"<h1>Approval " + esc(id) + "</h1>" +
 		"<p id=\"tool\">Tool: " + esc(rec["tool_name"]) + "</p>" +
 		"<p id=\"summary\">" + esc(rec["request_summary"]) + "</p>" +

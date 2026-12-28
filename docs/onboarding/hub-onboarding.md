@@ -9,7 +9,7 @@
 
 | 项 | 值 |
 | --- | --- |
-| 名称 | Agent OS Hub（星门 / 北向接入网关） |
+| 名称 | 天枢 · Dubhe Hub（星门 / 北向接入网关） |
 | 协议版本 | `hub.v1` |
 | WebSocket | `/hub/v1/ws`（JSON 文本帧；支持 wss/TLS） |
 | REST 基址 | `/hub/v1` |

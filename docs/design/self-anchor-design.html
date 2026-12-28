@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light">
-<title>Agent OS 自锚设计草案（Self-Anchor）</title>
+<title>天枢 · Dubhe 自锚设计草案（Self-Anchor）</title>
 <style>
 :root{--bg:#f3f5f8;--panel:#fff;--ink:#1f2937;--ink-strong:#0f172a;--muted:#64748b;--line:#e2e8f0;--line-strong:#cfd8e3;--soft:#f8fafc;--accent:#1d4ed8;--accent-soft:#eff6ff;--th:#f1f5f9;--code-bg:#0f172a;--code-ink:#e2e8f0;--inline-bg:#eef2f7}
 *{box-sizing:border-box}
@@ -123,7 +123,7 @@ tbody td:first-child{color:var(--ink-strong)}
 <div class="layout">
 <aside class="sidebar">
   <div class="side-brand">
-    <a class="brand-title" href="self-anchor-design.html">Agent OS 自锚设计草案</a>
+    <a class="brand-title" href="self-anchor-design.html">天枢 · Dubhe 自锚设计草案</a>
     <div class="brand-sub">内建自锚 · 星核自身运行时足印 · 已实装（R-18 · DEC-133）</div>
   </div>
   <nav class="pagenav"><a href="self-anchor-design.html" class="active">自锚设计草案</a></nav>
@@ -161,8 +161,8 @@ tbody td:first-child{color:var(--ink-strong)}
   </div>
   <div class="page" id="top">
   <article>
-<h1>Agent OS 自锚设计草案（Self-Anchor）</h1>
-<blockquote><p>状态：设计草案（2026-12-28 12:47 原文，实现前设计留档）· 2026-12-28 已由 R-18 落地（DEC-133）</p><p>依据：用户 2026-12-28 12:34/12:39 决定——星锚细分四类；<strong>自锚做进系统本身，锚 Agent OS 自身运行时，与宿主操作系统无关</strong></p><p>关联：<code>docs/architecture-v7.md</code> §0.1 / §5.2 / §5.6 / §13 D51；<code>docs/design/system-design.md</code> §3.2.11 / §10 DEC-132·DEC-133；<code>docs/design/roadmap.md</code> §1.4 R-18（已完成待核对）</p><p>实现状态（2026-12-28 更新）：R-18 已落地（DEC-133，用户 2026-12-28 13:06 批准「自锚实现 + 失陷隔离两者一刀」），本文保留为实现前设计草案，实装口径以 SD DEC-133 为准。实装差异：touchpoint_id=<code>self-anchor</code>（草案预留 <code>self</code>）；独立签名密钥 <code>data_dir/self_anchor.key</code>；两套内建 skill <code>self-ops@1.0.0</code>（只读）与 <code>self-ops-restart@1.0.0</code>（受控重启链）分开承载只读与写；dev 单机自重启原语为同 exe 脱离中继 <code>-restart-relay-parent</code>（生产仍需 OS 级看门狗）；PG 存储大小仅可达性检测（<code>db_bytes=0</code>）；无 attestation、态势回滚未实现、吊销/隔离不跨实例传播。验证与边界见 SD §9.1 DEV-21 / §9.4 / DEC-133 与 <code>var/r18-evidence/</code>。</p><p>原文口径：概念保留不等于实现承诺（设计时点表述）；正文 §0–§5 含「未实现/不排期/草案」等时点措辞，实装状态以本段与 SD DEC-133 为准；本文不含任何密钥、令牌或私钥值。</p></blockquote>
+<h1>天枢 · Dubhe 自锚设计草案（Self-Anchor）</h1>
+<blockquote><p>状态：设计草案（2026-12-28 12:47 原文，实现前设计留档）· 2026-12-28 已由 R-18 落地（DEC-133）</p><p>依据：用户 2026-12-28 12:34/12:39 决定——星锚细分四类；<strong>自锚做进系统本身，锚天枢 · Dubhe 自身运行时，与宿主操作系统无关</strong></p><p>关联：<code>docs/architecture-v7.md</code> §0.1 / §5.2 / §5.6 / §13 D51；<code>docs/design/system-design.md</code> §3.2.11 / §10 DEC-132·DEC-133；<code>docs/design/roadmap.md</code> §1.4 R-18（已完成待核对）</p><p>实现状态（2026-12-28 更新）：R-18 已落地（DEC-133，用户 2026-12-28 13:06 批准「自锚实现 + 失陷隔离两者一刀」），本文保留为实现前设计草案，实装口径以 SD DEC-133 为准。实装差异：touchpoint_id=<code>self-anchor</code>（草案预留 <code>self</code>）；独立签名密钥 <code>data_dir/self_anchor.key</code>；两套内建 skill <code>self-ops@1.0.0</code>（只读）与 <code>self-ops-restart@1.0.0</code>（受控重启链）分开承载只读与写；dev 单机自重启原语为同 exe 脱离中继 <code>-restart-relay-parent</code>（生产仍需 OS 级看门狗）；PG 存储大小仅可达性检测（<code>db_bytes=0</code>）；无 attestation、态势回滚未实现、吊销/隔离不跨实例传播。验证与边界见 SD §9.1 DEV-21 / §9.4 / DEC-133 与 <code>var/r18-evidence/</code>。</p><p>原文口径：概念保留不等于实现承诺（设计时点表述）；正文 §0–§5 含「未实现/不排期/草案」等时点措辞，实装状态以本段与 SD DEC-133 为准；本文不含任何密钥、令牌或私钥值。</p></blockquote>
 <h2 id="h-1"><a class="anchor" href="#h-1">#</a>0. 结论速览</h2>
 <div class="table-wrap"><table><thead><tr><th>维度</th><th>草案结论</th></tr></thead><tbody><tr><td>定位</td><td>随产品内置的第一等内建星锚（接入形态轴「内置锚」）；管理对象是 <strong>Agent OS 自身运行时足印</strong>，不是宿主操作系统；宿主 OS 归 OS 锚舱段</td></tr><tr><td>管理对象</td><td>agentd 进程/服务、Temporal、存储库（bbolt/PG）、证书、日志、var/ 磁盘水位、南向/北向端口健康（只读统计，不碰业务数据与密钥）</td></tr><tr><td>事件源</td><td>6 类：进程存活、端口探活、磁盘水位、日志增长率、证书（复用 <code>security.cert_monitor</code> 事件）、存储库大小；沿用 CTR-S-04 <code>Event</code> 模型与现有 schema 模式</td></tr><tr><td>工具集（self-ops）</td><td>最小只读 4 个：<code>selfops.status</code> / <code>selfops.processes</code> / <code>selfops.disk</code> / <code>selfops.log_tail</code>；受控写 1 个：<code>selfops.restart_runtime</code>（受控自重启）</td></tr><tr><td>自重启收敛链</td><td>审批 → 下发 → PEP 幂等 → 写前落盘 → 重启 → 启动恢复补全幂等表与签名回执 → 重试同键重放 / 对账 / 启动扫描收敛 → 仍不明进 <code>unknown</code> 人工判定；不自动重试写操作</td></tr><tr><td>PEP 白名单</td><td>工具清单、权限、重启目标、审批要求由平台定死；系统方配置与 skill 包不能增删改</td></tr><tr><td>边界</td><td><strong>脑死亡场景（agentd 死透）自锚无能为力</strong>：触点无大脑，兜底是 OS 级看门狗（Windows 服务恢复策略 / systemd <code>Restart=always</code>）；自锚只覆盖星核活着时的自身足印管理</td></tr><tr><td>多实例</td><td>每实例一个自锚还是中心一个，列为待定（草案默认每实例一个，各管本实例足印）</td></tr><tr><td>实现范围</td><td>粗估 19–29 人日（含测试与文档，不含环境与生产服务托管）；列为 roadmap §1.4 候选增量 <strong>R-18</strong>，<strong>不排期</strong></td></tr></tbody></table></div>
 <h2 id="h-2"><a class="anchor" href="#h-2">#</a>1. 定位</h2>
@@ -223,7 +223,7 @@ tbody td:first-child{color:var(--ink-strong)}
 <p>本草案不改变任何已定决定、不新增协议字段、不改代码与标识符；仅为 R-18（自锚实现）候选做实现前设计。roadmap §1.4 已登记「R-18（候选，不排期）：自锚实现」，并登记本刀（概念落档 + 自锚设计草案）进度记录；是否排期由用户后续决定。</p>
   </article>
   </div>
-  <div class="footer-note">Agent OS · docs/design/self-anchor-design.html · 由 docs/design/self-anchor-design.md 生成（文本一致；图为内联 SVG）</div>
+  <div class="footer-note">天枢 · Dubhe · docs/design/self-anchor-design.html · 由 docs/design/self-anchor-design.md 生成（文本一致；图为内联 SVG）</div>
 </div>
 </div>
 <button class="back-top" type="button" aria-label="返回顶部">↑ 顶部</button>

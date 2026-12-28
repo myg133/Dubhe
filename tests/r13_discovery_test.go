@@ -31,7 +31,7 @@ func TestR13DiscoveryIndexPublicAndLinksReachable(t *testing.T) {
 	if err := json.Unmarshal(raw, &index); err != nil {
 		t.Fatalf("GET / invalid json: %v", err)
 	}
-	if index["name"] != "Agent OS Hub" || index["protocol"] != "hub.v1" {
+	if index["name"] != "天枢 · Dubhe Hub" || index["protocol"] != "hub.v1" {
 		t.Fatalf("discovery identity unexpected: %v", index)
 	}
 	links, _ := index["links"].(map[string]any)

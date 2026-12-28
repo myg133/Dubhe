@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light">
-<title>Agent OS MS-13 条件项评估：MCP 绑定评估与切换材料包</title>
+<title>天枢 · Dubhe MS-13 条件项评估：MCP 绑定评估与切换材料包</title>
 <style>
 :root{--bg:#f3f5f8;--panel:#fff;--ink:#1f2937;--ink-strong:#0f172a;--muted:#64748b;--line:#e2e8f0;--line-strong:#cfd8e3;--soft:#f8fafc;--accent:#1d4ed8;--accent-soft:#eff6ff;--th:#f1f5f9;--code-bg:#0f172a;--code-ink:#e2e8f0;--inline-bg:#eef2f7}
 *{box-sizing:border-box}
@@ -123,7 +123,7 @@ tbody td:first-child{color:var(--ink-strong)}
 <div class="layout">
 <aside class="sidebar">
   <div class="side-brand">
-    <a class="brand-title" href="ms13-mcp-binding-eval.html">Agent OS MS-13 评估</a>
+    <a class="brand-title" href="ms13-mcp-binding-eval.html">天枢 · Dubhe MS-13 评估</a>
     <div class="brand-sub">MCP 绑定评估与切换 · 维持现行（不切换）</div>
   </div>
   <nav class="pagenav"><a href="system-design.html" class="">系统设计</a><a href="development-standards.html" class="">开发规范</a><a href="roadmap.html" class="">路线图</a><a href="ms11-decision-gate.html" class="">MS-11 决策门</a><a href="ms13-mcp-binding-eval.html" class="active">MS-13 评估</a></nav>
@@ -162,7 +162,7 @@ tbody td:first-child{color:var(--ink-strong)}
   </div>
   <div class="page" id="top">
   <article>
-<h1>Agent OS MS-13 条件项评估：MCP 绑定评估与切换材料包</h1>
+<h1>天枢 · Dubhe MS-13 条件项评估：MCP 绑定评估与切换材料包</h1>
 <blockquote><p>状态：<strong>评估完成，切换未触发（2026-12-28）</strong>——DEC-03 六项条件 <strong>0/6 满足</strong>；结论：<strong>维持现行 gRPC 双向流唯一绑定 + 触点侧 skill+MCP 工具层，不切换、不部分引入、不并行双跑</strong>（DEC-129，按 2026-12-26 授权自行决定、待用户复核）。MS-13 保持 <code>条件触发/未启动</code>（本次为 DEC-20 周期性差距评估，不启动切换实现）。</p><p>用途：给 agent/平台组的评估底稿与后续复核依据；给用户看的版本是 <code>docs/design/ms13-mcp-binding-eval.html</code>（由本文生成，文本一致）。</p><p>依据：<code>docs/design/roadmap.md</code> §3 MS-13、§1.4 R-12；<code>docs/design/system-design.md</code> §3.2.10、§3.2.11、§9.1 DEV-37、§10 DEC-03/04/20、§10 DEC-129；<code>docs/architecture-v7.md</code> D27/D31–D40；<code>proto/touchpoint/v1/touchpoint.proto</code>。</p><p>外部事实检索日期：2026-12-28（公开检索；MCP 2026-07-28 为最新稳定修订，截至 2026-11-26 无更新修订或候选版，下一版目标 2027-03-30）。外部检索仅作规范/生态证据，不代表本机安装或实测过第三方 SDK。</p></blockquote>
 <h2 id="h-1"><a class="anchor" href="#h-1">#</a>0. 结论摘要</h2>
 <p><strong>结论：维持现行，不切换；R-12 暂不实现、不排期。</strong> 这是按 DEC-03「六项全满足才整体切换（不并行、不分阶段双跑）」与 DEC-20「规范发布后只评估、不自动切换」得到的直接结果，不是消极维持。</p>
@@ -220,7 +220,7 @@ tbody td:first-child{color:var(--ink-strong)}
 <ul><li><code>docs/design/system-design.md:344-378</code>（§3.2.10/§3.2.11）、<code>:2035</code>（DEV-37）、<code>:2115-2116</code>（DEC-03/04）、<code>:2132</code>（DEC-20）、<code>:2242</code>（DEC-128 之前）、<code>:53</code>（DEC 范围）。</li><li><code>docs/design/roadmap.md:29</code>（MS-13 行）、<code>:101</code>（R-12）、<code>:576-587</code>（MS-13 条目）、<code>:651</code>（§6 表）；<code>docs/design/roadmap.md:55</code> 附近进度补充。</li><li><code>touchpoint/config.go:22-24,34-36,305-307</code>（单上游配置与多源/工具契约）；<code>touchpoint/mcp.go:19-30,78-133,243</code>（自实现最小子集/单 client/熔断）；<code>touchpoint/touchpoint.go:280-296,616-677</code>（readyz 单探测、清单统一 McpServer）；<code>touchpoint/pep.go:321-324,427-465</code>（按工具名查契约与调用唯一 client）；<code>touchpoint/skills.go:75-99,527-528,555-556</code>（skill 单绑定上游）；<code>core/registry/registry.go:116-121</code>（qualified_id 派生）。</li><li><code>proto/touchpoint/v1/touchpoint.proto:96-97,111-112,232-233</code>（ToolContract/Skill 既有 <code>mcp_server</code>/<code>bound_mcp_server</code> 字段）；<code>osops/mcpserver/server.go:135-189</code>（自控 MCP server 最小子集，无头/<code>_meta</code> 校验）；<code>go.mod</code>（无 MCP SDK 依赖）。</li><li>运行态：<code>var/cabin1/</code>（星核/Temporal 运行、mTLS 7443、触点 cabin1-vm 常驻；本机只读检查 pid 28528/30312）；<code>var/ms12-evidence/acceptance-report.md</code>（首舱段闭环、演练与 MTTR 证据）。</li></ul>
   </article>
   </div>
-  <div class="footer-note">Agent OS · docs/design/ms13-mcp-binding-eval.html · 由 docs/design/ms13-mcp-binding-eval.md 生成（文本一致；图为内联 SVG）</div>
+  <div class="footer-note">天枢 · Dubhe · docs/design/ms13-mcp-binding-eval.html · 由 docs/design/ms13-mcp-binding-eval.md 生成（文本一致；图为内联 SVG）</div>
 </div>
 </div>
 <button class="back-top" type="button" aria-label="返回顶部">↑ 顶部</button>

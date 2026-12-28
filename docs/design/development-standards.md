@@ -1,7 +1,7 @@
-# Agent OS 开发规范
+# 天枢 · Dubhe 开发规范
 
 > 状态：v1.0 · 2026-12-26 · 配套 `docs/design/system-design.md`（系统设计，简写 SD）与 `docs/design/roadmap.md`（路线图，简写 RM）
-> 适用对象：所有参与 Agent OS 开发的 Agent 与工程师
+> 适用对象：所有参与天枢 · Dubhe 开发的 Agent 与工程师
 > 硬约束：**代码文件禁止任何形式的注释**（§2）。规范先行、清理在后：RM MS-00 落地规范与检查工具，MS-01 清理 v0.1 存量注释。
 
 ## 0. 文档控制

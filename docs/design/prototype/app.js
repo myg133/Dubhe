@@ -452,8 +452,8 @@
     }).join("");
     return `<aside class="sidebar">
       <div class="brand">
-        <div class="brand-mark">A</div>
-        <div><div class="brand-name">AGENT OS</div><div class="brand-sub">运行控制台 · RUNTIME</div></div>
+        <div class="brand-mark">枢</div>
+        <div><div class="brand-name">天枢 · DUBHE</div><div class="brand-sub">运行控制台 · RUNTIME</div></div>
       </div>
       <div class="runtime-chip">
         <span class="live"><i></i><b>${esc(P.runtime.core_id)}</b> · ${esc(P.runtime.deployment_mode)}</span>

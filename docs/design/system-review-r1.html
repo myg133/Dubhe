@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light">
-<title>Agent OS 首版高层级自检与 Review（R1）</title>
+<title>天枢 · Dubhe 首版高层级自检与 Review（R1）</title>
 <style>
 :root{--bg:#f3f5f8;--panel:#fff;--ink:#1f2937;--ink-strong:#0f172a;--muted:#64748b;--line:#e2e8f0;--line-strong:#cfd8e3;--soft:#f8fafc;--accent:#1d4ed8;--accent-soft:#eff6ff;--th:#f1f5f9;--code-bg:#0f172a;--code-ink:#e2e8f0;--inline-bg:#eef2f7}
 *{box-sizing:border-box}
@@ -123,7 +123,7 @@ tbody td:first-child{color:var(--ink-strong)}
 <div class="layout">
 <aside class="sidebar">
   <div class="side-brand">
-    <a class="brand-title" href="system-review-r1.html">Agent OS 系统自检与 Review</a>
+    <a class="brand-title" href="system-review-r1.html">天枢 · Dubhe 系统自检与 Review</a>
     <div class="brand-sub">首版建成后高层级自检 · R1</div>
   </div>
   <nav class="pagenav"><a href="system-review-r1.html" class="active">自检 Review R1</a></nav>
@@ -166,7 +166,7 @@ tbody td:first-child{color:var(--ink-strong)}
   </div>
   <div class="page" id="top">
   <article>
-<h1>Agent OS 首版高层级自检与 Review（R1）</h1>
+<h1>天枢 · Dubhe 首版高层级自检与 Review（R1）</h1>
 <blockquote><p>日期：2026-12-28 · 范围：设计一致性、as-built 差异、业务逻辑推演、缺失能力清单、架构理念忠实度</p><p>审查对象：<code>docs/design/system-design.md</code>（DEC-01..129）、<code>docs/architecture-v7.md</code>（概念层与 T-01..T-08）、<code>core/</code>、<code>northbound/</code>、<code>touchpoint/</code>、<code>shared/</code> 与测试、既有验收证据、运行态只读查询</p><p>纪律：只读审查；项目内唯一新增 <code>docs/design/system-review-r1.md</code> 与 <code>docs/design/system-review-r1.html</code>；未改任何既有文件（<code>var/design-gen</code> 为 gitignored 本地工具，本次未改其 <code>build.mjs</code>，以其同一渲染逻辑单页生成）；未执行 git；未触碰 VM；未动 <code>web/console</code> 与既有 <code>docs/design</code> 文件；未重启任何进程；未注入事件；未读取/输出任何密钥值；未访问需要令牌的接口（admin/IdP 令牌均未读取），审计与任务计数引用既有证据 <code>var/ms12-evidence/cut14-core-final-check.txt</code>。</p><p>口径：<code>成立</code>＝行为链、条款、代码与测试一致且可核对；<code>部分成立</code>＝主路径成立但存在明确缺口；<code>缺口</code>＝关键能力缺失或防线止于假设；<code>依赖假设</code>＝结论依赖尚未验证或未拍板的外部条件。</p></blockquote>
 <h2 id="h-1"><a class="anchor" href="#h-1">#</a>0. 结论速览</h2>
 <div class="table-wrap"><table><thead><tr><th>维度</th><th>结论</th></tr></thead><tbody><tr><td>设计一致性</td><td>概念层（星核/星体/星云/触点分类/星锚/星桥/星门/元数据注册中心）与「概念保留、机制按现行决定」口径<strong>自洽</strong>，v7 T-01..T-08 逐条落点成立；但 SD 契约主表滞后于 MS-12 与第二刀 DEC-121..128，另有 §0.3 过期语句、§7.1 过强断言、D29/D38 未实现未标明、成本模型与 OS 感知器冲突、DEC-127 角色放宽待确认等 11 处需收口（见 §1）。</td></tr><tr><td>as-built 差异</td><td>主闭环与 13 类安全/治理特性（mTLS、审批绑定、双签/幂等/对账、急停/接管、热更新、保留期、沙箱、熔断、指标等）与 SD 总体一致；发现 <strong>17 项「文档→实现」偏差</strong>与 <strong>15 项「实现→文档」滞后/未写</strong>（见 §2），其中 6 项直接影响安全或治理判断。</td></tr><tr><td>业务推演</td><td>12 个场景：<strong>成立 1（S1）</strong>、<strong>部分成立 5（S2、S4、S7、S11、S12）</strong>、<strong>缺口 6（S3、S5、S6、S8、S9、S10）</strong>（判定逐场景见 §4）。主闭环站得住；第二舱段、跨系统联动、外部 agent 规模化、长期运行与生产落地接不住。</td></tr><tr><td>架构理念忠实度</td><td>「双向通信与事件触发是核心」「治理是关口（主路径）」最忠实；「星核只推理」「skill 触点侧强绑定不留存」基本忠实；「通用星锚」被内置 OS 感知器与 <code>core</code> 硬编码业务工具后缀部分侵蚀；「状态全部外置」对进程重启成立、对多实例与 northbound 会话/上传不成立（见 §3）。</td></tr><tr><td>缺失能力</td><td>去重合并后：<strong>生产阻断 7 项、重要 20 项、增强 11 项</strong>（见 §5）；其中新增的高优先项是证书生命周期、保留期清理未启用、多实例北向状态、唤醒累计上限 30 的无声停摆、跨系统编排与依赖建模、模型网关故障不排队。</td></tr></tbody></table></div>
@@ -290,7 +290,7 @@ tbody td:first-child{color:var(--ink-strong)}
 <p>代码/证据引用说明：本报告中的 <code>file:line</code> 均来自本次对 <code>D:\Projects\agent_OS</code> 的只读检索；测试名来自全仓 <code>*_test.go</code> 清单（共 80 个测试文件、274 个 <code>Test*</code> 函数，不含 <code>var/</code> 与 <code>bin/</code>）；真实证据引用 <code>var/ms12-evidence/</code>、<code>var/ms13-evidence/</code> 与 <code>docs/design/ms11-decision-gate.md</code>。HTML 由 <code>var/design-gen</code> 同一套解析/样式以单页模式生成（未修改 <code>build.mjs</code>，未重写既有 HTML）。</p>
   </article>
   </div>
-  <div class="footer-note">Agent OS · docs/design/system-review-r1.html · 由 docs/design/system-review-r1.md 生成（文本一致；图为内联 SVG）</div>
+  <div class="footer-note">天枢 · Dubhe · docs/design/system-review-r1.html · 由 docs/design/system-review-r1.md 生成（文本一致；图为内联 SVG）</div>
 </div>
 </div>
 <button class="back-top" type="button" aria-label="返回顶部">↑ 顶部</button>

@@ -3,7 +3,7 @@
   "source": "SD §3.3.1, §8.3, §8.5, §8.9",
   "protocol": "hub.v1",
   "gateway": {
-    "name": "Agent OS Hub",
+    "name": "天枢 · Dubhe Hub",
     "role": "StarGate northbound gateway",
     "protocol_version": "hub.v1",
     "base_url": "<gateway-origin>",

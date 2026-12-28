@@ -282,11 +282,12 @@ func TestMS07ConsoleUIEndToEnd(t *testing.T) {
 		"07-audit-evidence.png", "08-manage-ops-touchpoint-access.png", "09-estop-global-confirm.png",
 		"10-estop-active-banner.png", "11-unknown-combined.png", "12-readonly-check.png",
 		"13-gate-modal.png", "14-auditor-readonly.png", "15-audit-chain.png",
+		"16-peer-situation.png", "17-todo-complete.png", "18-map-storm.png",
 	}
 	for _, s := range requiredShots {
 		_ = os.Remove(filepath.Join(shotsDir, s))
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 210*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 320*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, nodePath, driver)
 	cmd.Env = cmdEnv

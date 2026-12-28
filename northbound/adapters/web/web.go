@@ -8,7 +8,7 @@ const testPageHTML = `<!DOCTYPE html>
 <html lang="zh">
 <head>
 <meta charset="utf-8">
-<title>Agent OS Hub Test Page</title>
+<title>天枢 · Dubhe Hub Test Page</title>
 <style>
 body{font-family:system-ui,sans-serif;margin:24px;max-width:960px}
 textarea,input,button{font:inherit;margin:4px 0;padding:6px}
@@ -18,7 +18,7 @@ pre{background:#f4f4f4;padding:12px;min-height:160px;white-space:pre-wrap}
 </style>
 </head>
 <body>
-<h1>Agent OS Hub 测试页（hub.v1）</h1>
+<h1>天枢 · Dubhe Hub 测试页（hub.v1）</h1>
 <div class="row">
 <input id="base" placeholder="hub base url" value="">
 <input id="token" placeholder="IdP access token">

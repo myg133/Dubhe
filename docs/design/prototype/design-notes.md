@@ -1,4 +1,4 @@
-# Agent OS 运行控制台 · 静态 UI/UX 原型设计说明
+# 天枢 · Dubhe 运行控制台 · 静态 UI/UX 原型设计说明
 
 > 原型版本：`proto-ui-0.2`（三层结构重排）· 快照时间：2026-12-26 17:22:10（Asia/Shanghai）
 > 设计依据：`docs/design/system-design.md` v1.0（实现级设计，引用简称 SD）、`docs/design/roadmap.md`、`docs/architecture-v3.md`，以及已落地的 `core/*` 代码（只读参考）。

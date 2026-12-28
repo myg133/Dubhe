@@ -1,6 +1,6 @@
 window.PROTO = {
   "meta": {
-    "title": "Agent OS 运行控制台 · 静态 UI/UX 原型",
+    "title": "天枢 · Dubhe 运行控制台 · 静态 UI/UX 原型",
     "snapshot_ms": 1798276930000,
     "snapshot_label": "2026-12-26 17:22:10",
     "timezone": "Asia/Shanghai",

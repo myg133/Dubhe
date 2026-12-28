@@ -24,7 +24,7 @@
   const MODULES = [
     { id: "events-funnel", name: "事件与漏斗", tagline: "事件日志、消费游标与 L1 规则漏斗", desc: "接收星锚上行事件，按 L0 去重、持久化与游标确认，再经 L1 规则漏斗完成阻断、丢弃与触发判定。", boundary: "L1 只做规则、配额、急停/接管阻断与意图模板，不调用模型；不替用户选舱段。", refs: ["core/funnel", "core/gateway", "CTR-S-19"] },
     { id: "orchestration", name: "任务与编排", tagline: "任务状态机、预算暂停与编排步骤", desc: "以任务为基本单位驱动准备、审批、命令、回执与对账；接管期间暂停自动执行，只提供信息、建议与操作单。", boundary: "任务运行不直接访问业务系统；全部工具经星锚 MCP 与 PEP 关口。", refs: ["core/orchestration", "CTR-M-06", "DEC-56"] },
-    { id: "approval", name: "审批", tagline: "风险门槛、双人审批与敏感度揭示", desc: "展示审批门槛、凭证 TTL、不可逆双人规则与审批进度；S2/S3 审批人可经审计 break-glass 揭示参数与影响。", boundary: "审批决定绑定 approval_id + args_digest + 幂等键；拒绝必须给理由，服务端校验。", refs: ["core/governance", "CTR-N-04", "DEC-10"] },
+    { id: "approval", name: "审批", tagline: "风险门槛、双人审批与敏感度揭示", desc: "展示审批门槛、凭证 TTL、不可逆双人规则与审批进度；S2/S3 审批人可经审计 揭示参数与影响。", boundary: "审批决定绑定 approval_id + args_digest + 幂等键；拒绝必须给理由，服务端校验。", refs: ["core/governance", "CTR-N-04", "DEC-10"] },
     { id: "command-receipt", name: "命令与回执", tagline: "命令下发、PEP 复核与回执验签", desc: "星核向星锚下发命令并验证签名回执；回执与任务、步骤、幂等键、摘要绑定。", boundary: "回执验签失败或绑定不一致时不会推进任务；只读核对不写任务与记忆。", refs: ["core/gateway", "touchpoint/pep", "CTR-S-07"] },
     { id: "reconcile-unknown", name: "对账与结果判定", tagline: "对账等待、接管冻结与人工结果判定", desc: "写操作结果未能确认时进入对账轮询；接管立即冻结在途对账，等待接管人判定；超时仍未收敛才进入结果判定队列。", boundary: "人工判定需 ops；终态任务的接管与判定为合并操作并写审计；系统不猜测、不自动重试写操作。", refs: ["core/orchestration", "CTR-D-05", "DEC-56"] },
     { id: "situation-memory", name: "态势与记忆", tagline: "态势六对象与三类记忆裁剪视图", desc: "展示系统、实体、异常、依赖边与归属；记忆只呈现经裁剪的记录，候选记忆不参与检索。", boundary: "态势按部门隔离与敏感度裁剪；跨部门 break-glass 仍留待专门设计；记忆不保存自由文本原文。", refs: ["core/situation", "core/memory", "CTR-D-10"] },
@@ -114,8 +114,12 @@
     wsPushCount: 0,
     wsLastPushAt: 0,
     selectedReceiptId: "",
+    receiptScroll: 0,
     auditFocus: "",
+    auditScroll: 0,
     auditFilter: { event_type: "", task_id: "", keyword: "" },
+    timelineStage: "",
+    todoNotice: null,
     comments: {},
     conflicts: {},
     busy: {},
@@ -145,7 +149,7 @@
       quarantine: { peerId: "", mode: "quarantine", reason: "", confirm: false },
       joinReason: {}, joinError: {}, joinBusy: {}
     },
-    topology: { sessions: [], total: 0 },
+    topology: { sessions: [], total: 0, available: true },
     mapView: { zoom: 1, panX: 0, panY: 0 },
     mapPulse: { queue: [], active: null, timer: null, replayTimer: null, lastStart: 0, lastLiveAt: 0, replayIdx: 0, seenSeq: 0, seenInit: false },
     modal: null,
@@ -626,7 +630,7 @@
 
   function resetDataState() {
     stopMapAnimation();
-    state.topology = { sessions: [], total: 0 };
+    state.topology = { sessions: [], total: 0, available: true };
     state.mapView = { zoom: 1, panX: 0, panY: 0 };
     state.mapPulse = { queue: [], active: null, timer: null, replayTimer: null, lastStart: 0, lastLiveAt: 0, replayIdx: 0, seenSeq: 0, seenInit: false };
     state.events = [];
@@ -648,8 +652,12 @@
     state.wsPushCount = 0;
     state.wsLastPushAt = 0;
     state.selectedReceiptId = "";
+    state.receiptScroll = 0;
     state.auditFocus = "";
+    state.auditScroll = 0;
     state.auditFilter = { event_type: "", task_id: "", keyword: "" };
+    state.timelineStage = "";
+    state.todoNotice = null;
     state.comments = {};
     state.conflicts = {};
     state.busy = {};
@@ -989,7 +997,10 @@
         const res = results[i];
         if (res.status !== "fulfilled") {
           if (res.reason && res.reason.status === 401) return;
-          if ((key === "bridgeOverview" || key === "topology") && res.reason && (res.reason.status === 404 || res.reason.code === "ERR_CN_NOT_FOUND")) continue;
+          if ((key === "bridgeOverview" || key === "topology") && res.reason && (res.reason.status === 404 || res.reason.code === "ERR_CN_NOT_FOUND")) {
+            if (key === "topology") state.topology = { sessions: [], total: 0, available: false };
+            continue;
+          }
           failed.push(key + "(" + ((res.reason && (res.reason.code || res.reason.status)) || "ERR") + ")");
           continue;
         }
@@ -1025,7 +1036,7 @@
             can_approve: Boolean(data.can_approve)
           };
         } else if (key === "topology") {
-          state.topology = { sessions: Array.isArray(data.sessions) ? data.sessions : [], total: Number(data.total || 0) };
+          state.topology = { sessions: Array.isArray(data.sessions) ? data.sessions : [], total: Number(data.total || 0), available: true };
         }
       }
       if (!state.selectedReceiptId && state.receipts.length > 0) state.selectedReceiptId = state.receipts[0].receipt_id;
@@ -1036,7 +1047,7 @@
       state.loaded = true;
       state.loadErrors = failed;
       noteNewMapEvents();
-      if (!isTyping()) renderApp();
+      if (!isTyping()) scheduleRender();
     } finally {
       state.refreshing = false;
       if (state.pendingRefresh) {
@@ -1096,12 +1107,65 @@
     return state.estop.find((r) => r.scope === scope && (scope === "global" || r.target === (target || ""))) || null;
   }
 
+  function currentCoreId() {
+    const b = state.pipeline && state.pipeline.bridge;
+    const idn = (state.bridgeAdmin && state.bridgeAdmin.identity) || (b && b.identity) || null;
+    return String((idn && idn.core_id) || (b && b.core_id) || (state.pipeline && state.pipeline.core_id) || "");
+  }
+
+  function currentBridgeId() {
+    const b = state.pipeline && state.pipeline.bridge;
+    const idn = (state.bridgeAdmin && state.bridgeAdmin.identity) || (b && b.identity) || null;
+    return String((idn && idn.bridge_id) || (b && b.bridge_id) || "");
+  }
+
+  function sensRank(v) {
+    const s = String(v || "S0").toUpperCase();
+    if (s === "S3") return 3;
+    if (s === "S2") return 2;
+    if (s === "S1") return 1;
+    return 0;
+  }
+
+  function peerSituationView(p) {
+    const s = p && p.situation_summary;
+    if (!s) return null;
+    const cap = sensRank((state.identity && state.identity.max_sensitivity) || "S0");
+    const need = sensRank(s.max_sensitivity || "S0");
+    const base = {
+      generatedAtMs: Number(s.generated_at_ms || p.situation_pulled_at_ms || 0),
+      readOnly: s.read_only !== false,
+      maxSensitivity: s.max_sensitivity || "—",
+      depts: Array.isArray(s.depts) ? s.depts : []
+    };
+    if (cap < need) return Object.assign(base, { trimmed: true, reason: "cap", counts: null, systems: [], hiddenSystems: 0 });
+    const all = Array.isArray(s.systems) ? s.systems : [];
+    const systems = all.filter((x) => sensRank((x && x.sensitivity) || s.max_sensitivity || "S0") <= cap);
+    const hidden = all.length - systems.length;
+    const raw = s.counts || {};
+    const counts = {
+      systems: raw.systems !== undefined ? raw.systems : systems.length,
+      entities: raw.entities !== undefined ? raw.entities : 0,
+      anomalies: raw.anomalies !== undefined ? raw.anomalies : 0,
+      active_anomalies: raw.active_anomalies !== undefined ? raw.active_anomalies : 0
+    };
+    return Object.assign(base, { trimmed: hidden > 0, reason: hidden > 0 ? "system_cap" : "", counts: counts, systems: systems, hiddenSystems: hidden, anomaliesBySeverity: s.anomalies_by_severity || {} });
+  }
+
+  function peerSituationLine(p) {
+    const sv = peerSituationView(p);
+    if (!sv) return "对端态势 未同步";
+    if (sv.trimmed && !sv.counts) return "对端态势 已裁剪";
+    const c = sv.counts || {};
+    return "对端态势 系统" + (c.systems || 0) + "·实体" + (c.entities || 0) + "·异常" + (c.anomalies || 0) + (sv.trimmed ? "·裁剪" : "");
+  }
+
   function todoItems() {
     const items = [];
     for (const a of state.approvals) {
       const eff = effectiveApprovalStatus(a);
       if (eff !== "pending") continue;
-      const summary = a.trimmed ? "敏感内容已裁剪 · 需揭示后决定" : (a.request_summary || a.impact || "等待审批决定");
+      const summary = a.trimmed ? "内容已裁剪 · 待揭示" : (a.request_summary || a.impact || "等待审批决定");
       items.push({
         key: "approval:" + a.approval_id,
         type: "approval",
@@ -1210,8 +1274,16 @@
 
   function bridgeInfo() {
     const b = (state.pipeline && state.pipeline.bridge) || null;
-    if (!b || b.enabled === false) return null;
-    return b;
+    if (b && b.enabled !== false) return b;
+    const ba = state.bridgeAdmin || {};
+    if (ba.enabled && (ba.identity || (Array.isArray(ba.peers) && ba.peers.length))) {
+      return {
+        enabled: true, identity: ba.identity, peers: ba.peers || [], connected_peers: ba.connected_peers || 0,
+        quarantined_peers: ba.quarantined_peers || [],
+        bridge_id: (ba.identity && ba.identity.bridge_id) || "", core_id: (ba.identity && ba.identity.core_id) || ""
+      };
+    }
+    return null;
   }
 
   function bridgePeers() {
@@ -1374,6 +1446,8 @@
 
   function applyRoute() {
     const parsed = parseHash();
+    if (parsed.view !== "todo" || !parsed.param || (state.todoNotice && parsed.param !== state.todoNotice.to)) state.todoNotice = null;
+    if (parsed.view !== "timeline" || state.route.view !== "timeline" || state.route.param !== parsed.param) state.timelineStage = "";
     state.route = { view: parsed.view, param: parsed.param };
     if (parsed.pendingEstop) {
       if (!readOnly()) openEstopModal("global", "");
@@ -1618,7 +1692,7 @@
     state.wsLastPushAt = item.ts;
     noteMapLiveItem(item);
     if (state.token && state.route.view === "map" && !isTyping()) {
-      renderApp();
+      scheduleRender();
       if (!item.noise) flashMapNodes(item.nodes || []);
     }
   }
@@ -1718,6 +1792,16 @@
     const cr = crumbForRoute();
     const titleEl = $("view-title");
     if (titleEl) titleEl.textContent = cr.title;
+    const coreEl = $("core-identity");
+    if (coreEl) {
+      clearNode(coreEl);
+      const cid = currentCoreId();
+      const bid = currentBridgeId();
+      coreEl.dataset.coreId = cid;
+      coreEl.title = cid ? ("当前星核 " + cid + (bid ? " · 星桥 " + bid : "")) : "当前星核未标识";
+      coreEl.appendChild(e("span", { class: "core-k" }, "星核"));
+      coreEl.appendChild(e("b", { class: "core-id mono" }, cid || "未标识"));
+    }
     updateWsStatusDom();
     updateNav();
     updateEstopBanner();
@@ -1799,7 +1883,7 @@
       for (const m of MODULES) {
         modWrap.appendChild(e("button", {
           type: "button", class: "nav-link", title: m.tagline, dataset: { route: "module", param: m.id }
-        }, e("span", { class: "nav-dot info" }), e("span", { class: "nl-text" }, m.name)));
+        }, e("span", { class: "nl-text" }, m.name)));
       }
     }
     const manWrap = $("nav-manage");
@@ -1808,7 +1892,7 @@
       for (const m of MANAGE_PAGES) {
         manWrap.appendChild(e("button", {
           type: "button", class: "nav-link", title: m.desc, dataset: { route: "manage", param: m.id }
-        }, e("span", { class: "nav-dot info" }), e("span", { class: "nl-text" }, m.name)));
+        }, e("span", { class: "nl-text" }, m.name)));
       }
     }
     const view = state.route.view;
@@ -1997,12 +2081,13 @@
     });
     const status = $("map-flow-status");
     if (status) {
+      status.setAttribute("data-queue", String((state.mapPulse && state.mapPulse.queue ? state.mapPulse.queue.length : 0)));
       if (active) {
         status.textContent = active.source === "replay" ? "回放驱动" : "实时驱动";
         status.setAttribute("data-source", active.source || "live");
         status.setAttribute("data-active", "true");
       } else {
-        status.textContent = mapIsSilent() ? "静默回放待触发" : "等待事件";
+        status.textContent = mapIsSilent() ? "待触发" : "等待事件";
         status.setAttribute("data-active", "false");
       }
     }
@@ -2225,7 +2310,6 @@
       const by = bridgeYs[i];
       const bHealth = p.quarantined ? "isolated" : (p.enabled === false ? "stale" : (p.connected ? "ok" : "anomaly"));
       const peerHealth = bHealth;
-      const peerSkills = p.catalog && Array.isArray(p.catalog.skills) ? p.catalog.skills.length : 0;
       nodes.push({
         key: "bridge:" + pk, type: "bridge", id: pk, cx: rmX, cy: by,
         badge: "星桥", title: "本核星桥", health: bHealth, anomalies: 0,
@@ -2239,8 +2323,8 @@
         key: "peer:" + pk, type: "peer", id: pk, cx: farX, cy: by,
         badge: "星核 · 对端", title: shortText(p.core_id || p.peer_id || "—", 14), health: peerHealth, anomalies: 0,
         lines: [
-          "联邦对端 · " + bridgePeerStateText(p),
-          "技能 " + peerSkills + " · 敏感度 " + (p.max_sensitivity || "—")
+          "联邦对端 · " + bridgePeerStateText(p) + " · 敏感度 " + (p.max_sensitivity || "—"),
+          peerSituationLine(p)
         ],
         route: { view: "manage", param: "bridge" }
       });
@@ -2257,12 +2341,13 @@
       });
       edges.push({ key: "trunk:bridge:none", type: "bridge", role: "trunk", from: "bridge:none", to: "core", x1: 616, y1: by, x2: 568, y2: coreY });
     }
-    const gwHealth = (!state.wsConnected) ? "stale" : ((sessionTotal > 0 || shownSessions.length > 0) ? "ok" : "stale");
+    const topoAvailable = !(state.topology && state.topology.available === false);
+    const gwHealth = (!state.wsConnected) ? "stale" : ((sessionTotal > 0 || shownSessions.length > 0 || !topoAvailable) ? "ok" : "stale");
     nodes.push({
       key: "gateway", type: "gateway", id: "stargate", cx: rmX, cy: gatewayY,
       badge: "星门", title: "星门", health: gwHealth, anomalies: 0,
       lines: [
-        "北向入口 · 会话 " + (sessionTotal || shownSessions.length || 0),
+        topoAvailable ? ("北向入口 · 会话 " + (sessionTotal || shownSessions.length || 0)) : "北向入口 · 当前会话已连接",
         "hub.v1 · REST / WSS"
       ],
       route: { view: "manage", param: "ops-config" }
@@ -2307,6 +2392,30 @@
     return "M " + e.x1 + " " + e.y1 + " C " + (e.x1 + dx) + " " + e.y1 + " " + (e.x2 - dx) + " " + e.y2 + " " + e.x2 + " " + e.y2;
   }
 
+  function topoGlyphEl(health, cx, cy) {
+    if (health === "anomaly") return svgEl("rect", { class: "topo-glyph glyph-anomaly", x: cx - 3.5, y: cy - 3.5, width: 7, height: 7, transform: "rotate(45 " + cx + " " + cy + ")", fill: "#d85454" });
+    if (health === "stale") return svgEl("path", { class: "topo-glyph glyph-stale", d: "M " + cx + " " + (cy - 4) + " L " + (cx + 4) + " " + (cy + 3.5) + " L " + (cx - 4) + " " + (cy + 3.5) + " Z", fill: "#d09c3c" });
+    if (health === "isolated") return svgEl("rect", { class: "topo-glyph glyph-isolated", x: cx - 3.5, y: cy - 3.5, width: 7, height: 7, fill: "none", stroke: "#9a7be0", "stroke-width": "1.6" });
+    return svgEl("circle", { class: "topo-glyph glyph-ok", cx: cx, cy: cy, r: 3.6, fill: "#34a877" });
+  }
+
+  function topoOverlapCount(model) {
+    const boxes = model.nodes.map((n) => {
+      const sz = TOPO_SIZES[n.type] || [150, 86];
+      return { x: n.cx - sz[0] / 2, y: n.cy - sz[1] / 2, w: sz[0], h: sz[1] };
+    });
+    let count = 0;
+    for (let i = 0; i < boxes.length; i += 1) {
+      for (let j = i + 1; j < boxes.length; j += 1) {
+        const a = boxes[i], b = boxes[j];
+        const ox = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
+        const oy = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+        if (ox > 4 && oy > 4) count += 1;
+      }
+    }
+    return count;
+  }
+
   function topoNodeEl(n, activeNodes) {
     const size = TOPO_SIZES[n.type] || [150, 86];
     const w = size[0], h = size[1];
@@ -2314,7 +2423,7 @@
     const attrs = {
       class: "topo-node node-" + n.type + " health-" + n.health + (activeNodes.has(n.key) ? " flowing" : ""),
       "data-node-key": n.key, "data-node-type": n.type, "data-node-id": n.id,
-      "data-health": n.health, "data-anomalies": String(n.anomalies || 0)
+      "data-health": n.health, "data-glyph": n.health, "data-anomalies": String(n.anomalies || 0)
     };
     if (n.type === "bridge") attrs["data-map-node"] = "bridge:" + n.id;
     else if (n.type === "anchor") attrs["data-map-node"] = "tp:" + n.id;
@@ -2329,6 +2438,7 @@
     const bw = 14 + n.badge.length * 10.4;
     kids.push(svgEl("rect", { class: "topo-badge-bg", x: x + 10, y: y + 9, width: bw, height: 16, rx: 5 }));
     kids.push(svgEl("text", { class: "topo-badge", x: x + 17, y: y + 21 }, n.badge));
+    kids.push(topoGlyphEl(n.health, x + 10 + bw + 9, y + 17));
     if (n.type === "core") {
       kids.push(svgEl("text", { class: "topo-state", x: x + w - 10, y: y + 21, "text-anchor": "end" }, "状态 " + topoHealthLabel(n.health)));
       kids.push(svgEl("text", { class: "topo-title", x: x + 11, y: y + 45 }, n.title));
@@ -2383,7 +2493,8 @@
     const nodeEls = model.nodes.map((n) => topoNodeEl(n, activeNodes));
     const svg = svgEl("svg", {
       id: "map-topology-svg", viewBox: "0 0 " + model.W + " " + model.H,
-      role: "img", "aria-label": "星核关系拓扑", preserveAspectRatio: "xMidYMid meet"
+      role: "img", "aria-label": "星核关系拓扑", preserveAspectRatio: "xMidYMid meet",
+      "data-overlap": String(topoOverlapCount(model)), "data-nodes": String(model.nodes.length), "data-edges": String(model.edges.length)
     }, defs, svgEl("g", { class: "topo-edges" }, edgeNodes), svgEl("g", { class: "topo-labels" }, labels), svgEl("g", { class: "topo-nodes" }, nodeEls));
     bindMapTopology(svg, model.W, model.H);
     return svg;
@@ -2463,7 +2574,7 @@
     const states = [["ok", "正常"], ["anomaly", "异常"], ["stale", "过期"], ["isolated", "隔离"]];
     const edges = [["south", "南向关系"], ["federal", "联邦关系"], ["north", "北向关系"], ["self", "自锚关系"], ["dependency", "依赖"]];
     return e("div", { class: "map-legend" },
-      e("div", { class: "map-legend-row" }, ...states.map(([k, text]) => e("span", { class: "map-legend-item" }, e("i", { class: "lg-dot health-" + k, "data-health": k }), e("span", null, text)))),
+      e("div", { class: "map-legend-row" }, ...states.map(([k, text]) => e("span", { class: "map-legend-item" }, e("i", { class: "lg-dot lg-glyph glyph-" + k, "data-health": k }), e("span", null, text)))),
       e("div", { class: "map-legend-row" }, ...edges.map(([k, text]) => e("span", { class: "map-legend-item" }, e("i", { class: "lg-line edge-" + k, "data-edge-type": k }), e("span", null, text))))
     );
   }
@@ -2513,7 +2624,7 @@
         live,
         state.wsConnected && silent ? e("span", { class: "map-silent-chip" }, "实时流静默中，最近事件 ↓") : null,
         !loaded ? e("span", { class: "map-silent-chip" }, "加载中…") : null,
-        e("span", { class: "map-push-count", id: "map-ws-count" }, "推送 " + state.wsPushCount)
+        e("span", { class: "map-push-count", id: "map-ws-count" }, "推送 " + state.wsPushCount + " 条")
       ),
       e("div", { class: "map-hud-right" },
         state.estop.length ? e("span", { class: "map-hpill danger" }, "急停生效 " + state.estop.length) : null,
@@ -2523,7 +2634,7 @@
     );
     const silentBanner = e("div", { class: "map-silent" + (silent ? "" : " hidden") },
       e("span", { class: "map-silent-tag" }, "实时流静默中"),
-      e("span", null, "最近事件 " + (latestEventTs ? fmtWhen(latestEventTs) : "—") + " · 以下为静默快照与回放")
+      e("span", null, "最近事件 " + (latestEventTs ? fmtWhen(latestEventTs) : "—") + " · 显示快照与回放")
     );
     const snapCard = (title, value, sub, onClick) => e("button", { type: "button", class: "snap-card", onClick },
       e("span", { class: "snap-k" }, title),
@@ -2544,7 +2655,7 @@
     const toolbar = e("div", { class: "topo-toolbar" },
       e("div", { class: "row wrap" },
         e("span", { class: "topo-toolbar-title" }, "关系拓扑"),
-        e("span", { class: "topo-flow-status", id: "map-flow-status", "data-active": "false" }, silent ? "静默回放待触发" : "等待事件")
+        e("span", { class: "topo-flow-status", id: "map-flow-status", "data-active": "false", "data-queue": String(state.mapPulse.queue.length) }, silent ? "待触发" : "等待事件")
       ),
       e("div", { class: "map-zoom" },
         zoomBtn("−", () => mapZoomStep(svg, 0.85), "缩小"),
@@ -2555,7 +2666,7 @@
     );
     const topologyWrap = e("div", { class: "map-topology-wrap" },
       toolbar,
-      e("div", { class: "map-topology", id: "map-topology" }, svg)
+      e("div", { class: "map-topology", id: "map-topology", dataset: { overlap: String(topoOverlapCount(model)), nodes: String(model.nodes.length), edges: String(model.edges.length) } }, svg)
     );
     const rail = e("aside", { class: "map-rail" },
       snapshotStrip,
@@ -2616,13 +2727,17 @@
       state.route.param = selectedKey;
     }
     if (!items.length) {
+      if (state.todoNotice && state.todoNotice.kind === "done") {
+        return e("div", { class: "empty-page todo-complete", dataset: { todoComplete: "1" } },
+          e("div", { class: "todo-done-mark" }, "✓"),
+          e("div", { class: "empty-title" }, "待办已清空"),
+          e("div", { class: "empty-sub" }, state.todoNotice.text || "已处理"),
+          routeButton("查看任务时间线", "timeline", "", { sm: true, cls: "primary" })
+        );
+      }
       return e("div", { class: "empty-page" },
-        e("div", { class: "empty-title" }, "没有待处理事项"),
-        e("div", { class: "empty-sub" }, "新的审批、结果判定或接管会出现在这里。"),
-        e("div", { class: "row wrap mt10" },
-          routeButton("查看任务时间线", "timeline", "", { sm: true }),
-          routeButton("返回总图大屏", "map", "", { sm: true })
-        )
+        e("div", { class: "empty-title" }, "暂无待办"),
+        routeButton("返回总图大屏", "map", "", { sm: true })
       );
     }
     const typeLabel = { approval: "待审批", unknown: "结果判定", takeover: "接管", budget: "预算暂停" };
@@ -2634,9 +2749,14 @@
       e("div", { class: "q-sub" }, it.sub || "—"),
       e("div", { class: "q-meta" }, typeof it.meta === "object" && it.meta ? it.meta : null)
     ));
+    const notice = state.todoNotice;
+    const auto = notice && notice.kind === "advance";
     const queuePanel = e("div", { class: "queue-panel" },
-      e("div", { class: "card queue-card" },
-        e("div", { class: "queue-head" }, e("div", { class: "queue-title" }, "待处理", chip(String(items.length), "neutral", "sm"))),
+      e("div", { class: "card queue-card", dataset: { todoNotice: auto ? "advance" : "" } },
+        e("div", { class: "queue-head" },
+          e("div", { class: "queue-title" }, "待处理", chip(String(items.length), "neutral", "sm")),
+          auto ? e("span", { class: "queue-status", id: "todo-queue-status" }, "已处理 · 下一条") : null
+        ),
         ...queueButtons
       )
     );
@@ -2674,19 +2794,19 @@
         kv("备注", r.note || "—"),
         kv("申请人", r.requester || "—")
       ),
-      e("div", { class: "note mt8" }, "请与对端管理员带外核对公钥指纹后再决定；批准后双方自动落配置并自动互 pin，拒绝后邀请码失效。")
+      e("div", { class: "note mt8" }, "批准后双方自动配置并互 pin；拒绝后邀请码失效。")
     );
     const actionChildren = [];
     if (readOnly()) {
-      actionChildren.push(e("div", { class: "note" }, "只读视图：不可决定。"));
+      actionChildren.push(e("div", { class: "note" }, "只读视图"));
     } else if (!canApprover()) {
-      actionChildren.push(e("div", { class: "note" }, "仅审批人可批准或拒绝建桥申请（服务端将 403）。"));
+      actionChildren.push(e("div", { class: "note" }, "仅审批人可决定"));
     } else {
-      const rejectBtn = actionButton("拒绝建桥申请", "bridge-join-reject", { requestId: rid }, { cls: "danger", disabled: busy || !reason.trim(), sm: true });
+      const rejectBtn = actionButton("拒绝", "bridge-join-reject", { requestId: rid }, { cls: "danger", disabled: busy || !reason.trim(), sm: true });
       actionChildren.push(e("div", { class: "field" },
-        e("label", { class: "field-label-sm", for: "bridge-join-comment" }, "审批意见 / 拒绝理由（拒绝必填）"),
+        e("label", { class: "field-label-sm", for: "bridge-join-comment" }, "意见（拒绝必填）"),
         e("input", {
-          id: "bridge-join-comment", class: "input wide", type: "text", placeholder: "填写批准说明或拒绝理由",
+          id: "bridge-join-comment", class: "input wide", type: "text", placeholder: "意见或拒绝理由",
           value: reason,
           onInput: (ev) => {
             state.bridgeUi.joinReason[rid] = ev.target.value;
@@ -2695,7 +2815,7 @@
         })
       ));
       actionChildren.push(e("div", { class: "row wrap" },
-        actionButton("批准并自动双向建桥", "bridge-join-approve", { requestId: rid }, { cls: "primary", disabled: busy, sm: true }),
+        actionButton("批准建桥", "bridge-join-approve", { requestId: rid }, { cls: "primary", disabled: busy, sm: true }),
         rejectBtn
       ));
       if (err) actionChildren.push(e("div", { class: "alert error" }, err));
@@ -2707,9 +2827,8 @@
     const impactCard = e("div", { class: "card brief-card" },
       e("div", { class: "section-k" }, "影响"),
       e("div", { class: "stack-sm" },
-        e("div", { class: "meta-line" }, "批准：写入对端配置（pin 该公钥、允许部门与敏感度上限），立即热加载并尝试互连。"),
-        e("div", { class: "meta-line" }, "拒绝：不建立任何信任，邀请码失效。"),
-        e("div", { class: "meta-line" }, "该动作属管理配置审批，不走任务审批队列。")
+        e("div", { class: "meta-line" }, "批准：写入对端配置并立即互连。"),
+        e("div", { class: "meta-line" }, "拒绝：邀请码失效，不建立信任。")
       )
     );
     const techBox = idBox("技术标识", [["request_id", rid], ["invite_id", r.invite_id || ""], ["审批人", state.identity ? state.identity.subject : ""]]);
@@ -2849,14 +2968,14 @@
       return wrap;
     }
     if (a.trimmed && !reveal) {
-      wrap.appendChild(e("div", { class: "alert warn" }, "敏感内容已裁剪，揭示后可审批。"));
+      wrap.appendChild(e("div", { class: "alert warn" }, "内容已裁剪 · 揭示后可审批"));
       if (canApprover()) {
         const err = state.bgError[id];
         wrap.appendChild(e("div", { class: "form-row" },
           e("div", { class: "field" },
-            e("label", { class: "field-label-sm", for: "break-glass-reason" }, "揭示原因（必填）"),
+            e("label", { class: "field-label-sm", for: "break-glass-reason" }, "揭示原因"),
             e("input", {
-              id: "break-glass-reason", class: "input", type: "text", placeholder: "填写揭示原因",
+              id: "break-glass-reason", class: "input", type: "text", placeholder: "原因",
               value: state.bgReason[id] || "",
               onInput: (ev) => {
                 state.bgReason[id] = ev.target.value;
@@ -2866,12 +2985,12 @@
             })
           ),
           e("div", { class: "row" },
-            actionButton("break-glass 揭示", "break-glass", { approvalId: id }, { id: "break-glass-btn", cls: "primary", disabled: busy || !(state.bgReason[id] || "").trim() })
+            actionButton("揭示", "break-glass", { approvalId: id }, { id: "break-glass-btn", cls: "primary", disabled: busy || !(state.bgReason[id] || "").trim() })
           )
         ));
         if (err) wrap.appendChild(e("div", { class: "alert error" }, err));
       } else if (!readOnly()) {
-        wrap.appendChild(e("div", { class: "note" }, "仅审批人可揭示"));
+        wrap.appendChild(e("div", { class: "note" }, "无揭示权限"));
       }
       if (readOnly()) wrap.appendChild(e("div", { class: "note" }, "只读视图"));
       return wrap;
@@ -2894,19 +3013,19 @@
     }
     if (readOnly()) return wrap;
     if (!canApprover()) {
-      wrap.appendChild(e("div", { class: "note" }, "当前身份不可审批"));
+      wrap.appendChild(e("div", { class: "note" }, "无审批权限"));
       return wrap;
     }
     if (isRequester) {
-      wrap.appendChild(e("div", { class: "note" }, "请求人不可审批本任务"));
+      wrap.appendChild(e("div", { class: "note" }, "请求人不可审批"));
       return wrap;
     }
     if (alreadyMine) {
-      wrap.appendChild(e("div", { class: "note" }, "你已批准，无需重复决定"));
+      wrap.appendChild(e("div", { class: "note" }, "已批准"));
       return wrap;
     }
     if (done >= need) {
-      wrap.appendChild(e("div", { class: "note" }, "审批人数已满足，等待工作流推进"));
+      wrap.appendChild(e("div", { class: "note" }, "已满足审批人数"));
       return wrap;
     }
     const argsDigest = reveal ? reveal.args_digest : a.args_digest;
@@ -2917,9 +3036,9 @@
     const comment = state.comments[id] || "";
     const rejectBtn = actionButton("拒绝", "reject", { approvalId: id }, { cls: "danger", disabled: busy || !comment.trim(), sm: true });
     wrap.appendChild(e("div", { class: "field" },
-      e("label", { class: "field-label-sm", for: "approval-comment" }, "审批意见 / 拒绝理由（拒绝必填）"),
+      e("label", { class: "field-label-sm", for: "approval-comment" }, "意见（拒绝必填）"),
       e("input", {
-        id: "approval-comment", class: "input wide comment", type: "text", placeholder: "填写意见或拒绝理由",
+        id: "approval-comment", class: "input wide comment", type: "text", placeholder: "意见或拒绝理由",
         value: comment,
         onInput: (ev) => {
           state.comments[id] = ev.target.value;
@@ -3001,7 +3120,7 @@
       return opt;
     }));
     const reasonEl = e("input", {
-      id: reasonId, class: "input wide", type: "text", placeholder: "说明判定依据（必填）",
+      id: reasonId, class: "input wide", type: "text", placeholder: "判定依据",
       value: reason, disabled: !eligible || Boolean(state.busy["unknown:" + key]),
       dataset: { unknownReason: key },
       onInput: (ev) => {
@@ -3010,16 +3129,16 @@
         if (b) b.disabled = !eligible || !ev.target.value.trim() || Boolean(state.busy["unknown:" + key]);
       }
     });
-    const btn = actionButton("接管并提交判定", "takeover-resolve", {
+    const btn = actionButton("接管并判定", "takeover-resolve", {
       taskId: u.task_id, runId: u.run_id, stepId: u.step_id, key
-    }, { id: btnId, cls: "primary", disabled: !eligible || !reason.trim() || Boolean(state.busy["unknown:" + key]), title: eligible ? "依次执行接管、结果判定、交还，全部写审计" : "需要 ops 与接管角色" });
+    }, { id: btnId, cls: "primary", disabled: !eligible || !reason.trim() || Boolean(state.busy["unknown:" + key]), title: eligible ? "依次接管、判定、交还，写审计" : "需要 ops 与接管角色" });
     nodes.push(e("div", { class: "form-row" },
       e("div", { class: "field" }, e("label", { class: "field-label-sm", for: selId }, "判定结果"), selectEl),
       e("div", { class: "field" }, e("label", { class: "field-label-sm", for: reasonId }, "判定原因（必填）"), reasonEl)
     ));
     nodes.push(e("div", { class: "row wrap" }, btn,
       activeTakeover ? chip("已接管", "violet", "sm") : null,
-      e("span", { class: "tiny muted" }, eligible ? "接管 → 判定 → 交还，全部写审计" : "需要 ops 与接管角色")
+      e("span", { class: "tiny muted" }, eligible ? "接管 · 判定 · 交还（写审计）" : "需要 ops 与接管角色")
     ));
     if (state.unknownError[key]) nodes.push(e("div", { class: "alert error" }, state.unknownError[key]));
     if (includeReadonly !== false) nodes.push(renderReadonlyAction(u.task_id));
@@ -3035,9 +3154,9 @@
     if (!terminal && !activeTakeover) {
       nodes.push(e("div", { class: "form-row" },
         e("div", { class: "field" },
-          e("label", { class: "field-label-sm", for: "takeover-reason" }, "手动接管原因（接管后自动执行与主动触发暂停）"),
+          e("label", { class: "field-label-sm", for: "takeover-reason" }, "接管原因"),
           e("input", {
-            id: "takeover-reason", class: "input wide", type: "text", placeholder: "例：人工核对后决定下一步",
+            id: "takeover-reason", class: "input wide", type: "text", placeholder: "原因",
             value: state.takeoverReason[taskId] || "",
             onInput: (ev) => { state.takeoverReason[taskId] = ev.target.value; }
           })
@@ -3049,9 +3168,9 @@
     if (canCancelTask(task)) {
       nodes.push(e("div", { class: "form-row" },
         e("div", { class: "field" },
-          e("label", { class: "field-label-sm", for: "cancel-reason" }, "取消任务原因"),
+          e("label", { class: "field-label-sm", for: "cancel-reason" }, "取消原因"),
           e("input", {
-            id: "cancel-reason", class: "input wide", type: "text", placeholder: "填写取消原因",
+            id: "cancel-reason", class: "input wide", type: "text", placeholder: "原因",
             value: state.cancelReason[taskId] || "",
             onInput: (ev) => { state.cancelReason[taskId] = ev.target.value; }
           })
@@ -3065,6 +3184,21 @@
     return e("div", { class: "stack" }, e("div", { class: "divider" }), ...nodes);
   }
 
+  function timelineStageForAudit(r) {
+    const ev = String((r && r.event_type) || "");
+    const dec = String((r && r.decision) || "");
+    if (ev === "command") return "command";
+    if (ev === "receipt") return "receipt";
+    if (ev === "approval") return "approval";
+    if (ev === "reconcile" || ev === "takeover" || ev === "unknown" || ev === "budget") return "reconcile";
+    if (ev === "admin" && (dec === "task_terminal" || dec === "task_canceling")) return "reconcile";
+    if (ev === "event") return "event";
+    if (ev === "funnel" || ev === "trigger") return "funnel";
+    return "task";
+  }
+
+  const TIMELINE_STAGE_TITLES = { event: "事件", funnel: "漏斗", task: "任务", approval: "审批", command: "命令", receipt: "回执", reconcile: "对账" };
+
   function renderTimeline() {
     const task = selectedTimelineTask();
     if (!task) {
@@ -3075,6 +3209,10 @@
     }
     const taskId = task.task_id;
     const audits = auditForTask(taskId).slice().sort((a, b) => (a.seq || 0) - (b.seq || 0));
+    const grouped = { event: [], funnel: [], task: [], approval: [], command: [], receipt: [], reconcile: [] };
+    for (const r of audits) grouped[timelineStageForAudit(r)].push(r);
+    const stageKeys = ["event", "funnel", "task", "approval", "command", "receipt", "reconcile"];
+    const selectedStage = stageKeys.includes(state.timelineStage) ? state.timelineStage : "";
     const approvals = approvalsForTask(taskId);
     const receipts = receiptsForTask(taskId);
     const unknownRecs = unknownsForTask(taskId);
@@ -3102,12 +3240,14 @@
       { key: "receipt", title: "回执", state: !hasReceipt ? (reconciling || unknownPending ? "active" : "idle") : (badReceipt ? "failed" : "done"), time: receipts.length ? (receipts[0].finished_at_ms || receipts[0].started_at_ms) : 0, summary: hasReceipt ? "回执 " + receipts.length + " 条 · " + (badReceipt ? "含失败" : "正常") : (reconciling ? "等待回执" : "暂无回执") },
       { key: "reconcile", title: "对账", state: task.reconciled ? "done" : (unknownPending ? "failed" : (reconciling || takeover || task.taken_over ? "active" : "idle")), time: 0, summary: task.reconciled ? "已对账收敛" : unknownPending ? "待人工判定" : reconciling ? (takeover || task.takeover_paused ? "已接管 · 对账冻结" : "对账中") : (hasReceipt ? "无需对账" : "未进入") }
     ];
+    for (const s of stageDefs) s.audits = grouped[s.key] || [];
 
     const rail = e("div", { class: "chain-rail" }, stageDefs.map((s) => e("button", {
-      type: "button", class: "rail-node " + s.state, dataset: { action: "jump-stage", stage: s.key }, title: s.title
+      type: "button", class: "rail-node " + s.state + (selectedStage === s.key ? " selected" : ""), dataset: { action: "jump-stage", stage: s.key }, title: s.title + " · 审计 " + s.audits.length + " 条"
     },
       e("span", { class: "rail-title" }, s.title),
-      e("span", { class: "rail-sub" }, s.state === "done" ? "完成" : s.state === "active" ? "进行中" : s.state === "failed" ? "异常" : "未触发")
+      e("span", { class: "rail-sub" }, s.state === "done" ? "完成" : s.state === "active" ? "进行中" : s.state === "failed" ? "异常" : "未触发"),
+      s.audits.length ? e("span", { class: "rail-count" }, "审计 " + s.audits.length) : null
     )));
 
     const stepsTable = steps.length ? simpleTable(["工具", "状态", "结果", "副作用"], steps.map((st) => [
@@ -3145,11 +3285,22 @@
       e("span", { class: "tiny" }, (r.principal && r.principal.user_id) || r.requester_id || "—")
     ]), "无命令审计", { compact: true }) : null;
 
-    const stageCards = stageDefs.map((s) => e("section", { class: "stage-card " + s.state, id: "stage-" + s.key },
+    const stageAuditRow = (r) => e("button", {
+      type: "button", class: "stage-audit-row", dataset: { action: "open-audit", auditId: r.audit_id || "" }
+    },
+      e("span", { class: "mono tiny muted" }, fmtWhen(r.timestamp_ms)),
+      e("span", { class: "stage-audit-main" }, auditPhrase(r)),
+      e("span", { class: "tiny muted" }, (r.principal && r.principal.user_id) || r.requester_id || "")
+    );
+
+    const stageCards = stageDefs.map((s) => e("section", { class: "stage-card " + s.state + (selectedStage === s.key ? " linked" : ""), id: "stage-" + s.key },
       e("div", { class: "stage-head" },
         e("div", { class: "stage-left" }, e("span", { class: "stage-title" }, s.title), stageStateChip(s.state)),
         e("span", { class: "stage-time" }, s.time ? fmtWhen(s.time) : "—")
       ),
+      selectedStage === s.key ? e("div", { class: "stage-audits", dataset: { stageAudits: s.key } },
+        s.audits.length ? s.audits.slice().reverse().slice(0, 12).map(stageAuditRow) : e("div", { class: "stage-audit-empty" }, "本阶段无审计锚点")
+      ) : null,
       e("p", { class: "stage-summary" }, s.summary),
       s.key === "event" ? e("div", { class: "meta-line" }, "来源 " + (task.source || "—") + " · 星锚 " + (task.source_touchpoint || "—")) : null,
       s.key === "funnel" ? e("div", { class: "meta-line" }, "模型 " + (task.model_tier || task.model_profile || "—") + " · 敏感度 " + (task.max_sensitivity || "—") + " · 预算工具调用 " + (task.budget ? task.budget.max_tool_calls : "—")) : null,
@@ -3161,13 +3312,14 @@
       s.key === "reconcile" && (reconciling || takeover || task.taken_over) && !readOnly() ? e("div", { class: "mt8" }, renderReadonlyAction(taskId)) : null
     ));
 
-    const anchorRows = audits.length ? audits.slice().reverse().slice(0, 8).map((r) => e("button", {
+    const sideAudits = selectedStage ? grouped[selectedStage] : audits.slice().reverse().slice(0, 8);
+    const anchorRows = sideAudits.length ? sideAudits.slice().reverse().slice(0, 16).map((r) => e("button", {
       type: "button", class: "anchor-row", dataset: { action: "open-audit", auditId: r.audit_id || "" }
     },
       e("span", { class: "anchor-time" }, fmtWhen(r.timestamp_ms)),
       e("span", { class: "anchor-main" }, auditPhrase(r)),
       e("span", { class: "anchor-actor" }, (r.principal && r.principal.user_id) || r.requester_id || "")
-    )) : emptyBox("暂无审计记录");
+    )) : emptyBox(selectedStage ? "本阶段无审计锚点" : "暂无审计记录");
 
     const techRows = [
       ["task_id", task.task_id],
@@ -3182,8 +3334,15 @@
     const techBox = idBox("技术标识", techRows);
 
     const side = e("div", { class: "timeline-side" },
-      e("div", { class: "card side-panel" },
-        e("div", { class: "card-head" }, e("div", { class: "panel-title" }, "审计"), chip("valid=" + String((state.audit.chain || {}).valid === true), (state.audit.chain || {}).valid === true ? "ok" : "danger", "sm")),
+      e("div", { class: "card side-panel", dataset: { auditStage: selectedStage || "all" } },
+        e("div", { class: "card-head" },
+          e("div", { class: "panel-title" }, selectedStage ? "审计 · " + TIMELINE_STAGE_TITLES[selectedStage] : "审计"),
+          e("div", { class: "row" },
+            selectedStage ? actionButton("全部", "clear-timeline-stage", null, { sm: true }) : null,
+            chip(sideAudits.length + " 条", "outline", "sm"),
+            chip("valid=" + String((state.audit.chain || {}).valid === true), (state.audit.chain || {}).valid === true ? "ok" : "danger", "sm")
+          )
+        ),
         e("div", { class: "anchor-list" }, anchorRows)
       ),
       techBox ? e("div", { class: "card side-panel tech-card" }, techBox) : null,
@@ -3256,7 +3415,7 @@
     if (!id) {
       return e("div", { class: "empty-page" },
         e("div", { class: "empty-title" }, "暂无星锚"),
-        e("div", { class: "empty-sub" }, "等待星锚注册或配置白名单。")
+        e("div", { class: "empty-sub" }, "")
       );
     }
     const v = list.find((x) => x.id === id) || { id, reg: null, access: null, conn: null };
@@ -3481,7 +3640,7 @@
     return t;
   }
 
-  const WHY_RESULT_CHECK = "为什么需要人工判定：命令已下发但执行结果无法确认，系统不猜测、不自动重试写操作";
+  const WHY_RESULT_CHECK = "命令已下发但结果未确认；需人工判定，不自动重试写操作";
 
   function scopeText(v) {
     const s = String(v || "");
@@ -3729,29 +3888,32 @@
     const rows = sorted.map((r) => e("tr", {
       class: "clickable" + (r.receipt_id === state.selectedReceiptId ? " selected" : ""),
       dataset: { receiptId: r.receipt_id },
-      onClick: () => { state.selectedReceiptId = r.receipt_id; renderApp(); }
+      onClick: () => {
+        const sc = $("receipt-list-scroll");
+        state.receiptScroll = sc ? sc.scrollTop : 0;
+        state.selectedReceiptId = r.receipt_id;
+        renderApp();
+      }
     },
       e("td", null, e("span", { class: "tiny mono" }, r.tool_name || "—")),
-      e("td", null, e("span", { class: "tiny break" }, taskLabel(r.task_id ? taskById(r.task_id) : null))),
-      e("td", null, e("span", { class: "tiny" }, humanStatus(r.decision))),
-      e("td", null, e("span", { class: "tiny" }, humanStatus(r.outcome))),
-      e("td", null, badge(humanStatus(r.signature_status || (r.signature_valid ? "verified" : "unverified")), r.signature_valid ? "ok" : "warn")),
-      e("td", null, badge(humanStatus(r.reconcile_status || "—"), statusTone(r.reconcile_status))),
-      e("td", null, r.idempotency_hit ? chip("幂等命中", "warn", "sm") : "—"),
+      e("td", null, e("span", { class: "tiny break" }, shortText(taskLabel(r.task_id ? taskById(r.task_id) : null), 42))),
+      e("td", null, e("span", { class: "tiny" }, humanStatus(r.outcome || r.decision || "—"))),
+      e("td", null, badge(r.signature_valid ? "已验证" : "未验证", r.signature_valid ? "ok" : "warn")),
       e("td", null, e("span", { class: "tiny mono nowrap" }, fmtWhen(r.finished_at_ms || r.started_at_ms)))
     ));
     const sel = sorted.find((r) => r.receipt_id === state.selectedReceiptId) || null;
+    const selSideText = sel ? ((sel.side_effect === true ? "有副作用" : (sel.side_effect === false ? "无副作用" : humanStatus(sel.side_effect))) + (sel.side_effect_desc ? " · " + String(sel.side_effect_desc).replace(/^REVERSIBLE_WRITE:/, "可逆写 · ").replace(/^IRREVERSIBLE_WRITE:/, "不可逆写 · ").replace(/^READ_ONLY:/, "只读 · ") : "")) : "";
     const detail = sel ? e("div", { class: "receipt-detail", id: "receipt-detail" },
       e("div", { class: "card-head" },
         e("div", { class: "card-title" }, "回执详情", e("span", { class: "card-sub" }, taskLabel(sel.task_id ? taskById(sel.task_id) : null))),
-        chip("签名验证 " + (sel.signature_valid ? "有效" : humanStatus(sel.signature_status || "unverified")), sel.signature_valid ? "ok" : "warn", "sm")
+        chip("验签 " + (sel.signature_valid ? "有效" : humanStatus(sel.signature_status || "unverified")), sel.signature_valid ? "ok" : "warn", "sm")
       ),
       e("div", { class: "kv-grid" },
         kv("工具 / 类型", (sel.tool_name || "—") + " / " + (sel.kind || "—")),
         kv("决定 / 结果", humanStatus(sel.decision) + " / " + humanStatus(sel.outcome)),
         kv("对账状态", humanStatus(sel.reconcile_status || "—")),
         kv("幂等命中", sel.idempotency_hit ? "是" : "否"),
-        kv("副作用", humanStatus(sel.side_effect) + (sel.side_effect_desc ? " · " + sel.side_effect_desc : "")),
+        kv("副作用", selSideText),
         kv("完成时间", fmtWhen(sel.finished_at_ms || sel.started_at_ms)),
         kv("原因", sel.reason || "—")
       ),
@@ -3764,19 +3926,22 @@
         ["signature_valid / status", String(sel.signature_valid) + " / " + (sel.signature_status || "—")],
         ["trace_id", sel.trace_id]
       ]),
-      sel.result_json ? e("div", { class: "mt8" }, monoList(sel.result_json)) : e("div", { class: "note mt8" }, sel.trimmed ? "结果已按敏感度裁剪" : "无回执结果")
+      sel.result_json ? e("div", { class: "mt8" }, monoList(sel.result_json)) : e("div", { class: "note mt8" }, sel.trimmed ? "结果已裁剪" : "无回执结果")
     ) : emptyBox("暂无回执详情");
     return e("div", { class: "stack" },
       e("div", { class: "facts" }, ...facts),
-      card("回执列表（" + receipts.length + "）", chip("点击行查看详情", "outline", "sm"),
-        e("div", { class: "table-wrap scroll-box" },
-          e("table", { class: "table compact", id: "receipt-table" },
-            e("thead", null, e("tr", null, ["工具", "任务", "决定", "结果", "验签", "对账", "幂等", "完成时间"].map((h) => e("th", null, h)))),
-            e("tbody", null, rows.length ? rows : e("tr", null, e("td", { colspan: 8 }, e("div", { class: "empty" }, "暂无回执"))))
+      e("div", { class: "receipt-split" },
+        e("section", { class: "card receipt-list-pane" },
+          e("div", { class: "card-head" }, e("div", { class: "card-title" }, "回执列表", e("span", { class: "card-sub" }, String(receipts.length) + " 条"))),
+          e("div", { class: "table-wrap scroll-box", id: "receipt-list-scroll" },
+            e("table", { class: "table compact", id: "receipt-table" },
+              e("thead", null, e("tr", null, ["工具", "任务", "结果", "验签", "完成时间"].map((h) => e("th", null, h)))),
+              e("tbody", null, rows.length ? rows : e("tr", null, e("td", { colspan: 5 }, e("div", { class: "empty" }, "暂无回执"))))
+            )
           )
-        )
+        ),
+        e("section", { class: "card receipt-detail-pane" }, detail)
       ),
-      card("回执详情", null, detail),
       moduleAudit(["command", "receipt"], 8)
     );
   }
@@ -3824,7 +3989,7 @@
         e("div", { class: "meta-line mt6" }, "原因：" + (u.reason || "—") + (u.resolved_at_ms ? " · 判定人 " + (u.resolved_by || "—") + " · " + fmtWhen(u.resolved_at_ms) + "（" + fmtWhen(u.created_at_ms) + " 创建）" : " · 创建于 " + fmtWhen(u.created_at_ms))),
         idBox("技术标识", [["task / run / step", [u.task_id, u.run_id, u.step_id].join(" / ")], ["idempotency_key", u.idempotency_key], ["args_digest", u.args_digest]]),
         pendingRow ? renderUnknownActions(u) : (readOnly() ? e("div", { class: "note mt6" }, "只读视图") : null),
-        pendingRow ? null : e("div", { class: "note mt6" }, "记录已判定；可前往审计与证据查看对应审计记录。")
+        pendingRow ? null : e("div", { class: "note mt6" }, "已判定")
       );
     })) : emptyBox("结果判定队列为空");
     return e("div", { class: "stack" },
@@ -3842,6 +4007,42 @@
     if (readOnly() || !taskId) return null;
     const allowed = canReadonlyCheck();
     return actionButton("只读核对 get_ticket", "readonly-check", { taskId }, { sm: true, disabled: !allowed || Boolean(state.busy["ro:" + taskId]), title: allowed ? "只读工具；不落任务与记忆；写审计" : "需要值班/运维角色" });
+  }
+
+  function peerSituationCard() {
+    const peers = bridgePeers().filter((p) => p && p.situation_summary);
+    if (!peers.length) return null;
+    const blocks = peers.map((p) => {
+      const sv = peerSituationView(p);
+      const core = p.core_id || p.peer_id || "—";
+      const head = e("div", { class: "peer-sit-head" },
+        e("div", { class: "row wrap" }, e("b", { class: "mono" }, core), chip(bridgePeerStateText(p), bridgeStateTone(p), "sm")),
+        e("span", { class: "tiny muted" }, "上限 " + (p.max_sensitivity || "—") + " · 同步 " + (sv.generatedAtMs ? fmtClock(sv.generatedAtMs) : "—"))
+      );
+      if (sv.trimmed && !sv.counts) {
+        return e("div", { class: "peer-sit", dataset: { peerCore: core, trimmed: "true" } }, head,
+          e("div", { class: "peer-sit-trim" }, "超过当前身份敏感度上限（" + ((state.identity && state.identity.max_sensitivity) || "S0") + "），已裁剪"));
+      }
+      const c = sv.counts || {};
+      const sysRows = (sv.systems || []).map((x) => [
+        e("span", { class: "mono tiny" }, x.system_id || "—"),
+        healthBadge(x.health || x.status || "—"),
+        e("span", { class: "tiny" }, String(x.anomaly_count !== undefined ? x.anomaly_count : 0)),
+        e("span", { class: "tiny mono" }, x.sensitivity || sv.maxSensitivity)
+      ]);
+      return e("div", { class: "peer-sit", dataset: { peerCore: core, trimmed: sv.trimmed ? "true" : "false" } }, head,
+        e("div", { class: "peer-sit-metrics" },
+          e("span", null, "系统 ", e("b", null, String(c.systems || 0))),
+          e("span", null, "实体 ", e("b", null, String(c.entities || 0))),
+          e("span", null, "异常 ", e("b", null, String(c.anomalies || 0))),
+          e("span", null, "活跃异常 ", e("b", null, String(c.active_anomalies || 0))),
+          e("span", null, "部门 ", e("b", null, (sv.depts || []).join("、") || "—"))
+        ),
+        sysRows.length ? simpleTable(["系统", "健康", "异常", "敏感度"], sysRows, "无系统", { compact: true }) : null,
+        sv.trimmed && sv.hiddenSystems ? e("div", { class: "tiny muted mt6" }, "另有 " + sv.hiddenSystems + " 个系统超过当前身份敏感度上限，已裁剪") : null
+      );
+    });
+    return card("对端星核 · 过桥态势", chip("只读 · 按敏感度裁剪", "outline", "sm"), e("div", { class: "peer-sit-list", id: "peer-situations" }, ...blocks));
   }
 
   function renderSituationModule() {
@@ -3906,13 +4107,14 @@
     });
     return e("div", { class: "stack" },
       e("div", { class: "facts" }, ...facts),
-      trimmedCount > 0 ? e("div", { class: "alert warn" }, "敏感度裁剪：当前视图有 " + trimmedCount + " 条对象超敏感度上限，已按服务端规则摘要化。") : null,
-      card("态势对象", chip("服务端裁剪为准", "outline", "sm"),
-        legacyRows.length ? simpleTable(["来源", "对象", "状态", "详情", "最近更新"], legacyRows, "暂无态势映射", { compact: true }) : emptyBox("暂无态势对象")
-      ),
+      trimmedCount > 0 ? e("div", { class: "alert warn" }, "敏感度裁剪 · " + trimmedCount + " 条对象超过当前身份上限") : null,
+      peerSituationCard(),
       e("div", { class: "grid-2" }, renderList("系统", d.systems, fieldsSystems, "暂无系统"), renderList("实体", d.entities, fieldsEntities, "暂无实体")),
       e("div", { class: "grid-2" }, renderList("异常", d.anomalies, fieldsAnomalies, "暂无异常"), renderList("依赖边", d.edges, fieldsEdges, "暂无依赖边")),
-      card("记忆（" + state.memories.length + "）", chip("候选不参与检索 · 不含自由文本原文", "outline", "sm"),
+      card("态势对象", chip(String(legacyRows.length) + " 条", "outline", "sm"),
+        legacyRows.length ? simpleTable(["来源", "对象", "状态", "详情", "最近更新"], legacyRows, "暂无态势映射", { compact: true }) : emptyBox("暂无态势对象")
+      ),
+      card("记忆（" + state.memories.length + "）", chip("候选不参与检索 · 不含原始文本", "outline", "sm"),
         memRows.length ? simpleTable(["类型", "摘要", "范围", "敏感度", "状态", "来源引用"], memRows, "暂无记忆", { compact: true }) : emptyBox("当前视图无记忆记录或已裁剪")
       ),
       moduleAudit(["situation", "memory"], 8)
@@ -3934,6 +4136,47 @@
     }).sort((a, b) => (b.seq || 0) - (a.seq || 0));
   }
 
+  function buildAuditExport() {
+    const rows = filteredAudit();
+    const chain = state.audit.chain || {};
+    return {
+      schema: "agentos.audit.export.v1",
+      exported_at_ms: Date.now(),
+      exported_by: (state.identity && state.identity.subject) || "",
+      core_id: currentCoreId(),
+      filter: {
+        event_type: state.auditFilter.event_type || "",
+        task_id: state.auditFilter.task_id || "",
+        keyword: state.auditFilter.keyword || "",
+        show_degradation: Boolean(state.auditFilter.show_degradation)
+      },
+      chain: {
+        valid: chain.valid === true,
+        count: chain.count !== undefined ? chain.count : (state.audit.records || []).length,
+        broken_seq: chain.broken_seq !== undefined ? chain.broken_seq : null
+      },
+      record_count: rows.length,
+      records: rows
+    };
+  }
+
+  function exportAuditEvidence() {
+    const payload = buildAuditExport();
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const stamp = new Date(payload.exported_at_ms).toISOString().replace(/[:.]/g, "-");
+    const name = "agentos-audit-" + (payload.core_id || "hub") + "-" + stamp + ".json";
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = name;
+    a.hidden = true;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+    showToast("已导出 " + payload.record_count + " 条审计记录", "ok");
+  }
+
   function renderAuditModule() {
     const chain = state.audit.chain || {};
     const all = state.audit.records || [];
@@ -3947,7 +4190,7 @@
         e("span", { class: "chain-valid " + (valid ? "ok" : "danger") }, valid ? "哈希链正常 valid=true" : "哈希链异常 valid=false"),
         e("span", { class: "meta-line" }, "共 " + (chain.count !== undefined ? chain.count : all.length) + " 条" + (chain.broken_seq !== undefined ? " · 断裂序号 " + chain.broken_seq : "")),
         e("span", { class: "spacer" }),
-        chip("校验以服务端为准", "outline", "sm")
+        actionButton("导出证据", "export-audit", null, { sm: true, cls: "primary", id: "audit-export-btn", title: "导出当前筛选结果与哈希链" })
       )
     );
     const filterBar = e("div", { class: "toolbar" },
@@ -3975,7 +4218,7 @@
         }),
         e("span", null, "含系统降级")
       ),
-      actionButton("清空筛选", "clear-audit-filters", null, { sm: true })
+      actionButton("重置", "clear-audit-filters", null, { sm: true })
     );
     const tableRows = rows.slice(0, 150).map((r) => {
       const task = r.task_id ? taskById(r.task_id) : null;
@@ -3983,13 +4226,17 @@
       return e("tr", {
         class: "clickable" + (selected && selected.audit_id === r.audit_id ? " selected" : ""),
         dataset: { auditId: r.audit_id },
-        onClick: () => { state.auditFocus = r.audit_id; renderApp(); }
+        onClick: () => {
+          const sc = $("audit-list-scroll");
+          state.auditScroll = sc ? sc.scrollTop : 0;
+          state.auditFocus = r.audit_id;
+          renderApp();
+        }
       },
         e("td", null, e("span", { class: "tiny mono nowrap" }, fmtWhen(r.timestamp_ms))),
         e("td", null, e("div", { class: "audit-action" }, e("span", { class: "audit-phrase" }, auditPhrase(r)))),
         e("td", null, e("span", { class: "tiny break" }, target)),
-        e("td", null, e("span", { class: "tiny" }, (r.principal && r.principal.user_id) || r.requester_id || "—")),
-        e("td", null, e("span", { class: "tiny muted break" }, shortText(humanText(r.detail || ""), 56)))
+        e("td", null, e("span", { class: "tiny" }, (r.principal && r.principal.user_id) || r.requester_id || "—"))
       );
     });
     const side = selected ? {
@@ -4012,9 +4259,10 @@
         ["archived", String(Boolean(selected.archived))]
       ]
     } : null;
-    const evidence = selected ? card("证据详情", chip("已选中", "info", "sm"),
+    const evidence = selected ? card("证据详情", null,
       e("div", { class: "evidence-head" },
-        e("b", null, auditPhrase(selected))
+        e("b", null, auditPhrase(selected)),
+        e("span", { class: "tiny mono muted" }, selected.audit_id || "")
       ),
       e("div", { class: "kv-grid" },
         kv("时间", fmtWhen(selected.timestamp_ms)),
@@ -4029,15 +4277,18 @@
     return e("div", { class: "stack" },
       chainBar,
       filterBar,
-      card("审计记录（" + rows.length + " 条匹配 / 共 " + all.length + " 条）", chip("点击行查看证据", "outline", "sm"),
-        e("div", { class: "table-wrap scroll-box" },
-          e("table", { class: "table compact", id: "audit-table" },
-            e("thead", null, e("tr", null, ["时间", "动作", "对象", "操作者", "摘要"].map((h) => e("th", null, h)))),
-            e("tbody", { id: "audit-table-body" }, tableRows.length ? tableRows : e("tr", null, e("td", { colspan: 5 }, e("div", { class: "empty" }, "没有符合条件的审计记录"))))
+      e("div", { class: "audit-split" },
+        e("section", { class: "card audit-list-pane" },
+          e("div", { class: "card-head" }, e("div", { class: "card-title" }, "审计记录", e("span", { class: "card-sub" }, rows.length + " / " + all.length + " 条"))),
+          e("div", { class: "table-wrap scroll-box", id: "audit-list-scroll" },
+            e("table", { class: "table compact", id: "audit-table" },
+              e("thead", null, e("tr", null, ["时间", "动作", "对象", "操作者"].map((h) => e("th", null, h)))),
+              e("tbody", { id: "audit-table-body" }, tableRows.length ? tableRows : e("tr", null, e("td", { colspan: 4 }, e("div", { class: "empty" }, "没有符合条件的审计记录"))))
+            )
           )
-        )
+        ),
+        e("section", { class: "audit-evidence-pane" }, evidence)
       ),
-      evidence,
       card("回执证据摘要", routeButton("命令与回执模块 →", "module", "command-receipt", { sm: true }),
         simpleTable(["工具", "任务", "决定 / 结果", "验签", "对账", "幂等"], (state.receipts || []).slice(0, 8).map((r) => [
           e("span", { class: "tiny mono" }, r.tool_name || "—"),
@@ -4113,25 +4364,14 @@
   }
 
   function gateSideCard(pageId) {
-    const children = [];
-    children.push(e("div", { class: "gate-card" },
-      e("div", { class: "card-title" }, "eval.Gate · 受控入口", chip("受控", "outline", "sm")),
-      e("div", { class: "card-sub mt6" }, "控制台只读预览；策略、模型、预算与资产变更由 platform_ops 在控制面过门禁执行。"),
-      e("div", { class: "gate-steps" },
-        [["1", "提交候选", "摘要与版本绑定"], ["2", "eval.Gate 评测", "通过率 + 零容忍失败"], ["3", "版本化下发", "仅 platform_ops 执行"]].map(([n, t, d]) => e("div", { class: "gate-step" }, e("span", { class: "gate-num" }, n), e("div", null, e("b", null, t), d)))
-      )
-    ));
-    if (readOnly()) {
-      children.push(e("div", { class: "note mt8" }, "auditor 只读视图：不提供 Gate 受控入口。"));
-    } else if (canOps()) {
-      children.push(e("div", { class: "row wrap mt10" },
-        actionButton("打开 Gate 弹窗", "open-gate", { gate: pageId }, { cls: "primary", sm: true }),
-        e("span", { class: "tiny muted" }, "ops 受控入口（只读核对）")
-      ));
-    } else {
-      children.push(e("div", { class: "alert info mt8" }, "只读可见：Gate 受控入口仅具备 ops 角色可打开。"));
-    }
-    return card("受控入口", null, e("div", { class: "stack" }, ...children));
+    const children = [
+      e("div", { class: "card-title" }, "eval.Gate"),
+      e("div", { class: "card-sub mt6" }, "策略、模型、预算与资产发布须过门禁，仅 platform_ops 可执行。")
+    ];
+    if (readOnly()) children.push(e("div", { class: "note mt8" }, "只读视图"));
+    else if (canOps()) children.push(e("div", { class: "row wrap mt10" }, actionButton("打开 Gate", "open-gate", { gate: pageId }, { cls: "primary", sm: true })));
+    else children.push(e("div", { class: "note mt8" }, "仅 ops 可打开"));
+    return card("受控入口", null, e("div", { class: "stack-sm" }, ...children));
   }
 
   function manageLayout(mainNodes, sideNodes) {
@@ -4142,10 +4382,7 @@
   }
 
   function manageHeader(m, extra) {
-    const tags = [];
-    if (extra) tags.push(extra);
-    tags.push(chip(readOnly() ? "只读视图" : (canOps() ? "受控入口可用" : "只读可见"), readOnly() ? "violet" : (canOps() ? "ok" : "outline"), "sm"));
-    return viewHead("", "", tags);
+    return null;
   }
 
   function derivedTriggers() {
@@ -4221,7 +4458,7 @@
       ),
       card("当前身份与能力", null,
         e("div", { class: "meta-line" }, [id.subject || "—", id.dept_id || "—", (roles().join(" / ") || "无角色"), "敏感度上限 " + (id.max_sensitivity || "S0")].join(" · ")),
-        e("div", { class: "note mt6" }, "模型提供方、主机白名单与出站拦截由服务端执行；控制台不展示或修改密钥。"),
+        e("div", { class: "note mt6" }, "模型映射、主机白名单与出站拦截由服务端执行。"),
         idBox("会话能力", [
           ["流式返回 / 审批界面 / 服务端推送", (caps.streaming ? "支持" : "不支持") + " / " + (caps.approval_ui ? "支持" : "不支持") + " / " + (caps.push ? "支持" : "不支持")],
           ["最大消息字节", String(caps.max_message_bytes || "—")],
@@ -4258,7 +4495,7 @@
           fact("累计成本 USD", totalCost.toFixed(4), "模型 / 推理计费"),
           fact("超限策略", "暂停", "默认暂停续批（配置可改）")
         ),
-        e("div", { class: "note mt8" }, "五维上限：工具调用 · 墙钟时间 · Token 用量 · 成本 · 唤醒配额；超限默认暂停并等待续批或终止。")
+        e("div", { class: "note mt8" }, "上限：工具调用、墙钟时间、Token、成本、唤醒配额；超限暂停，等待续批或终止。")
       ),
       waiting.length ? card("预算暂停任务", chip("等待延期 / 终止", "warn", "sm"),
         e("div", { class: "stack-sm" }, waiting.map((t) => e("div", { class: "tool-item" },
@@ -4455,12 +4692,11 @@
       ];
     });
     const bridgeCard = card("星桥", routeButton("前往星桥管理 →", "manage", "bridge", { sm: true }),
-      e("div", { class: "note" }, bInfo ? ("星桥身份 " + (bInfo.bridge_id || "—") + " · 已连接 " + (bInfo.connected_peers || 0) + "/" + bList.length + " · 隔离 " + ((bInfo.quarantined_peers || []).length) + "。建桥、编辑范围、隔离与删除请前往「星桥」页。") : "本核未启用星桥。")
+      e("div", { class: "note" }, bInfo ? ("星桥 " + (bInfo.bridge_id || "—") + " · 已连接 " + (bInfo.connected_peers || 0) + "/" + bList.length + " · 隔离 " + ((bInfo.quarantined_peers || []).length)) : "本核未启用星桥")
     );
     const main = [
       e("div", { class: "facts" }, ...facts),
       card("星锚接入 · expected_touchpoints 白名单", chip("只读", "outline", "sm"),
-        e("div", { class: "note mb8" }, "白名单来自服务端配置；状态来自运行时注册表；被拒记录来自星门审计。"),
         e("div", { class: "table-wrap" },
           e("table", { class: "table compact", id: "touchpoint-access-table" },
             e("thead", null, e("tr", null, ["星锚", "类型", "部门", "范围", "准入", "状态", "能力", "被拒", "最近被拒", "最近被拒原因"].map((h) => e("th", null, h)))),
@@ -4479,19 +4715,6 @@
     return e("div", null, manageHeader(m), manageLayout(main, [gateSideCard("ops-config")]));
   }
 
-  function bridgeSideCard() {
-    return card("建桥流程与治理口径", chip("邀请-审批", "outline", "sm"),
-      e("div", { class: "gate-steps" },
-        [["1", "对端生成邀请码", "被邀请核管理员在其星桥页生成一次性邀请码，带外交给发起核"],
-         ["2", "发起核填写并请求", "对端星门 URL + 邀请码 + 允许部门/敏感度 + 本端身份指纹"],
-         ["3", "对端审批人审批", "建桥申请出现在待我处理/决策简报，核对指纹后批准或拒绝"],
-         ["4", "自动双向落配置", "批准即双方自动 pin、持久化并热加载互连；拒绝则邀请码失效"]].map(([n, t, d]) => e("div", { class: "gate-step" }, e("span", { class: "gate-num" }, n), e("div", null, e("b", null, t), d)))
-      ),
-      e("div", { class: "note mt8" }, "添加/修改/删除桥对端属管理配置动作：ops 角色 + 强确认 + 全审计，不走任务审批；建桥申请由对端审批人审批。隔离/解除沿用既有桥隔离能力与审计。"),
-      e("div", { class: "note mt6" }, "手动互 pin 保留为高级选项，仅作备用；默认走邀请-审批。")
-    );
-  }
-
   function renderBridgePage(m) {
     const ba = bridgeAdminData();
     const idn = bridgeIdentityView();
@@ -4501,40 +4724,35 @@
     const invitations = ba.invitations || [];
     const joins = ba.joins || [];
     const connected = Number(ba.connected_peers !== undefined ? ba.connected_peers : peers.filter((p) => p.connected).length);
+    const quarantined = (ba.quarantined_peers || []).length;
     const opsOk = canOps();
-    const facts = [
-      fact("本端星桥身份", idn ? (idn.bridge_id || "—") : ((bridgeInfo() || {}).bridge_id || "—"), idn ? ("本核 " + (idn.core_id || "—")) : "未启用"),
-      fact("星桥对端", peers.length, "已连接 " + connected),
-      fact("待审批建桥申请", pendingReqs.length, "待我处理中可见"),
-      fact("待使用邀请码", invitations.filter((i) => i.status === "issued" || i.status === "pending").length, "一次性 · 带外传递")
-    ];
-    const actionsRow = e("div", { class: "row wrap mb8" },
-      opsOk ? actionButton("生成邀请码", "bridge-invite-open", null, { cls: "primary", sm: true }) : null,
-      opsOk ? actionButton("邀请建桥", "bridge-join-open", null, { cls: "primary", sm: true }) : null,
-      opsOk ? actionButton("手动互 pin 添加（高级）", "bridge-manual-open", null, { sm: true }) : null,
-      !opsOk && !readOnly() ? e("span", { class: "tiny muted" }, "仅 ops 角色可生成邀请码、发起建桥或修改配置（服务端 403）") : null,
-      readOnly() ? e("span", { class: "tiny muted" }, "只读视图：仅查看。") : null
+    const hero = e("div", { class: "bridge-hero" },
+      e("div", { class: "bridge-id-block" },
+        e("div", { class: "bridge-eyebrow" }, "本端桥身份"),
+        e("div", { class: "bridge-id mono", id: "bridge-id" }, idn ? (idn.bridge_id || "—") : "未启用星桥"),
+        e("div", { class: "bridge-core" }, idn ? "星核 " + (idn.core_id || "—") : "本核未启用星桥"),
+        e("div", { class: "bridge-stats" },
+          e("span", null, "对端 ", e("b", null, connected + "/" + peers.length), " 已连接"),
+          e("span", null, "待审批 ", e("b", null, String(pendingReqs.length))),
+          e("span", null, "隔离 ", e("b", null, String(quarantined)))
+        )
+      ),
+      e("div", { class: "bridge-fp" },
+        e("div", { class: "field-label-sm" }, "公钥指纹"),
+        e("code", { id: "bridge-own-fp", class: "mono" }, idn ? (idn.fingerprint || "—") : "—"),
+        e("div", { class: "row wrap" },
+          idn ? actionButton("复制指纹", "bridge-copy-fp", { fp: idn.fingerprint || "" }, { sm: true }) : null,
+          idn ? actionButton("复制公钥", "bridge-copy-fp", { fp: idn.public_key || "" }, { sm: true }) : null
+        )
+      ),
+      e("div", { class: "bridge-actions" },
+        opsOk ? actionButton("生成邀请码", "bridge-invite-open", null, { cls: "primary", sm: true }) : null,
+        opsOk ? actionButton("邀请建桥", "bridge-join-open", null, { cls: "primary", sm: true }) : null,
+        opsOk ? actionButton("手动互 pin", "bridge-manual-open", null, { sm: true, title: "高级：手动互 pin" }) : null,
+        !opsOk && !readOnly() ? e("span", { class: "tiny muted" }, "仅 ops 角色可生成邀请码、发起建桥或修改配置（服务端 403）") : null,
+        readOnly() ? e("span", { class: "tiny muted" }, "只读视图") : null
+      )
     );
-    const identityCard = card("本端桥身份",
-      chip(idn ? "私钥不出域 · 文件 0600" : "未启用", "outline", "sm"),
-      idn ? e("div", { class: "stack-sm" },
-        e("div", { class: "kv-grid" },
-          kv("桥 ID", idn.bridge_id || "—"),
-          kv("所属星核", idn.core_id || "—"),
-          kv("公钥（base64）", idn.public_key || "—", true)
-        ),
-        e("div", { class: "field" },
-          e("label", { class: "field-label-sm" }, "本端公钥指纹（与对端管理员带外核对）"),
-          e("div", { class: "row wrap" },
-            e("code", { class: "mono", id: "bridge-own-fp", style: "font-size:15px;font-weight:700" }, idn.fingerprint || "—"),
-            actionButton("复制指纹", "bridge-copy-fp", { fp: idn.fingerprint || "" }, { sm: true }),
-            actionButton("复制公钥", "bridge-copy-fp", { fp: idn.public_key || "" }, { sm: true })
-          )
-        ),
-        e("div", { class: "note" }, "私钥只保存在本核密钥文件（0600），不进入页面、审计与日志；对外只展示公钥与指纹。")
-      ) : e("div", { class: "empty" }, "本核未启用星桥")
-    );
-
     const peerRows = peers.map((p) => {
       const pid = p.peer_id || "";
       const statsText = "收 " + String(p.inbox_count || 0) + " / 送 " + String(p.events_acked || 0);
@@ -4546,7 +4764,7 @@
         if (p.quarantined) ops.push(actionButton("解除隔离", "bridge-quarantine-open", { peerId: pid, mode: "unquarantine" }, { sm: true }));
         else ops.push(actionButton("隔离", "bridge-quarantine-open", { peerId: pid, mode: "quarantine" }, { cls: "danger", sm: true }));
         if (p.enabled === false) ops.push(actionButton("启用", "bridge-toggle-open", { peerId: pid, enable: "1" }, { sm: true }));
-        else ops.push(actionButton("禁用", "bridge-toggle-open", { peerId: pid, enable: "0" }, { sm: true }));
+        else ops.push(actionButton("停用", "bridge-toggle-open", { peerId: pid, enable: "0" }, { sm: true }));
         ops.push(actionButton("删除", "bridge-delete-open", { peerId: pid }, { cls: "danger", sm: true }));
       }
       return [
@@ -4559,11 +4777,9 @@
         e("div", { class: "row wrap" }, ...ops)
       ];
     });
-    const peersCard = card("星桥对端（" + peers.length + "）", chip("热加载 · 不重启生效", "outline", "sm"),
-      e("div", { class: "note mb8" }, "状态：已连接 / 已断开 / 已隔离 / 已禁用；目录摘要来自最近一次 hello 交换。"),
-      simpleTable(["对端桥 ID", "状态", "对端星门/指纹", "范围与备注", "目录摘要/心跳", "过桥统计", "操作"], peerRows, ba.enabled ? "暂无对端：可通过「生成邀请码 + 邀请建桥」或高级手动互 pin 添加" : "本核未启用星桥", { compact: true })
+    const peersCard = card("星桥对端", chip("已连接 " + connected + "/" + peers.length, "outline", "sm"),
+      simpleTable(["对端桥 ID", "状态", "对端星门 / 指纹", "范围 / 备注", "目录 / 心跳", "过桥", "操作"], peerRows, ba.enabled ? "暂无对端 · 通过「生成邀请码 + 邀请建桥」添加" : "本核未启用星桥", { compact: true })
     );
-
     const reqRows = pendingReqs.map((r) => [
       e("div", null, e("div", { class: "mono tiny" }, r.origin_core_id || "—"), e("div", { class: "tiny muted" }, "桥 ID " + (r.origin_bridge_id || "—"))),
       e("span", { class: "tiny break" }, r.origin_endpoint || "—"),
@@ -4573,17 +4789,18 @@
       e("span", { class: "tiny mono nowrap" }, fmtWhen(r.created_at_ms)),
       e("div", { class: "row wrap" }, routeButton("去决策简报", "todo", "bridgejoin:" + r.request_id, { sm: true }))
     ]);
-    const reqCard = card("待审批建桥申请（" + pendingReqs.length + "）", chip("对端治理关口", "outline", "sm"),
-      e("div", { class: "note mb8" }, "建桥请求只创建待审批记录、不建立信任；审批人在「待我处理」核对发起核身份、URL、指纹与范围后批准或拒绝。"),
+    const reqCard = pendingReqs.length ? card("待审批建桥申请", chip(String(pendingReqs.length), "warn", "sm"),
       simpleTable(["发起核", "对端星门 URL", "公钥指纹", "请求范围", "备注", "时间", "处理"], reqRows, "暂无待审批建桥申请", { compact: true })
-    );
-
+    ) : null;
     const joinRows = joins.map((j) => [
       e("div", null, e("div", { class: "tiny break" }, j.endpoint || "—"), e("div", { class: "mono tiny muted" }, shortHash(j.request_id || "—"))),
       e("div", { class: "row wrap" }, chip(bridgeJoinStatusText(j.status), bridgeJoinStatusTone(j.status), "sm"), j.peer_id ? e("span", { class: "mono tiny" }, j.peer_id + " → " + (j.core_id || "")) : null),
       e("span", { class: "tiny break" }, j.reason || j.last_error || "—"),
       e("span", { class: "tiny mono nowrap" }, fmtWhen(j.created_at_ms))
     ]);
+    const joinCard = joins.length ? card("邀请建桥进度", chip(String(joins.length), "outline", "sm"),
+      simpleTable(["对端星门 URL / 请求", "状态", "原因 / 最近错误", "发起时间"], joinRows, "暂无建桥请求", { compact: true })
+    ) : null;
     const inviteRows = invitations.map((i) => [
       e("span", { class: "mono tiny" }, (i.invite_id || "—").slice(0, 16) + "…"),
       e("span", null, chip(bridgeInviteStatusText(i.status), i.status === "used" ? "ok" : (i.status === "rejected" || i.status === "expired" ? "danger" : "outline"), "sm")),
@@ -4591,20 +4808,11 @@
       e("span", { class: "tiny" }, i.created_by || "—"),
       e("span", { class: "tiny mono" }, i.peer_id || "—")
     ]);
-    const main = [
-      e("div", { class: "facts" }, ...facts),
-      actionsRow,
-      identityCard,
-      peersCard,
-      reqCard,
-      card("邀请建桥进度（" + joins.length + "）", chip("发起核", "outline", "sm"),
-        simpleTable(["对端星门 URL / 请求", "状态", "原因 / 最近错误", "发起时间"], joinRows, "暂无建桥请求", { compact: true })
-      ),
-      card("邀请码（" + invitations.length + "）", chip("一次性 · 不显示原文", "outline", "sm"),
-        simpleTable(["邀请码 ID", "状态", "剩余有效期", "生成人", "对应对端"], inviteRows, "暂无邀请码", { compact: true })
-      )
-    ];
-    return e("div", null, manageHeader(m), manageLayout(main, [bridgeSideCard()]));
+    const inviteCard = invitations.length ? card("邀请码", chip("一次性", "outline", "sm"),
+      simpleTable(["邀请码 ID", "状态", "剩余有效期", "生成人", "对应对端"], inviteRows, "暂无邀请码", { compact: true })
+    ) : null;
+    const main = [hero, peersCard, reqCard, joinCard, inviteCard].filter(Boolean);
+    return e("div", { class: "stack" }, ...main);
   }
 
   function renderBridgeModal() {
@@ -4614,30 +4822,29 @@
       const u = state.bridgeUi;
       const res = u.inviteResult;
       const body = res ? e("div", { class: "stack" },
-        e("div", { class: "alert info" }, "邀请码已生成（仅显示一次）。请通过可信带外渠道交给发起核管理员；对端凭此码发起建桥请求后进入本核审批队列。"),
+        e("div", { class: "alert info" }, "仅显示一次 · 交予发起核管理员"),
         e("div", { class: "field" },
-          e("label", { class: "field-label-sm", for: "bridge-invite-code" }, "一次性邀请码（整段复制）"),
+          e("label", { class: "field-label-sm", for: "bridge-invite-code" }, "一次性邀请码"),
           e("textarea", { id: "bridge-invite-code", class: "input wide mono", rows: 4, readonly: "readonly", value: res.code || "" })
         ),
         e("div", { class: "row wrap" },
           actionButton("复制邀请码", "bridge-copy-fp", { fp: res.code || "", target: "bridge-invite-code" }, { cls: "primary", sm: true }),
           e("span", { class: "tiny muted" }, "有效期至 " + fmtWhen(res.expires_at_ms) + "（", countdown(res.expires_at_ms), "）")
-        ),
-        e("div", { class: "note" }, "对端星门 URL 由发起核填写；邀请码绑定本核星门证书指纹，对端提交时据此校验本核身份。")
+        )
       ) : e("div", { class: "stack" },
-        e("div", { class: "note" }, "生成一次性邀请码，默认有效期 24 小时，仅可使用一次。带外交给发起核管理员，保证建桥请求是本核知情同意的。"),
+        e("div", { class: "note" }, "一次性 · 24 小时有效 · 写审计"),
         e("label", { class: "ack-line" },
           e("input", { id: "bridge-invite-ack", type: "checkbox", checked: u.inviteAck, onChange: (ev) => { u.inviteAck = ev.target.checked; renderModal(); } }),
-          e("span", null, "我确认生成一次性邀请码（管理配置动作，写审计）")
+          e("span", null, "确认生成")
         ),
         u.error ? e("div", { class: "alert error" }, u.error) : null
       );
       return e("div", { class: "modal-backdrop", dataset: { action: "backdrop" } },
-        e("div", { class: "modal card-modal", role: "dialog", "aria-modal": "true", "aria-label": "生成一次性邀请码" },
+        e("div", { class: "modal card-modal", role: "dialog", "aria-modal": "true", "aria-label": "生成邀请码" },
           e("div", { class: "modal-head" },
             e("div", { class: "modal-head-left" },
               e("div", { class: "estop-emblem plain" }, "码"),
-              e("div", null, e("h2", { class: "modal-title plain" }, "生成一次性邀请码"), e("div", { class: "modal-sub plain" }, "被邀请核生成 → 带外交给发起核 → 发起核发起建桥请求 → 本核审批人审批"))
+              e("div", null, e("h2", { class: "modal-title plain" }, "生成邀请码"), e("div", { class: "modal-sub plain" }, "一次性 · 24 小时有效"))
             ),
             closeBtn
           ),
@@ -4656,47 +4863,42 @@
       const sensSel = e("select", { id: "bridge-join-sens", class: "select", onChange: (ev) => { f.sens = ev.target.value; } },
         ["S0", "S1", "S2", "S3"].map((v) => { const o = e("option", { value: v }, v); if (f.sens === v) o.selected = true; return o; }));
       return e("div", { class: "modal-backdrop", dataset: { action: "backdrop" } },
-        e("div", { class: "modal card-modal", role: "dialog", "aria-modal": "true", "aria-label": "添加星桥 · 邀请建桥" },
+        e("div", { class: "modal card-modal", role: "dialog", "aria-modal": "true", "aria-label": "邀请建桥" },
           e("div", { class: "modal-head" },
             e("div", { class: "modal-head-left" },
               e("div", { class: "estop-emblem plain" }, "桥"),
-              e("div", null, e("h2", { class: "modal-title plain" }, "添加星桥 · 邀请-审批建桥"), e("div", { class: "modal-sub plain" }, "填对端星门 URL 与一次性邀请码；对端审批通过后自动双向落配置并互 pin"))
+              e("div", null, e("h2", { class: "modal-title plain" }, "邀请建桥"), e("div", { class: "modal-sub plain" }, "对端审批通过后自动建桥"))
             ),
             closeBtn
           ),
           e("div", { class: "modal-body" },
-            e("div", { class: "gate-steps" },
-              [["1", "本端桥身份", "既有身份 · 私钥不出域（0600）"], ["2", "填写对端与邀请码", "URL + 邀请码 + 允许部门/敏感度"], ["3", "提交并由对端审批", "批准前不建立任何信任"]].map(([n, t, d]) => e("div", { class: "gate-step" }, e("span", { class: "gate-num" }, n), e("div", null, e("b", null, t), d)))
-            ),
-            e("div", { class: "card-sub mt8" }, "本端桥身份（展示既有；与对端带外核对指纹）"),
-            e("div", { class: "kv-grid" },
-              kv("桥 ID", idn ? idn.bridge_id : "—"),
-              kv("本端公钥指纹", idn ? idn.fingerprint : "本核未启用星桥", true)
-            ),
-            e("div", { class: "form-row mt8" },
-              e("div", { class: "field" },
-                e("label", { class: "field-label-sm", for: "bridge-join-endpoint" }, "对端星门 URL（例：https://192.168.5.230:7546）"),
-                e("input", { id: "bridge-join-endpoint", class: "input wide", type: "text", placeholder: "https://…", value: f.endpoint, onInput: (ev) => { f.endpoint = ev.target.value; } })
-              )
+            e("div", { class: "form-note-line" },
+              e("span", { class: "field-label-sm" }, "本端桥身份"),
+              e("b", { class: "mono" }, idn ? (idn.bridge_id || "—") : "未启用星桥"),
+              e("span", { class: "mono tiny muted" }, idn ? (idn.fingerprint || "—") : "—")
             ),
             e("div", { class: "field" },
-              e("label", { class: "field-label-sm", for: "bridge-join-code" }, "一次性邀请码（由对端管理员带外交给你）"),
+              e("label", { class: "field-label-sm", for: "bridge-join-endpoint" }, "对端星门 URL"),
+              e("input", { id: "bridge-join-endpoint", class: "input wide", type: "text", placeholder: "https://host:port", value: f.endpoint, onInput: (ev) => { f.endpoint = ev.target.value; } })
+            ),
+            e("div", { class: "field" },
+              e("label", { class: "field-label-sm", for: "bridge-join-code" }, "一次性邀请码"),
               e("textarea", { id: "bridge-join-code", class: "input wide mono", rows: 3, placeholder: "sbinv1.…", value: f.code, onInput: (ev) => { f.code = ev.target.value; } })
             ),
             e("div", { class: "form-row" },
-              e("div", { class: "field" }, e("label", { class: "field-label-sm", for: "bridge-join-depts" }, "允许部门（逗号分隔）"), e("input", { id: "bridge-join-depts", class: "input", type: "text", value: f.depts, onInput: (ev) => { f.depts = ev.target.value; } })),
-              e("div", { class: "field" }, e("label", { class: "field-label-sm", for: "bridge-join-sens" }, "过桥敏感度上限"), sensSel),
-              e("div", { class: "field" }, e("label", { class: "field-label-sm", for: "bridge-join-note" }, "备注（可选）"), e("input", { id: "bridge-join-note", class: "input", type: "text", value: f.note, onInput: (ev) => { f.note = ev.target.value; } }))
+              e("div", { class: "field" }, e("label", { class: "field-label-sm", for: "bridge-join-depts" }, "允许部门"), e("input", { id: "bridge-join-depts", class: "input", type: "text", value: f.depts, onInput: (ev) => { f.depts = ev.target.value; } })),
+              e("div", { class: "field" }, e("label", { class: "field-label-sm", for: "bridge-join-sens" }, "敏感度上限"), sensSel),
+              e("div", { class: "field" }, e("label", { class: "field-label-sm", for: "bridge-join-note" }, "备注"), e("input", { id: "bridge-join-note", class: "input", type: "text", value: f.note, onInput: (ev) => { f.note = ev.target.value; } }))
             ),
             e("label", { class: "ack-line" },
               e("input", { id: "bridge-join-confirm", type: "checkbox", checked: f.confirm, onChange: (ev) => { f.confirm = ev.target.checked; } }),
-              e("span", null, "我已核对对端 URL 与邀请码，确认以 ops 身份提交建桥请求（写审计；对端审批通过后自动配置）")
+              e("span", null, "强确认：已核对对端 URL 与邀请码（写审计）")
             ),
             u.error ? e("div", { class: "alert error" }, u.error) : null
           ),
           e("div", { class: "modal-foot" },
             actionButton("取消", "close-modal", null, { sm: true }),
-            actionButton("提交建桥请求", "bridge-join-submit", null, { id: "bridge-join-submit-btn", cls: "primary", sm: true, disabled: Boolean(u.busy) })
+            actionButton("提交建桥申请", "bridge-join-submit", null, { id: "bridge-join-submit-btn", cls: "primary", sm: true, disabled: Boolean(u.busy) })
           )
         )
       );
@@ -4711,21 +4913,20 @@
           e("div", { class: "modal-head" },
             e("div", { class: "modal-head-left" },
               e("div", { class: "estop-emblem plain" }, "Pin"),
-              e("div", null, e("h2", { class: "modal-title plain" }, "手动互 pin 添加（高级）"), e("div", { class: "modal-sub plain" }, "两边各自添加并带外核对公钥指纹；单边配置不成立"))
+              e("div", null, e("h2", { class: "modal-title plain" }, "手动互 pin（高级）"), e("div", { class: "modal-sub plain" }, "两边各自添加并核对指纹"))
             ),
             closeBtn
           ),
           e("div", { class: "modal-body" },
-            e("div", { class: "note" }, "粘贴对端星桥页展示的桥 ID、核心 ID、星门 URL 与公钥（base64）；下方实时计算指纹，请与对端控制台显示的指纹逐字核对。"),
             e("div", { class: "form-row" },
-              e("div", { class: "field" }, e("label", { class: "field-label-sm", for: "bridge-manual-peer" }, "对端桥 ID（peer_id）"), e("input", { id: "bridge-manual-peer", class: "input", type: "text", value: f.peerId, onInput: (ev) => { f.peerId = ev.target.value; } })),
+              e("div", { class: "field" }, e("label", { class: "field-label-sm", for: "bridge-manual-peer" }, "对端桥 ID"), e("input", { id: "bridge-manual-peer", class: "input", type: "text", value: f.peerId, onInput: (ev) => { f.peerId = ev.target.value; } })),
               e("div", { class: "field" }, e("label", { class: "field-label-sm", for: "bridge-manual-core" }, "对端核心 ID"), e("input", { id: "bridge-manual-core", class: "input", type: "text", value: f.coreId, onInput: (ev) => { f.coreId = ev.target.value; } }))
             ),
             e("div", { class: "field" }, e("label", { class: "field-label-sm", for: "bridge-manual-endpoint" }, "对端星门 URL"), e("input", { id: "bridge-manual-endpoint", class: "input wide", type: "text", placeholder: "https://…", value: f.endpoint, onInput: (ev) => { f.endpoint = ev.target.value; } })),
             e("div", { class: "field" },
-              e("label", { class: "field-label-sm", for: "bridge-manual-pubkey" }, "对端桥公钥（base64 ed25519）"),
+              e("label", { class: "field-label-sm", for: "bridge-manual-pubkey" }, "对端桥公钥（base64）"),
               e("input", { id: "bridge-manual-pubkey", class: "input wide mono", type: "text", value: f.pubkey, onInput: (ev) => { f.pubkey = ev.target.value; updateManualFingerprint(ev.target.value); } }),
-              e("div", { class: "tiny muted mt6" }, "计算指纹：", e("code", { id: "bridge-manual-fp", class: "mono" }, f.fp || "（粘贴公钥后显示）"))
+              e("div", { class: "tiny muted mt6" }, "指纹 ", e("code", { id: "bridge-manual-fp", class: "mono" }, f.fp || "粘贴公钥后计算"))
             ),
             e("div", { class: "form-row" },
               e("div", { class: "field" }, e("label", { class: "field-label-sm", for: "bridge-manual-depts" }, "允许部门（逗号分隔）"), e("input", { id: "bridge-manual-depts", class: "input", type: "text", value: f.depts, onInput: (ev) => { f.depts = ev.target.value; } })),
@@ -4738,13 +4939,13 @@
             ),
             e("label", { class: "ack-line" },
               e("input", { id: "bridge-manual-confirm", type: "checkbox", checked: f.confirm, onChange: (ev) => { f.confirm = ev.target.checked; } }),
-              e("span", null, "我已与对端管理员带外核对公钥指纹，确认添加（管理配置动作，写审计）")
+              e("span", null, "已核对公钥指纹 · 确认添加（写审计）")
             ),
             u.error ? e("div", { class: "alert error" }, u.error) : null
           ),
           e("div", { class: "modal-foot" },
             actionButton("取消", "close-modal", null, { sm: true }),
-            actionButton("提交并添加", "bridge-manual-submit", null, { id: "bridge-manual-submit-btn", cls: "primary", sm: true, disabled: Boolean(u.busy) })
+            actionButton("添加", "bridge-manual-submit", null, { id: "bridge-manual-submit-btn", cls: "primary", sm: true, disabled: Boolean(u.busy) })
           )
         )
       );
@@ -4759,7 +4960,7 @@
           e("div", { class: "modal-head" },
             e("div", { class: "modal-head-left" },
               e("div", { class: "estop-emblem plain" }, "编"),
-              e("div", null, e("h2", { class: "modal-title plain" }, "编辑对端 · " + (f.peerId || "")), e("div", { class: "modal-sub plain" }, "修改允许部门、敏感度上限、备注或启停；写审计并热加载生效"))
+              e("div", null, e("h2", { class: "modal-title plain" }, "编辑对端 · " + (f.peerId || "")), e("div", { class: "modal-sub plain" }, "热加载生效 · 写审计"))
             ),
             closeBtn
           ),
@@ -4775,13 +4976,13 @@
             ),
             e("label", { class: "ack-line" },
               e("input", { id: "bridge-edit-confirm", type: "checkbox", checked: f.confirm, onChange: (ev) => { f.confirm = ev.target.checked; } }),
-              e("span", null, "我确认修改该桥对端配置（管理配置动作，写审计）")
+              e("span", null, "确认修改（写审计）")
             ),
             u.error ? e("div", { class: "alert error" }, u.error) : null
           ),
           e("div", { class: "modal-foot" },
             actionButton("取消", "close-modal", null, { sm: true }),
-            actionButton("保存修改", "bridge-edit-submit", null, { id: "bridge-edit-submit-btn", cls: "primary", sm: true, disabled: Boolean(u.busy) })
+            actionButton("保存", "bridge-edit-submit", null, { id: "bridge-edit-submit-btn", cls: "primary", sm: true, disabled: Boolean(u.busy) })
           )
         )
       );
@@ -4794,20 +4995,20 @@
           e("div", { class: "modal-head" },
             e("div", { class: "modal-head-left" },
               e("div", { class: "estop-emblem plain" }, "启"),
-              e("div", null, e("h2", { class: "modal-title plain" }, (f.enabled ? "启用" : "禁用") + "对端 · " + (f.peerId || "")), e("div", { class: "modal-sub plain" }, f.enabled ? "启用后热加载立即尝试握手" : "禁用后停止该对端心跳/过桥/委托，不删除配置"))
+              e("div", null, e("h2", { class: "modal-title plain" }, (f.enabled ? "启用" : "停用") + "对端 · " + (f.peerId || "")), e("div", { class: "modal-sub plain" }, f.enabled ? "立即握手" : "停止该对端心跳、过桥与委托"))
             ),
             closeBtn
           ),
           e("div", { class: "modal-body" },
             e("label", { class: "ack-line" },
               e("input", { id: "bridge-toggle-confirm", type: "checkbox", checked: f.confirm, onChange: (ev) => { f.confirm = ev.target.checked; renderModal(); } }),
-              e("span", null, "我确认" + (f.enabled ? "启用" : "禁用") + "该星桥对端（管理配置动作，写审计）")
+              e("span", null, "确认" + (f.enabled ? "启用" : "停用") + "（写审计）")
             ),
             u.error ? e("div", { class: "alert error" }, u.error) : null
           ),
           e("div", { class: "modal-foot" },
             actionButton("取消", "close-modal", null, { sm: true }),
-            actionButton(f.enabled ? "确认启用" : "确认禁用", "bridge-toggle-submit", null, { id: "bridge-toggle-submit-btn", cls: f.enabled ? "primary" : "danger-solid", sm: true, disabled: !f.confirm || Boolean(u.busy) })
+            actionButton(f.enabled ? "启用" : "停用", "bridge-toggle-submit", null, { id: "bridge-toggle-submit-btn", cls: f.enabled ? "primary" : "danger-solid", sm: true, disabled: !f.confirm || Boolean(u.busy) })
           )
         )
       );
@@ -4821,7 +5022,7 @@
           e("div", { class: "modal-head" },
             e("div", { class: "modal-head-left" },
               e("div", { class: "estop-emblem plain" }, "隔"),
-              e("div", null, e("h2", { class: "modal-title plain" }, (q ? "隔离" : "解除隔离") + "对端 · " + (f.peerId || "")), e("div", { class: "modal-sub plain" }, q ? "立即拒绝该对端一切入站请求，收敛在途任务与审批；写审计" : "解除持久化隔离标记，重新握手并续传"))
+              e("div", null, e("h2", { class: "modal-title plain" }, (q ? "隔离" : "解除隔离") + "对端 · " + (f.peerId || "")), e("div", { class: "modal-sub plain" }, q ? "拒绝入站请求，收敛在途任务与审批 · 写审计" : "清除隔离标记并重新握手"))
             ),
             closeBtn
           ),
@@ -4832,13 +5033,13 @@
             ),
             e("label", { class: "ack-line" },
               e("input", { id: "bridge-quarantine-confirm", type: "checkbox", checked: f.confirm, onChange: (ev) => { f.confirm = ev.target.checked; } }),
-              e("span", null, q ? "我确认隔离该对端（不撤回对端已执行的远端副作用）" : "我确认解除该对端的隔离")
+              e("span", null, q ? "确认隔离（不撤回对端已执行的远端副作用）" : "确认解除隔离")
             ),
             u.error ? e("div", { class: "alert error" }, u.error) : null
           ),
           e("div", { class: "modal-foot" },
             actionButton("取消", "close-modal", null, { sm: true }),
-            actionButton(q ? "确认隔离" : "确认解除", "bridge-quarantine-submit", null, { id: "bridge-quarantine-submit-btn", cls: q ? "danger-solid" : "primary", sm: true, disabled: Boolean(u.busy) })
+            actionButton(q ? "隔离" : "解除隔离", "bridge-quarantine-submit", null, { id: "bridge-quarantine-submit-btn", cls: q ? "danger-solid" : "primary", sm: true, disabled: Boolean(u.busy) })
           )
         )
       );
@@ -4852,12 +5053,12 @@
           e("div", { class: "modal-head" },
             e("div", { class: "modal-head-left" },
               e("div", { class: "estop-emblem plain" }, "删"),
-              e("div", null, e("h2", { class: "modal-title plain" }, "删除对端 · " + (f.peerId || "")), e("div", { class: "modal-sub plain" }, "删除该桥对端配置；立即断开并停止过桥，写审计。不撤回对端已执行动作"))
+              e("div", null, e("h2", { class: "modal-title plain" }, "删除对端 · " + (f.peerId || "")), e("div", { class: "modal-sub plain" }, "立即断开并移除配置 · 不撤回对端已执行动作"))
             ),
             closeBtn
           ),
           e("div", { class: "modal-body" },
-            e("div", { class: "alert warn" }, "此操作不可撤销（可重新通过邀请-审批或手动互 pin 重建）。请输入对端桥 ID 以强确认："),
+            e("div", { class: "alert warn" }, "不可撤销 · 输入对端桥 ID 确认："),
             e("div", { class: "field" },
               e("label", { class: "field-label-sm", for: "bridge-delete-confirm" }, "输入 " + f.peerId),
               e("input", {
@@ -4873,7 +5074,7 @@
           ),
           e("div", { class: "modal-foot" },
             actionButton("取消", "close-modal", null, { sm: true }),
-            actionButton("确认删除", "bridge-delete-submit", null, { id: "bridge-delete-submit-btn", cls: "danger-solid", sm: true, disabled: !ok || Boolean(u.busy) })
+            actionButton("删除", "bridge-delete-submit", null, { id: "bridge-delete-submit-btn", cls: "danger-solid", sm: true, disabled: !ok || Boolean(u.busy) })
           )
         )
       );
@@ -4964,6 +5165,56 @@
     return [];
   }
 
+  function estopAffectedAnchors(scope, target) {
+    const ids = [];
+    const views = touchpointViews();
+    const known = new Set(views.map((v) => v.id));
+    const push = (id) => { if (id && known.has(id) && !ids.includes(id)) ids.push(id); };
+    if (scope === "global") {
+      for (const v of views) push(v.id);
+    } else if (scope === "dept") {
+      for (const v of views) {
+        const d = (v.reg && v.reg.owner_dept) || (v.access && v.access.owner_dept) || "";
+        if (d === target) push(v.id);
+      }
+      for (const t of state.tasks) {
+        if (t.dept_id === target) {
+          push(t.source_touchpoint);
+          (t.steps || []).forEach((st) => push(st.touchpoint_id));
+        }
+      }
+    } else if (scope === "touchpoint") {
+      push(target);
+    } else if (scope === "task") {
+      const t = taskById(target);
+      if (t) {
+        push(t.source_touchpoint);
+        (t.steps || []).forEach((st) => push(st.touchpoint_id));
+      }
+    }
+    return ids;
+  }
+
+  function estopBlockRows(scope, target, affected, pendingApprovals) {
+    let triggerText = "新事件不再触发任务";
+    if (scope === "dept") triggerText = "部门 " + target + " 的新事件不再触发任务";
+    else if (scope === "touchpoint") triggerText = "星锚 " + target + " 的新事件不再触发任务";
+    else if (scope === "task") triggerText = "其他任务不受影响";
+    let execText = "受影响任务停止自动执行与命令下发";
+    if (scope === "touchpoint") execText = "该星锚事件与命令执行双向阻断";
+    else if (scope === "task") execText = "仅该任务停止自动执行与命令下发";
+    return [
+      ["在途任务", affected.length ? affected.length + " 个取消并停止执行" : "无"],
+      ["未决审批", pendingApprovals.length ? pendingApprovals.length + " 个取消" : "无"],
+      ["新任务触发", triggerText],
+      ["执行 / 命令", execText]
+    ];
+  }
+
+  function estopReleaseRoleText(scope) {
+    return scope === "global" ? "全局急停角色" : "本地急停角色";
+  }
+
   function updateEstopConfirmState() {
     if (!state.modal || state.modal.type !== "estop") return;
     const f = state.estopForm;
@@ -4990,9 +5241,12 @@
     const f = state.estopForm;
     const sc = f.scope;
     const allowed = scopeAllowed(sc);
-    const affected = affectedTasksForEstop(sc, sc === "global" ? "" : f.target);
+    const scopeTarget = sc === "global" ? "" : (f.target || "");
+    const affected = affectedTasksForEstop(sc, scopeTarget);
     const pendingApprovals = (state.approvals || []).filter((a) => effectiveApprovalStatus(a) === "pending" && affected.some((t) => t.task_id === a.task_id));
-    const already = findEstop(sc, sc === "global" ? "" : f.target);
+    const estopAnchors = estopAffectedAnchors(sc, scopeTarget);
+    const blockRows = estopBlockRows(sc, scopeTarget, affected, pendingApprovals);
+    const already = findEstop(sc, scopeTarget);
     const scopeMeta = [
       { scope: "global", label: "全局急停", desc: "所有域、所有星锚、所有在途任务与未决审批", role: "estop_global" },
       { scope: "dept", label: "域急停", desc: "按部门取消在途任务与未决审批", role: "estop_local" },
@@ -5064,8 +5318,8 @@
     const targetLabel = sc === "global" ? "全部范围" : (f.target || "未选择");
     const globalBox = sc === "global" ? e("div", { class: "estop-global-confirm" },
       e("b", null, "二次确认 · 全局急停"),
-      e("div", { class: "tiny" }, "将立即取消全部在途任务与未决审批，并阻断新任务触发；解除需急停角色并显式操作。"),
-      e("label", { class: "field-label-sm", for: "estop-confirm-phrase" }, "请输入确认语“" + ESTOP_PHRASE + "”"),
+      e("div", { class: "tiny" }, "立即取消全部在途任务与未决审批，阻断新任务触发。"),
+      e("label", { class: "field-label-sm", for: "estop-confirm-phrase" }, "输入确认语“" + ESTOP_PHRASE + "”"),
       e("input", {
         id: "estop-confirm-phrase", class: "input wide", type: "text", placeholder: ESTOP_PHRASE, value: f.phrase, autocomplete: "off",
         onInput: (ev) => { f.phrase = ev.target.value; updateEstopConfirmState(); }
@@ -5097,7 +5351,6 @@
         e("div", { class: "estop-scopes" },
           e("div", { class: "estop-section-kicker" }, "选择急停范围"),
           ...scopeCards,
-          e("div", { class: "note mt6" }, "全局急停对任何已认证的非 auditor 身份开放（写审计）；域 / 星锚 / 任务急停需本地急停角色；auditor 严格只读。"),
           activeList ? e("div", { class: "estop-section-kicker mt8" }, "当前活动急停") : null,
           activeList
         ),
@@ -5110,10 +5363,21 @@
             !allowed ? chip("当前身份无此域权限", "outline", "sm") : already ? chip("已生效", "danger", "sm") : chip("待确认", "ok", "sm")
           ),
           e("p", { class: "preview-desc" }, meta.desc),
-          e("div", { class: "preview-metrics" },
-            e("div", { class: "preview-metric" }, e("div", { class: "k" }, "受影响在途任务"), e("div", { class: "v" }, String(affected.length), e("small", null, "个"))),
-            e("div", { class: "preview-metric" }, e("div", { class: "k" }, "未决审批"), e("div", { class: "v" }, String(pendingApprovals.length), e("small", null, "个"))),
-            e("div", { class: "preview-metric" }, e("div", { class: "k" }, "已有活动急停"), e("div", { class: "v" }, String(state.estop.length), e("small", null, "条")))
+          e("div", { class: "estop-preview-grid", id: "estop-preview", dataset: { scope: sc, target: scopeTarget, tasks: String(affected.length), approvals: String(pendingApprovals.length), anchors: String(estopAnchors.length) } },
+            e("div", { class: "estop-preview-box" }, e("div", { class: "k" }, "在途任务"), e("div", { class: "v" }, String(affected.length))),
+            e("div", { class: "estop-preview-box" }, e("div", { class: "k" }, "未决审批"), e("div", { class: "v" }, String(pendingApprovals.length))),
+            e("div", { class: "estop-preview-box" }, e("div", { class: "k" }, "影响星锚"), e("div", { class: "v" }, String(estopAnchors.length))),
+            e("div", { class: "estop-preview-box" }, e("div", { class: "k" }, "解除所需角色"), e("div", { class: "v", id: "estop-preview-release" }, estopReleaseRoleText(sc)))
+          ),
+          e("div", { class: "estop-preview-cols" },
+            e("div", null,
+              e("div", { class: "card-sub" }, "会拦住"),
+              e("div", { class: "estop-block-list", id: "estop-preview-what" }, ...blockRows.map(([k, v]) => e("div", { class: "estop-block-row", dataset: { what: k } }, e("span", { class: "k" }, k), e("span", { class: "v" }, v))))
+            ),
+            e("div", null,
+              e("div", { class: "card-sub" }, "影响星锚"),
+              e("div", { class: "estop-anchor-list", id: "estop-preview-anchors" }, estopAnchors.length ? estopAnchors.slice(0, 8).map((id) => chip(id, "outline", "sm")) : e("span", { class: "tiny muted" }, "无"))
+            )
           ),
           e("div", null,
             e("div", { class: "card-sub" }, "受影响在途任务"),
@@ -5123,17 +5387,10 @@
             )) : e("div", { class: "affected-row" }, e("span", { class: "tiny muted" }, "无匹配在途任务")))
           ),
           e("div", { class: "estop-form" },
-            e("div", { class: "estop-form-row" },
-              targetControl,
-              e("div", { class: "preview-metric" },
-                e("div", { class: "k" }, "所需角色"),
-                e("div", { class: "v" }, meta.role === "estop_global" ? "全局急停角色" : "本地急停角色"),
-                e("div", { class: "tiny muted" }, meta.role === "estop_global" ? "非 auditor 安全回退 + 审计" : "本地急停名单")
-              )
-            ),
+            targetControl,
             globalBox,
             e("div", { class: "field" },
-              e("label", { class: "field-label-sm", for: "estop-reason" }, "急停原因（必填，不得包含令牌或凭据）"),
+              e("label", { class: "field-label-sm", for: "estop-reason" }, "急停原因（必填）"),
               e("input", {
                 id: "estop-reason", class: "input wide", type: "text", placeholder: "例：写操作异常扩散，先停止自动执行", value: f.reason, disabled: !allowed,
                 onInput: (ev) => { f.reason = ev.target.value; updateEstopConfirmState(); }
@@ -5141,7 +5398,7 @@
             ),
             e("label", { class: "ack-line" },
               e("input", { id: "estop-ack", type: "checkbox", checked: f.ack, disabled: !allowed, onChange: (ev) => { f.ack = ev.target.checked; updateEstopConfirmState(); } }),
-              e("span", null, "我已核对范围、目标与影响任务；确认触发真实急停（写审计，不自动恢复）")
+              e("span", null, "我已核对范围、目标与影响；确认触发真实急停（写审计，不自动恢复）")
             ),
             f.error ? e("div", { class: "alert error" }, f.error) : null,
             e("div", { class: "estop-actions" },
@@ -5155,7 +5412,7 @@
         )
       ),
       e("div", { class: "estop-foot" },
-        e("span", null, "急停不删除事件、审计、态势与记忆，也不自动重放；解除需显式操作。")
+        e("span", null, "急停保留事件、审计、态势与记忆；解除需显式操作。")
       )
     );
     return e("div", { class: "modal-backdrop", dataset: { action: "backdrop" } }, modal);
@@ -5191,7 +5448,7 @@
         kv("候选变更", "资产登记 / 提交 / 发布仅 platform_ops 受控执行")
       );
     } else if (page === "roles") {
-      candidate = e("div", { class: "note" }, "角色来自 IdP 令牌与服务端配置，不通过 eval.Gate 发布；本页入口仅作说明。");
+      candidate = e("div", { class: "note" }, "角色由 IdP 与配置下发，不经 eval.Gate。");
     } else {
       candidate = e("div", { class: "kv-grid" },
         kv("白名单星锚", String((access.expected_touchpoints || []).filter((x) => x.whitelisted).length)),
@@ -5206,19 +5463,18 @@
             e("div", { class: "estop-emblem plain" }, "G"),
             e("div", null,
               e("h2", { class: "modal-title plain" }, "eval.Gate · 受控入口 · " + m.name),
-              e("div", { class: "modal-sub plain" }, "只读预览：候选摘要与门禁步骤；不直接发布或写运行时")
+              e("div", { class: "modal-sub plain" }, "只读预览 · 不直接发布")
             )
           ),
-          actionButton("×", "close-modal", null, { cls: "modal-close plain", title: "关闭 Gate 弹窗" })
+          actionButton("×", "close-modal", null, { cls: "modal-close plain", title: "关闭" })
         ),
         e("div", { class: "modal-body" },
           e("div", { class: "gate-steps" },
-            [["1", "提交候选", "绑定候选摘要与版本"], ["2", "eval.Gate 评测", "通过率 + 零容忍失败"], ["3", "版本化下发", "仅 platform_ops 控制面执行并写审计"]].map(([n, t, d]) => e("div", { class: "gate-step" }, e("span", { class: "gate-num" }, n), e("div", null, e("b", null, t), d)))
+            [["1", "提交候选", "绑定摘要与版本"], ["2", "eval.Gate 评测", "通过率 + 零容忍失败"], ["3", "版本化下发", "仅 platform_ops"]].map(([n, t, d]) => e("div", { class: "gate-step" }, e("span", { class: "gate-num" }, n), e("div", null, e("b", null, t), d)))
           ),
-          e("div", { class: "section-k" }, "当前候选 / 运行时摘要"),
+          e("div", { class: "section-k" }, "候选 / 运行时摘要"),
           candidate,
-          e("div", { class: "alert info" }, "控制台不持有管理令牌；实际发布、预算 / 模型变更与资产发布须由 platform_ops 在控制面执行并强制过 eval.Gate。"),
-          e("div", { class: "note" }, "L3 管理页对 security_oncall / domain_owner 等角色只读；受控入口仅 ops 角色可打开。")
+          e("div", { class: "alert info" }, "实际发布由 platform_ops 在控制面强制执行并写审计。")
         ),
         e("div", { class: "modal-foot" },
           actionButton("关闭", "close-modal", null, { sm: true, cls: "primary" })
@@ -5227,9 +5483,24 @@
     );
   }
 
+  let renderQueued = false;
+
+  function scheduleRender() {
+    if (renderQueued) return;
+    renderQueued = true;
+    const run = () => {
+      renderQueued = false;
+      renderApp();
+    };
+    if (typeof window.requestAnimationFrame === "function") window.requestAnimationFrame(run);
+    else window.setTimeout(run, 16);
+  }
+
   function renderApp() {
     if (!state.token) return;
     try {
+      const rootMetrics = $("view-root");
+      if (rootMetrics) rootMetrics.dataset.renderCount = String((Number(rootMetrics.dataset.renderCount) || 0) + 1);
       updateShell();
       const root = $("view-root");
       if (!root) return;
@@ -5241,6 +5512,16 @@
           "部分数据加载失败（" + state.loadErrors.slice(0, 4).join("，") + (state.loadErrors.length > 4 ? "…" : "") + "）；当前已显示静态拓扑与可用快照，请确认星门网关地址与页面同源（控制台 REST 仅支持同源）并点击刷新重试。"));
       }
       root.appendChild(renderCurrentView());
+      window.requestAnimationFrame(() => {
+        if (state.route.view === "module" && selectedModuleId() === "command-receipt") {
+          const el = $("receipt-list-scroll");
+          if (el) el.scrollTop = state.receiptScroll || 0;
+        }
+        if (state.route.view === "module" && selectedModuleId() === "audit-evidence") {
+          const el = $("audit-list-scroll");
+          if (el) el.scrollTop = state.auditScroll || 0;
+        }
+      });
       if (state.route.view === "map") {
         applyMapPulseDom();
         startMapReplay();
@@ -5261,7 +5542,7 @@
               e("button", { type: "button", class: "btn primary", onClick: () => { renderApp(); } }, "重试渲染"),
               e("button", { type: "button", class: "btn", onClick: () => { if (state.token) refreshAll(); } }, "重新拉取快照")
             ),
-            e("div", { class: "note mt8" }, "提示：静态拓扑与登录会话未丢失；若持续失败请查看浏览器控制台。")
+            null
           )
         );
       }
@@ -5323,6 +5604,9 @@
   async function decideApproval(approvalId, decision) {
     const a = state.approvals.find((x) => x.approval_id === approvalId);
     if (!a || state.busy[approvalId]) return;
+    const currentTodoKey = "approval:" + approvalId;
+    const onThisTodo = state.route.view === "todo" && state.route.param === currentTodoKey;
+    const todoBefore = onThisTodo ? todoItems() : null;
     const comment = (state.comments[approvalId] || "").trim();
     delete state.conflicts[approvalId];
     if (decision === "rejected" && !comment) {
@@ -5333,7 +5617,7 @@
     const reveal = validReveal(approvalId);
     const argsDigest = reveal ? reveal.args_digest : a.args_digest;
     if (!argsDigest) {
-      state.conflicts[approvalId] = "缺少 args_digest：请先 break-glass 揭示";
+      state.conflicts[approvalId] = "缺少 args_digest：请先 揭示";
       renderApp();
       return;
     }
@@ -5355,6 +5639,28 @@
       else showToast("已记录审批进度 " + ((res && res.approvers) ? res.approvers.length : 0) + "/" + ((res && res.required_approvals) || a.required_approvals || 1), "ok");
       delete state.busy[approvalId];
       await refreshAll();
+      if (todoBefore && state.route.view === "todo" && state.route.param === currentTodoKey) {
+        const remaining = todoItems();
+        const stillThere = remaining.some((x) => x.key === currentTodoKey);
+        if (!stillThere) {
+          const beforeIdx = todoBefore.findIndex((x) => x.key === currentTodoKey);
+          let next = null;
+          for (let i = beforeIdx + 1; i < todoBefore.length; i += 1) {
+            const hit = remaining.find((x) => x.key === todoBefore[i].key);
+            if (hit) { next = hit; break; }
+          }
+          if (!next && remaining.length) next = remaining[0];
+          if (next) {
+            state.route.param = next.key;
+            state.todoNotice = { kind: "advance", from: currentTodoKey, to: next.key, text: next.title };
+            try { history.replaceState(null, "", routeHash("todo", next.key)); } catch (err) { void err; }
+          } else {
+            state.route.param = "";
+            state.todoNotice = { kind: "done", from: currentTodoKey, text: (decision === "rejected" ? "已拒绝 · " : "已批准 · ") + (a.tool_name || "审批") };
+            try { history.replaceState(null, "", routeHash("todo", "")); } catch (err) { void err; }
+          }
+        }
+      }
       renderApp();
     } catch (err) {
       delete state.busy[approvalId];
@@ -5424,7 +5730,7 @@
       await api("/hub/v1/takeover/release", { method: "POST", body: { scope: "task", target: taskId } });
       delete state.unknownReason[key];
       delete state.busy["unknown:" + key];
-      showToast("已接管并提交判定：" + humanStatus(resolution) + "（审计已记录）", "ok");
+      showToast("已接管并判定：" + humanStatus(resolution) + "（审计已记录）", "ok");
       await refreshAll();
       renderApp();
     } catch (err) {
@@ -5462,7 +5768,7 @@
       if (err.status === 401) return;
       let msg = "接管失败：" + (err.code ? err.code + " · " : "") + err.message;
       if (err.status === 403) msg = "无权限发起接管（服务端 403）：需要接管角色";
-      else if (err.status === 409) msg = "任务已终态且无待人工判定记录，不能单独接管（409）；结果待确认的终态任务请使用“接管并提交判定”。";
+      else if (err.status === 409) msg = "任务已终态且无待人工判定记录，不能单独接管（409）；结果待确认的终态任务请使用“接管并判定”。";
       else if (err.status === 404) msg = "目标不存在（404）";
       if (scope === "touchpoint") state.tpError[target] = msg;
       else state.takeoverError[errKey || target] = msg;
@@ -5829,6 +6135,15 @@
 
   function handleAction(el) {
     const act = el.dataset.action;
+    if (act === "export-audit") {
+      exportAuditEvidence();
+      return;
+    }
+    if (act === "clear-timeline-stage") {
+      state.timelineStage = "";
+      renderApp();
+      return;
+    }
     if (act === "backdrop") {
       if (el === el.target) {
         state.modal = null;
@@ -5952,8 +6267,13 @@
       return;
     }
     if (act === "jump-stage") {
-      const target = $("stage-" + el.dataset.stage);
-      if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
+      const stage = el.dataset.stage || "";
+      state.timelineStage = state.timelineStage === stage ? "" : stage;
+      renderApp();
+      window.requestAnimationFrame(() => {
+        const target = $("stage-" + stage);
+        if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
+      });
       return;
     }
     if (act === "open-audit") {

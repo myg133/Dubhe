@@ -3,16 +3,16 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Agent OS 运行控制台</title>
-<link rel="stylesheet" href="styles.css?v=20261228j">
-<script src="app.js?v=20261228j" defer></script>
+<title>天枢 · Dubhe 运行控制台</title>
+<link rel="stylesheet" href="styles.css?v=20261228l">
+<script src="app.js?v=20261228l" defer></script>
 </head>
 <body>
 <div id="toast" class="toast" hidden></div>
 <section id="login-view" class="login-view">
   <div class="login-card">
-    <div class="brand-mark large">A</div>
-    <h1>Agent OS 运行控制台</h1>
+    <div class="brand-mark large">枢</div>
+    <h1>天枢 · Dubhe 运行控制台</h1>
     <p class="login-sub">总图大屏 · 组件与模块 · 管理与配置</p>
     <form id="login-form" autocomplete="off">
       <label for="login-base">星门网关地址</label>
@@ -22,16 +22,16 @@
       <button id="login-btn" type="submit" class="btn primary wide">登录并协商能力</button>
     </form>
     <div id="login-error" class="alert error" hidden></div>
-    <p class="login-note">令牌仅保存在当前页面内存；数据与操作经星门 REST / WSS。</p>
+    <p class="login-note">令牌仅保存在当前页面内存。</p>
     <p class="login-links"><a href="/hub/v1/docs/hub-onboarding.md" target="_blank" rel="noopener">星门接入手册</a><span>·</span><a href="/.well-known/agent-card.json" target="_blank" rel="noopener">Agent Card</a></p>
   </div>
 </section>
 <div id="app-view" class="shell" hidden>
   <aside class="sidebar">
     <div class="brand">
-      <div class="brand-mark">A</div>
+      <div class="brand-mark">枢</div>
       <div>
-        <div class="brand-name">AGENT OS</div>
+        <div class="brand-name">天枢 · DUBHE</div>
         <div class="brand-sub">运行控制台 · RUNTIME</div>
       </div>
     </div>
@@ -64,6 +64,7 @@
     <header class="topbar">
       <div class="topbar-left">
         <div class="page-title" id="view-title">总图大屏</div>
+        <div class="core-chip" id="core-identity" data-core-id=""></div>
       </div>
       <div class="topbar-meta">
         <button type="button" class="btn sm primary" id="map-home-btn" data-route="map" title="返回第一层 · 总图大屏">← 总图大屏</button>
