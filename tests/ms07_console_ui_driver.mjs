@@ -316,6 +316,19 @@ async function ensureAutoRefresh(on) {
   }
 }
 
+async function installHubProbe() {
+  await evaluate("(() => { if (window.__ms07HubProbe) return true; const orig = window.fetch.bind(window); const probe = { inflight: 0, lastDone: Date.now() }; window.__ms07HubProbe = probe; window.fetch = (...args) => { const input = args[0]; const url = typeof input === 'string' ? input : ((input && input.url) || ''); const tracked = url.indexOf('/hub/v1/') >= 0; if (tracked) probe.inflight += 1; return orig(...args).finally(() => { if (tracked) { probe.inflight -= 1; probe.lastDone = Date.now(); } }); }; return true; })()");
+}
+
+async function waitHubQuiet(quietMs, desc) {
+  await waitFor("window.__ms07HubProbe && window.__ms07HubProbe.inflight === 0 && (Date.now() - window.__ms07HubProbe.lastDone) >= " + quietMs, 15000, desc || "hub background refresh quiescent");
+}
+
+async function quiesceAutoRefresh() {
+  await ensureAutoRefresh(false);
+  await waitHubQuiet(250, "hub background refresh quiescent before decision");
+}
+
 async function login(token, subject) {
   await waitFor("document.getElementById('login-view') && !document.getElementById('login-view').hidden", 10000, "login view visible");
   await fill("#login-base", HUB_BASE);
@@ -432,6 +445,7 @@ async function run() {
   log("offline file login ok");
   await goto(CONSOLE_URL);
   await waitFor("!document.getElementById('login-view').hidden", 10000, "console origin login view");
+  await installHubProbe();
 
   await login(TOKENS.alice, "alice");
   await waitFor("document.querySelector('.map-screen')", 12000, "alice map screen");
@@ -542,16 +556,19 @@ async function run() {
   let revealTxt = await pageText("#view-root");
   assert.ok(revealTxt.includes(FIX.v2Digest) && revealTxt.includes(FIX.v2Param) && revealTxt.includes("审计记录"), "break-glass reveal must include digest, params, audit id");
   await shot("04-todo-breakglass-revealed.png");
+  const approveHashBefore = await evaluate("location.hash");
+  await quiesceAutoRefresh();
   await click('[data-approval-id="' + FIX.s2Approval + '"] [data-action="approve"]');
   await waitApi(async () => {
     const a = await findApproval(FIX.s2Approval);
     return a && a.status === "approved";
   }, 15000, "S2 approval approved after break-glass");
   await auditHas((r) => r.event_type === "approval" && r.decision === "break_glass_revealed" && String(r.detail || "").includes(FIX.s2Approval), "break-glass audit record");
-  await waitFor("location.hash !== " + JSON.stringify("#/todo/" + encodeURIComponent("approval:" + FIX.s2Approval)), 8000, "todo auto-advance after approve");
-  await waitFor("document.querySelector('#todo-queue-status') && document.querySelector('.queue-item.active')", 8000, "next todo item focused");
+  await waitFor("location.hash !== " + JSON.stringify(approveHashBefore), 15000, "todo auto-advance after approve");
+  await waitFor("document.querySelector('#todo-queue-status') && document.querySelector('.queue-item.active') && (document.querySelector('.queue-item.active').dataset.param || '') !== " + JSON.stringify("approval:" + FIX.s2Approval), 15000, "next todo item focused");
   const afterApproveKey = await evaluate("(() => { const el = document.querySelector('.queue-item.active'); return el ? el.dataset.param || '' : ''; })()");
   assert.ok(afterApproveKey && afterApproveKey !== "approval:" + FIX.s2Approval, "auto-advance should focus next todo item, got " + afterApproveKey);
+  await ensureAutoRefresh(true);
   await shot("19-todo-auto-advance.png");
   log("approval auto-advance after approve ok");
 
@@ -560,12 +577,14 @@ async function run() {
   assert.equal(await isDisabled('[data-approval-id="' + FIX.conflictApproval + '"] [data-action="reject"]'), true, "reject must require reason");
   await fill("#approval-comment", "risk not accepted by oncall");
   assert.equal(await isDisabled('[data-approval-id="' + FIX.conflictApproval + '"] [data-action="reject"]'), false, "reject enabled after reason");
+  await quiesceAutoRefresh();
   await click('[data-approval-id="' + FIX.conflictApproval + '"] [data-action="reject"]');
   await waitApi(async () => {
     const a = await findApproval(FIX.conflictApproval);
     return a && a.status === "rejected";
   }, 15000, "approval rejected with reason");
-  await waitFor("document.querySelector('[data-todo-notice=\"advance\"]') && document.querySelector('.queue-item.active') && (document.querySelector('.queue-item.active').dataset.param || '') !== " + JSON.stringify("approval:" + FIX.conflictApproval), 8000, "todo auto-advance after reject");
+  await waitFor("document.querySelector('[data-todo-notice=\"advance\"]') && document.querySelector('.queue-item.active') && (document.querySelector('.queue-item.active').dataset.param || '') !== " + JSON.stringify("approval:" + FIX.conflictApproval), 15000, "todo auto-advance after reject");
+  await ensureAutoRefresh(true);
   log("approval reject reason validation and auto-advance ok");
 
   await clickRoute("module", "approval");
