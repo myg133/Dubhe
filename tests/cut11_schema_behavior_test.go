@@ -187,8 +187,8 @@ func TestCut11OnboardingSchemaAndNotes(t *testing.T) {
 		t.Fatal(err)
 	}
 	schemas, _ := doc["request_schemas"].([]any)
-	if len(schemas) != 13 {
-		t.Fatalf("request_schemas count %d, want 13", len(schemas))
+	if len(schemas) != 15 {
+		t.Fatalf("request_schemas count %d, want 15", len(schemas))
 	}
 	eps := map[string]bool{}
 	for _, rawSchema := range schemas {
@@ -208,6 +208,7 @@ func TestCut11OnboardingSchemaAndNotes(t *testing.T) {
 		"POST /hub/v1/estop", "POST /hub/v1/estop/release",
 		"POST /hub/v1/takeover", "POST /hub/v1/takeover/release",
 		"POST /hub/v1/oob/approval/{id}", "POST /hub/v1/adapters/im/webhook",
+		"POST /hub/v1/tasks/{id}/readonly-check", "POST /hub/v1/approvals/{id}/break_glass",
 	} {
 		if !eps[need] {
 			t.Fatalf("request_schemas missing endpoint %q", need)

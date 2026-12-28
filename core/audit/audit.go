@@ -463,6 +463,40 @@ func (l *Logger) List(limit int) ([]Record, error) {
 	return all, nil
 }
 
+func (l *Logger) CountArchiveBefore(cutoffMs int64) (int, uint64, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var archivable []uint64
+	var prevCold uint64
+	err := l.st.View(func(tx *store.Tx) error {
+		meta := tx.Bucket([]byte(store.BAuditMeta))
+		prevCold = store.DecodeBE64(meta.Get([]byte("cold_before_seq")))
+		return tx.Bucket([]byte(store.BAudit)).ForEach(func(k, v []byte) error {
+			var rec Record
+			if err := json.Unmarshal(v, &rec); err != nil {
+				return err
+			}
+			if rec.TimestampMs < cutoffMs && rec.Seq > prevCold {
+				archivable = append(archivable, rec.Seq)
+			}
+			return nil
+		})
+	})
+	if err != nil {
+		return 0, prevCold, err
+	}
+	if len(archivable) == 0 {
+		return 0, prevCold, nil
+	}
+	var maxSeq uint64
+	for _, seq := range archivable {
+		if seq > maxSeq {
+			maxSeq = seq
+		}
+	}
+	return len(archivable), maxSeq, nil
+}
+
 func (l *Logger) ArchiveBefore(cutoffMs int64) (int, uint64, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()

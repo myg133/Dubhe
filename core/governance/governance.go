@@ -383,6 +383,22 @@ type quotaCounter struct {
 	limit int
 }
 
+func (g *Governance) WakeupTotalCount(triggerID string) (int, error) {
+	triggerID = strings.TrimSpace(triggerID)
+	if triggerID == "" {
+		return 0, nil
+	}
+	var cur uint64
+	err := g.st.View(func(tx *store.Tx) error {
+		cur = store.DecodeBE64(tx.Bucket([]byte(store.BQuota)).Get([]byte("trigger:" + triggerID + ":total")))
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return int(cur), nil
+}
+
 func (g *Governance) AllowWakeupLayers(deptID, source, triggerID string, perMinute int, maxWakeups int32) (bool, string) {
 	if perMinute <= 0 && maxWakeups <= 0 &&
 		g.cfg.Quota.Dept.PerMin == 0 && g.cfg.Quota.Dept.PerHour == 0 && g.cfg.Quota.Dept.PerDay == 0 &&

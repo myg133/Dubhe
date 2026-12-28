@@ -269,7 +269,7 @@ func entityHealthFromState(state map[string]any) string {
 
 func extractEntityState(payload map[string]any) map[string]any {
 	out := map[string]any{}
-	allowed := []string{"status", "state", "health", "severity", "level", "service", "title", "ticket_id", "alert_id", "count", "anomaly_count"}
+	allowed := []string{"status", "state", "health", "severity", "level", "service", "title", "count", "anomaly_count"}
 	for _, k := range allowed {
 		if v, ok := payload[k]; ok {
 			switch v.(type) {

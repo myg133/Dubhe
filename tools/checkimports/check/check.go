@@ -52,7 +52,14 @@ var BannedCoreTokens = []string{
 	"alert-poll",
 	"alert_poll",
 	"alertpoll",
+	"get_ticket",
+	"ack_ticket",
 	"demo",
+}
+
+var BannedCoreExact = []string{
+	"ticket_id",
+	"alert_id",
 }
 
 func ModulePath(root string) (string, error) {
@@ -209,18 +216,34 @@ func ScanCoreIdentifiers(root, module string) ([]Violation, error) {
 				continue
 			}
 			lower := strings.ToLower(lit)
+			matched := ""
 			for _, banned := range BannedCoreTokens {
 				if strings.Contains(lower, banned) {
-					p := fset.Position(pos)
-					out = append(out, Violation{
-						Kind:   "identifier",
-						Path:   filepath.ToSlash(rel),
-						Line:   p.Line,
-						Col:    p.Column,
-						Detail: fmt.Sprintf("%q (token %q)", banned, lit),
-					})
+					matched = banned
 					break
 				}
+			}
+			if matched == "" {
+				for _, banned := range BannedCoreExact {
+					if tok == token.IDENT && lower == banned {
+						matched = banned
+						break
+					}
+					if tok == token.STRING && (strings.Contains(lower, `"`+banned+`"`) || strings.Contains(lower, `'`+banned+`'`)) {
+						matched = banned
+						break
+					}
+				}
+			}
+			if matched != "" {
+				p := fset.Position(pos)
+				out = append(out, Violation{
+					Kind:   "identifier",
+					Path:   filepath.ToSlash(rel),
+					Line:   p.Line,
+					Col:    p.Column,
+					Detail: fmt.Sprintf("%q (token %q)", matched, lit),
+				})
 			}
 		}
 		return nil

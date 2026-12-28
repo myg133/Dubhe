@@ -16,6 +16,7 @@ import (
 	"github.com/google/uuid"
 
 	"agentos/core/audit"
+	"agentos/core/certmonitor"
 	"agentos/core/config"
 	"agentos/core/contextasm"
 	"agentos/core/control"
@@ -111,6 +112,11 @@ type App struct {
 	ctx         context.Context
 	cancel      context.CancelFunc
 	stopOnce    sync.Once
+
+	CertMonitor     *certmonitor.Monitor
+	govEventMu      sync.Mutex
+	wakeupAlertMu   sync.Mutex
+	wakeupAlertSeen map[string]string
 
 	sitProviderMu sync.Mutex
 	sitProvider   func(nowMs int64) map[string]situation.SourceSnapshot
@@ -241,6 +247,7 @@ func New(cfg *config.Config, opts Options) (*App, error) {
 		Funnel: ev, Gov: gov, Inference: inf, State: state,
 		Situation: sit, Memory: mem, Assembler: asm, Objects: objects,
 		imOutbound: imOutbound, ctx: ctx, cancel: cancel,
+		wakeupAlertSeen: map[string]string{},
 	}
 	a.Dispatcher = pipeline.NewDispatcher(st, func() {
 		if a.Gateway != nil {
@@ -298,7 +305,19 @@ func New(cfg *config.Config, opts Options) (*App, error) {
 	})
 
 	trig := funnel.NewTriggerEngine(cfg.Triggers, gov, au, ev, a.Starter)
+	if err := a.loadPersistedTriggerPolicies(trig); err != nil {
+		if a.Orchestrator != nil {
+			a.Orchestrator.Stop()
+		}
+		_ = st.Close()
+		cancel()
+		return nil, err
+	}
+	trig.SetWakeupWarnPercent(cfg.EffectiveWakeupWarnPercent())
+	trig.SetWakeupAlertHandler(a.handleWakeupAlert)
 	a.Triggers = trig
+	a.Gateway.SetTriggerPolicySource(trig.All)
+	a.Gateway.SetBudgetPolicySource(a.runtimeBudgetPolicy)
 	a.Dispatcher.Register(NewFunnelConsumer(st, ev, trig))
 	a.Dispatcher.Register(NewAuditConsumer(au))
 	a.Dispatcher.Register(NewSituationConsumer(st, sit))
@@ -326,6 +345,14 @@ func New(cfg *config.Config, opts Options) (*App, error) {
 	if len(unclosed) > 0 {
 		go a.Activities.RunStartupReconcile(ctx, unclosed)
 	}
+	if cfg.Security.CertMonitor.Enabled {
+		if targets := cfg.CertMonitorTargets(); len(targets) > 0 {
+			a.CertMonitor = certmonitor.New(cfg.Security.CertMonitor, targets, a.handleCertAlert, time.Now)
+			a.CertMonitor.RunOnce()
+			go a.runCertMonitorLoop(ctx)
+		}
+	}
+	a.checkWakeupAlertsOnStartup()
 	a.sitDone = sitDone
 	go a.runSituationLoop(ctx, a.sitDone)
 	if a.Cfg.Retention.CleanupIntervalMs > 0 {
@@ -337,7 +364,7 @@ func New(cfg *config.Config, opts Options) (*App, error) {
 			Cfg: cfg, GW: a.Gateway, Gov: gov, Disp: a.Dispatcher, State: state,
 			Orch: a.Orchestrator, Audit: au, Funnel: ev, Reg: reg, Store: st,
 			Triggers: trig, CancelTask: a.RequestCancel, SignalBudget: a.SignalBudget,
-			ResolveUnknown: a.ResolveUnknown, CompensateTask: a.CompensateTask, Cleanup: a.RunCleanup,
+			ResolveUnknown: a.ResolveUnknown, CompensateTask: a.CompensateTask, Cleanup: a.RunCleanupMode,
 		})
 		if err != nil {
 			a.Stop()
@@ -484,11 +511,12 @@ func (a *App) startNorthbound() error {
 			_ = json.Unmarshal(raw, &out)
 			return out
 		},
-		ResolveUnknown: a.ResolveUnknown,
-		Situation:      a.Situation,
-		Memory:         a.Memory,
-		TerminalHook:   a.RecordTerminalTask,
-		BaseURL:        baseURL,
+		GovernanceStatus: a.GovernanceStatus,
+		ResolveUnknown:   a.ResolveUnknown,
+		Situation:        a.Situation,
+		Memory:           a.Memory,
+		TerminalHook:     a.RecordTerminalTask,
+		BaseURL:          baseURL,
 	}
 	if notifier != nil {
 		deps.Notifier = notifier
@@ -556,7 +584,11 @@ func (a *App) CompensateTask(ctx context.Context, in orchestration.CompensateTas
 }
 
 func (a *App) RunCleanup(ctx context.Context) (retention.Stats, error) {
-	return retention.Cleanup(a.Cfg, a.Store, a.Audit, time.Now().UnixMilli())
+	return a.RunCleanupMode(ctx, false)
+}
+
+func (a *App) RunCleanupMode(ctx context.Context, dryRun bool) (retention.Stats, error) {
+	return retention.CleanupWithOptions(a.Cfg, a.Store, a.Audit, time.Now().UnixMilli(), dryRun)
 }
 
 func (a *App) SignalBudget(ctx context.Context, taskID string, sig orchestration.BudgetSignal) error {

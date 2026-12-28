@@ -142,7 +142,9 @@ func (s *Service) QueryPipeline(ctx context.Context, ident Identity) (map[string
 	for _, k := range []string{
 		"l1_entered", "l1_passed", "triggered", "estop_blocked", "takeover_blocked",
 		"dropped_no_rule_match", "dropped_threshold_not_met", "dropped_storm_suppression",
-		"trigger_no_match", "wakeup_quota_exceeded",
+		"trigger_no_match", "wakeup_quota_exceeded", "wakeup_limit_overrun",
+		"wakeup_limit_warning", "wakeup_limit_exhausted",
+		"cert_expiry_warning", "cert_expiry_critical",
 	} {
 		if _, ok := funnel[k]; !ok {
 			funnel[k] = 0
@@ -176,6 +178,11 @@ func (s *Service) QueryPipeline(ctx context.Context, ident Identity) (map[string
 	out["consumer_backlog"] = int64(latest) - int64(minCursor)
 	if s.d.RuntimeStatus != nil {
 		for k, v := range s.d.RuntimeStatus() {
+			out[k] = v
+		}
+	}
+	if s.d.GovernanceStatus != nil {
+		for k, v := range s.d.GovernanceStatus() {
 			out[k] = v
 		}
 	}

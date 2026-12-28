@@ -387,6 +387,32 @@ func (s *Store) AckedCursors() (map[string]int64, error) {
 	return out, err
 }
 
+func (s *Store) BucketCounts(names []string) (map[string]int, error) {
+	out := map[string]int{}
+	if s == nil || s.backend == nil {
+		return out, errors.New("store not open")
+	}
+	err := s.View(func(tx *Tx) error {
+		for _, name := range names {
+			b := tx.Bucket([]byte(name))
+			if b == nil {
+				out[name] = 0
+				continue
+			}
+			count := 0
+			if err := b.ForEach(func(k, v []byte) error {
+				count++
+				return nil
+			}); err != nil {
+				return err
+			}
+			out[name] = count
+		}
+		return nil
+	})
+	return out, err
+}
+
 func (s *Store) LastEventSeq() (uint64, error) {
 	var seq uint64
 	err := s.View(func(tx *Tx) error {

@@ -36,29 +36,30 @@ type ApprovalNotifier interface {
 }
 
 type Deps struct {
-	Cfg             *config.Config
-	Gov             *governance.Governance
-	State           *orchestration.StateStore
-	Audit           *audit.Logger
-	Store           *store.Store
-	Reg             *registry.Registry
-	Funnel          *funnel.Evaluator
-	Starter         funnel.TaskStarter
-	HasOrchestrator bool
-	CancelTask      func(ctx context.Context, taskID, actor, reason string) (string, error)
-	SignalApproval  func(ctx context.Context, taskID string, sig orchestration.ApprovalSignal) error
-	SignalInput     func(ctx context.Context, taskID, text, actor string) error
-	SignalTakeover  func(ctx context.Context, taskID string, sig orchestration.TakeoverSignal) error
-	NotifyEstop     func(ctx context.Context, scope, target, reason string) int
-	SendCommand     func(ctx context.Context, cmd *pb.Command) (*pb.Receipt, error)
-	RuntimeStatus   func() map[string]any
-	ResolveUnknown  func(ctx context.Context, in orchestration.ResolveUnknownInput) (*orchestration.UnknownRecord, error)
-	Now             func() time.Time
-	Situation       *situation.Service
-	Memory          *memory.Service
-	TerminalHook    func(task *orchestration.TaskState)
-	BaseURL         string
-	Notifier        ApprovalNotifier
+	Cfg              *config.Config
+	Gov              *governance.Governance
+	State            *orchestration.StateStore
+	Audit            *audit.Logger
+	Store            *store.Store
+	Reg              *registry.Registry
+	Funnel           *funnel.Evaluator
+	Starter          funnel.TaskStarter
+	HasOrchestrator  bool
+	CancelTask       func(ctx context.Context, taskID, actor, reason string) (string, error)
+	SignalApproval   func(ctx context.Context, taskID string, sig orchestration.ApprovalSignal) error
+	SignalInput      func(ctx context.Context, taskID, text, actor string) error
+	SignalTakeover   func(ctx context.Context, taskID string, sig orchestration.TakeoverSignal) error
+	NotifyEstop      func(ctx context.Context, scope, target, reason string) int
+	SendCommand      func(ctx context.Context, cmd *pb.Command) (*pb.Receipt, error)
+	RuntimeStatus    func() map[string]any
+	GovernanceStatus func() map[string]any
+	ResolveUnknown   func(ctx context.Context, in orchestration.ResolveUnknownInput) (*orchestration.UnknownRecord, error)
+	Now              func() time.Time
+	Situation        *situation.Service
+	Memory           *memory.Service
+	TerminalHook     func(task *orchestration.TaskState)
+	BaseURL          string
+	Notifier         ApprovalNotifier
 }
 
 type Service struct {

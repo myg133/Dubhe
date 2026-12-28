@@ -400,8 +400,7 @@ func hashAnyValue(v any) string {
 
 var allowedStateKeys = map[string]bool{
 	"status": true, "state": true, "health": true, "severity": true,
-	"level": true, "service": true, "title": true, "ticket_id": true,
-	"alert_id": true, "count": true, "anomaly_count": true,
+	"level": true, "service": true, "title": true, "count": true, "anomaly_count": true,
 }
 
 func combineDeptMarker(dept, hash string) string {

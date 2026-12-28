@@ -1425,6 +1425,31 @@
     updateWsStatusDom();
     updateNav();
     updateEstopBanner();
+    updateGovernanceBanner();
+  }
+
+  function updateGovernanceBanner() {
+    const banner = $("governance-banner");
+    if (!banner) return;
+    const alerts = state.pipeline && Array.isArray(state.pipeline.governance_alerts) ? state.pipeline.governance_alerts : [];
+    if (!alerts.length) {
+      banner.hidden = true;
+      clearNode(banner);
+      return;
+    }
+    const critical = alerts.some((a) => a.severity === "critical");
+    banner.hidden = false;
+    banner.className = "governance-banner" + (critical ? " critical" : "");
+    clearNode(banner);
+    banner.appendChild(chip("治理告警 " + alerts.length, critical ? "danger" : "warn"));
+    const list = e("div", { class: "gov-list" });
+    for (const a of alerts.slice(0, 6)) {
+      list.appendChild(e("div", { class: "gov-item" },
+        e("b", null, a.title || a.kind || "治理告警"),
+        a.detail ? " · " + a.detail : ""));
+    }
+    if (alerts.length > 6) list.appendChild(e("div", { class: "gov-item" }, "另有 " + (alerts.length - 6) + " 条治理告警，请查看管理与审计记录。"));
+    banner.appendChild(list);
   }
 
   function updateEstopBanner() {

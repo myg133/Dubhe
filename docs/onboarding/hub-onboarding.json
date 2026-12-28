@@ -376,7 +376,7 @@
     ]
   },
   "capability_negotiation": "`client.hello.capabilities` 未声明项按最低能力处理（`streaming=false, approval_ui=false, rich_media=false, push=false, async=true`，`max_message_bytes` 缺省 65536 且不超过服务端上限）；每次降级在 `server.welcome.degradations[]` 返回 `{capability, from, to, reason}`；推送写失败另外追加 `push_mode:push->pull`（reason `write_failed`/`queue_full`）。**语义不降级**：请求人身份与权限、审批票据与 `args_digest` 绑定、敏感度裁剪、写操作默认审批在任何客户端形态下成立。降级映射：`approval_mode` ui→out_of_band_link、`streaming_mode` stream→segmented、`media_mode` rich→link_summary、`push_mode` push→pull。",
-  "approval_binding": "`approval.decision` 必须回传 `approval_id + args_digest`；服务端用 IdP 身份校验审批人在允许角色内、非请求人本人；幂等键 `approval_id+approver_id`；不接受自由文本替代；无审批 UI 客户端收到带 `ticket` 的 `out_of_band_url`（`/hub/v1/oob/approval/{id}?ticket=...`，票据签名绑定 `approval_id+args_digest+expires_at`），由宿主页面 GET 渲染后以 Bearer 身份 POST 审批；审批人只要能力 `approval_ui=false` 即写 `approval_mode` 降级审计；R-05：审批人资格在 `approvers.allowed`/`approvers.roles` 之上按 `approvers.levels`（部门/域/工具/风险）多级解析（并集、默认等价旧规则，非请求人/不可逆双人/去重/拒绝必填理由/不可代签均不变），`approval.sla_ms` 非 0 时作为新审批有效截止时长（缺省沿用 `approvers.approval_ttl_ms`），超时后 pending 按有效状态 `expired` 处理且不执行",
+  "approval_binding": "`approval.decision` 必须回传 `approval_id + args_digest`；服务端用 IdP 身份校验审批人在允许角色内、非请求人本人；幂等键 `approval_id+approver_id`；不接受自由文本替代；无审批 UI 客户端收到带 `ticket` 的 `out_of_band_url`（`/hub/v1/oob/approval/{id}?ticket=...`，票据签名绑定 `approval_id+args_digest+expires_at`），由宿主页面 GET 渲染后以 Bearer 身份 POST 审批；审批人只要能力 `approval_ui=false` 即写 `approval_mode` 降级审计；R-05：审批人资格在 `approvers.allowed`/`approvers.roles` 之上按 `approvers.levels`（部门/域/工具/风险）多级解析（并集、默认等价旧规则，非请求人/不可逆双人/去重/拒绝必填理由/不可代签均不变），`approval.sla_ms` 非 0 时作为新审批有效截止时长（缺省沿用 `approvers.approval_ttl_ms`）；超时 as-built（D-08 收口）：工作流置任务 `failed/approval_timeout` 并取消未决审批（记录状态 `canceled`、审计 `approval/canceled` detail `task terminal: approval_timeout`、步骤保持 `waiting_approval`），仅未触发任务终态且 pending 过期时读取/决策按有效状态 `expired` 处理，均不执行",
   "progress_and_idempotency": "`intent.submit` 以 `idempotency_key` 去重（同键同内容返回同一 `task_id`；同键不同内容 409 `ERR_CN_IDEMPOTENCY_CONFLICT`）；`task.progress` 按任务状态机映射；断线重连以 `task_id` 查询 `task.progress`/`task.terminal` 补状态；`intent.submit` 默认按 IdP 身份自动选择请求人权限/敏感度允许的已注册 skill，`task_hint.context` 作为事件上下文（不构造系统命令）",
   "state_mapping": "`received → submitted`；`planning/running/canceling → working`；`waiting_input/waiting_approval/waiting_budget → input-required`；`succeeded → completed`；`failed → failed`；`canceled → canceled`；`rejected → rejected`（v3 §4.3 表；`planning` 不单独对外暴露）",
   "subscription": "员工订阅 `funnel/tasks/approvals/audit/situation/notices`；按请求人权限/部门/敏感度裁剪（S2/S3 态势只给计数摘要 `trimmed=true`）；推送内容与 REST/WS 拉取一致；推送不可用（能力 `push=false`）或连接写失败时降级为本 WS 会话的拉取队列（`subscription.pull` 或 `GET /hub/v1/notifications`；队列自 hello 起为空，仅含 `subscription.set` 订阅后进入拉取的消息，会话断开即删除）并写 `push_mode` 降级审计；纯 REST 客户端无存活 WS 会话访问 `/hub/v1/notifications` 返回 404 `ERR_CN_NOT_FOUND`（`session not found`），应改用 `GET /hub/v1/events?after_seq=` 获取全局事件流，状态用 `GET /hub/v1/tasks/{id}` 与 `GET /hub/v1/approvals`",
@@ -550,6 +550,26 @@
     },
     {
       "endpoints": [
+        "POST /hub/v1/tasks/{id}/readonly-check"
+      ],
+      "fields": "`tool_name` 可选（省略时按任务步骤自动匹配配置白名单后缀；显式提供须匹配白名单后缀）",
+      "constraints": "请求体可空（`{}`）或仅含 `tool_name`；白名单来自 `security.control.readonly_check.{enabled,tool_suffixes,param_field}`（未配置或禁用 → 400 `ERR_CN_UNSUPPORTED_TYPE`）；工具契约须 `READ_ONLY`；调用者角色需 ops 或特权非 auditor（auditor 403）；调用者权限覆盖工具权限且敏感度不超上限（否则 403）；参数取自任务步骤 `param_field`（缺失 400）；只读核对不修改任务、不写记忆，只写 `command/readonly_check` 审计；响应含 `task_id/tool_name/param_field/param_value/<param_field>/command_id/receipt_id/decision/outcome/reason/result/signature_valid/read_only/memory_written:false/audit_id/audit_seq/started_at_ms/finished_at_ms`",
+      "example": {
+        "tool_name": "alerting.get_ticket"
+      }
+    },
+    {
+      "endpoints": [
+        "POST /hub/v1/approvals/{id}/break_glass"
+      ],
+      "fields": "`reason` ★（非空白，过凭证内容策略）",
+      "constraints": "仅已认证非 auditor 且为合格审批人（`approvers.allowed`/`approvers.roles`/`approvers.levels`）、审批为 `pending` 且未过期、且审批敏感度超过调用者 `max_sensitivity` 时可揭示；返回 `BreakGlassView`（`request_summary/impact/rollback/args_digest/idempotency_key/steps/manifest_id/manifest_hash/expires_at_ms=granted_at_ms+60000/audit_id/audit_seq` 等）并写 `approval/break_glass_revealed` 审计；60 秒限时仅响应元数据（服务端不强制阻止重复揭示，决定不要求先揭示，仅审计追溯）；缺理由/含凭证 → 400 `ERR_CN_UNSUPPORTED_TYPE`；审批不存在 404 `ERR_CN_NOT_FOUND`；非 pending/过期 409 `ERR_CN_APPROVAL_NOT_PENDING`；非审批人或审批已在敏感度上限内 → 403/400 按 `ERR_CN_APPROVAL_FORBIDDEN`/`ERR_CN_UNSUPPORTED_TYPE`",
+      "example": {
+        "reason": "approver needs to verify high-sensitivity step params"
+      }
+    },
+    {
+      "endpoints": [
         "POST /hub/v1/adapters/im/webhook"
       ],
       "fields": "`type` ★；`chat_id` ★；`idp_token` ★（每个 `chat_id` 首次请求必填，用于建立该 chat 的 WS 会话；复用会话可省略）；`user` 可选（缺省 `chat_id`）；`text`（`intent`）；`idempotency_key` 可选；`task_hint` 可选；`approval_id`/`args_digest`/`ticket`/`decision`/`comment`（`approval_decision`）",
@@ -568,7 +588,8 @@
     "subscription_pull_vs_events": "WS `subscription.pull{since_seq}` 返回本会话拉取队列 `{events[], next_seq, latest_seq}`——`seq` 是会话内拉取序号（从 1 递增，`latest_seq` 为当前会话队列末尾），新会话队列为空（`events:[], latest_seq:0`）；只有 `push=false` 或写失败/队列满的会话才会把 `subscription.set` 订阅后由服务端按订阅投递的消息追加进拉取队列（推送正常时直接在 WS 推送，不入拉取队列）。REST `GET /hub/v1/events?after_seq=` 返回全局事件库的可见事件流（`events[]` 为全局 `seq`，`latest_seq` 为全局事件序号，`limit` 缺省 100、上限 500）。两者游标空间不同、不可互换：新会话 `subscription.pull` 为空是预期，历史/全量查询用 `/events`。",
     "tasks_pagination": "`GET /hub/v1/tasks?status=&limit=&offset=` 支持可选分页：可见任务先按 `created_at_ms` 升序（同刻按 `task_id`）排序，再做可见性裁剪（请求人本人、同部门、或特权角色），最后应用 `offset`（跳过前 N 条，缺省 0）与 `limit`（最多返回 N 条，缺省或 0 表示不限制）；不传参时返回全部可见任务（旧行为不变）；`limit`/`offset` 非整数或负数 → 400 `ERR_CN_UNSUPPORTED_TYPE`；响应体仍为 `{tasks:[...]}`。",
     "audit_visibility": "`GET /hub/v1/audit?limit=<n>` 先取审计链最近 `n` 条（缺省 50，上限 500）作为候选窗口，再按调用者裁剪输出 `records`：特权角色（`platform_ops`、`oncall`、`security_oncall`、`domain_owner`、`security.control.roles.ops` 或 `*`）可见全部候选；其他调用者仅见 `requester_id` 或 `principal.user_id` 等于本人 `sub` 的记录。响应 `count` 为裁剪后可见条数；`chain`（`{valid, count, last_hash}`）始终是对整条审计链全量校验的结果（`chain.count` 为全链记录总数，与调用者可见条数无关，不可用 `count` 与 `chain.count` 是否相等判断链完整性）；因先取窗后裁剪，非特权调用者单次返回可能少于 `limit`。审计拒绝事件（401/403）口径见 §8.3.1；`/audit/records`、`/audit/chain` 等别名子路径返回同一裁剪结果。",
-    "approval_ticket_security": "`GET /hub/v1/approvals/{id}` 的响应（以及 `approval.request`、`notice.proactive`、OOB 页面）包含 `ticket` 与 `out_of_band_url`；`ticket` 是星核 ed25519 签名的带外审批凭据，绑定 `approval_id + args_digest + expires_at_ms`。客户端必须把 `ticket` 与 `out_of_band_url` 视为敏感凭据：不得写入日志、审计、指标、文档、代码仓库或聊天回复，不得展示给请求人或无关人员，仅在合格审批人的审批界面或带外页面使用。持有票据仍须携带本人 IdP Bearer 令牌，服务端仍强制审批人资格（`approvers.allowed`/`approvers.roles`/`approvers.levels`）、非请求人本人、不可逆双人、状态机与 `args_digest` 绑定；请求人本人拿到票据也不能自审批（403 `ERR_CN_APPROVAL_FORBIDDEN`）。`GET /hub/v1/approvals/{id}` 只向请求人、同部门、合格审批人或特权角色返回；`GET /hub/v1/approvals` 列表不含 `ticket`/`out_of_band_url`；票据过期或审批终态后不可再用（403/409）。"
+    "approval_ticket_security": "`GET /hub/v1/approvals/{id}` 的响应（以及 `approval.request`、`notice.proactive`、OOB 页面）包含 `ticket` 与 `out_of_band_url`；`ticket` 是星核 ed25519 签名的带外审批凭据，绑定 `approval_id + args_digest + expires_at_ms`。客户端必须把 `ticket` 与 `out_of_band_url` 视为敏感凭据：不得写入日志、审计、指标、文档、代码仓库或聊天回复，不得展示给请求人或无关人员，仅在合格审批人的审批界面或带外页面使用。持有票据仍须携带本人 IdP Bearer 令牌，服务端仍强制审批人资格（`approvers.allowed`/`approvers.roles`/`approvers.levels`）、非请求人本人、不可逆双人、状态机与 `args_digest` 绑定；请求人本人拿到票据也不能自审批（403 `ERR_CN_APPROVAL_FORBIDDEN`）。`GET /hub/v1/approvals/{id}` 只向请求人、同部门、合格审批人或特权角色返回；`GET /hub/v1/approvals` 列表不含 `ticket`/`out_of_band_url`；票据过期或审批终态后不可再用（403/409）。",
+    "second_cut_supplement": "① 审批超时 as-built（D-08）：任务审批等待超时由工作流置任务 `failed/approval_timeout` 并取消未决审批（记录 `canceled`、审计 `approval/canceled` detail `task terminal: approval_timeout`、步骤保持 `waiting_approval`）；仅未触发任务终态且 pending 过期时读取/决策按有效状态 `expired` 处理；② 超敏审批对未揭示审批人返回 `trimmed=true` 裁剪视图，合格审批人可调 `POST /hub/v1/approvals/{id}/break_glass` 带 `reason` 揭示 60 秒限时明文并写 `approval/break_glass_revealed` 审计，揭示后前端以返回 `args_digest` 提交决定，服务端决定仍按原审批规则校验（不强制曾揭示，限时仅元数据）；③ 只读核对 `POST /hub/v1/tasks/{id}/readonly-check` 白名单配置化（`security.control.readonly_check`），未配置 fail-closed；不修改任务/不写记忆，只写 `command/readonly_check` 审计；不走 `PrepareStep/AuthorizeCommand`，急停/接管不阻断（残余 GA-09）；④ 全局急停对任何已认证非 auditor 身份回退放行（安全优先），无 `estop_global` 角色命中时额外写 `estop/global_fallback` 审计，解除仍需急停角色（D-04 待用户裁决）；⑤ 接管活跃时冻结在途对账并写 `reconcile/takeover_frozen` 审计；⑥ `GET /hub/v1/registry` 附加只读 `touchpoint_access`；`GET /hub/v1/pipeline` 附加 `governance_alerts`/`certificates`/`wakeup_limits` 与治理漏斗固定计数 `cert_expiry_warning`/`cert_expiry_critical`/`wakeup_limit_warning`/`wakeup_limit_exhausted`/`wakeup_limit_overrun`（DEC-130）。"
   },
   "correlation": "REST 所有响应头 `X-Correlation-Id` 与现有 `X-Trace-Id`/`traceparent` trace id 同值；REST 错误体增加 `correlation_id`（=现有 `trace_id`，保留 `{error, code, message, http_status, retryable, retry_after_ms?, approval?}` 全部旧字段与 `ERR_CN_*` 错误码）；WS 响应信封增加 `correlation_id`（与信封 `trace_id` 同源，旧客户端忽略未知字段），WS `error` 信封 payload 亦带 `correlation_id`；不新造追踪链路、不新增错误码；请求/响应 `traceparent` 与 `X-Trace-Id` 行为不变",
   "error_body": {
@@ -764,21 +785,35 @@
       "path": "/hub/v1/events",
       "auth": "Bearer IdP token",
       "query": "after_seq, limit",
-      "group": "控制台补充（MS-07）"
+      "group": "控制台补充（MS-07/第二刀）"
     },
     {
       "method": "GET",
       "path": "/hub/v1/pipeline",
       "auth": "Bearer IdP token",
       "query": "",
-      "group": "控制台补充（MS-07）"
+      "group": "控制台补充（MS-07/第二刀）"
     },
     {
       "method": "GET",
       "path": "/hub/v1/receipts",
       "auth": "Bearer IdP token",
       "query": "task_id, limit",
-      "group": "控制台补充（MS-07）"
+      "group": "控制台补充（MS-07/第二刀）"
+    },
+    {
+      "method": "POST",
+      "path": "/hub/v1/tasks/{id}/readonly-check",
+      "auth": "Bearer IdP token",
+      "query": "",
+      "group": "控制台补充（MS-07/第二刀）"
+    },
+    {
+      "method": "POST",
+      "path": "/hub/v1/approvals/{id}/break_glass",
+      "auth": "Bearer IdP token",
+      "query": "",
+      "group": "控制台补充（MS-07/第二刀）"
     },
     {
       "method": "POST",
@@ -1139,7 +1174,11 @@
     },
     {
       "id": "CTR-N-17",
-      "name": "REST 请求体 schema 与补充口径（cut11，DEC-119）"
+      "name": "REST 请求体 schema 与补充口径（cut11，DEC-119；R-17 补齐 DEC-124/126）"
+    },
+    {
+      "id": "CTR-N-18",
+      "name": "第二刀控制台补充契约（DEC-121..128，R-17 收口）"
     }
   ]
 }

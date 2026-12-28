@@ -74,12 +74,17 @@ func baseCoreConfig(t *testing.T) *config.Config {
 			Budget:            config.BudgetConfig{MaxToolCalls: 5, MaxWallTimeMs: 60000, MaxTokens: 4096, MaxCostUsd: 0.05, MaxWakeups: 1000},
 			WakeupQuotaPerMin: 1000, PolicyVersion: "trg-src@v1",
 		}},
-		Budgets:       config.BudgetsConfig{Default: config.BudgetConfig{MaxToolCalls: 5, MaxWallTimeMs: 60000}, WakeupQuotaPerMin: 1000},
-		Approvers:     config.ApproversConfig{Allowed: []string{"approver-a", "approver-b"}, CredentialTTLMs: 60000, ApprovalTTLMs: 120000},
-		Command:       config.CommandConfig{TimeoutMs: 2000, MaxAttempts: 2, ReconcileAttempts: 1, TokenTTLMs: 30000},
-		Inference:     config.InferenceConfig{Provider: "mock", ModelProfile: "mock-deterministic-v1"},
-		Eval:          config.EvalConfig{SetPath: filepath.Join("..", "eval", "sets", "minimal-v1.json")},
-		Security:      config.SecurityConfig{Transport: config.TransportSecurity{Mode: "dev_plaintext"}},
+		Budgets:   config.BudgetsConfig{Default: config.BudgetConfig{MaxToolCalls: 5, MaxWallTimeMs: 60000}, WakeupQuotaPerMin: 1000},
+		Approvers: config.ApproversConfig{Allowed: []string{"approver-a", "approver-b"}, CredentialTTLMs: 60000, ApprovalTTLMs: 120000},
+		Command:   config.CommandConfig{TimeoutMs: 2000, MaxAttempts: 2, ReconcileAttempts: 1, TokenTTLMs: 30000},
+		Inference: config.InferenceConfig{Provider: "mock", ModelProfile: "mock-deterministic-v1"},
+		Eval:      config.EvalConfig{SetPath: filepath.Join("..", "eval", "sets", "minimal-v1.json")},
+		Security: config.SecurityConfig{
+			Transport: config.TransportSecurity{Mode: "dev_plaintext"},
+			Control: config.ControlSecurity{ReadonlyCheck: config.ReadonlyCheckSecurity{
+				Enabled: true, ToolSuffixes: []string{".get_ticket"}, ParamField: "ticket_id",
+			}},
+		},
 		AdminTokenEnv: "AGENTOS_TEST_ADMIN_TOKEN",
 	}
 	cfg.ApplyDefaults()

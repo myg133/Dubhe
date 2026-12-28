@@ -298,6 +298,10 @@ type Gateway struct {
 	approvalHandlerMu sync.RWMutex
 	approvalHandler   func(tpID string, req *pb.ApprovalRequest)
 
+	policyMu      sync.RWMutex
+	triggerSource func() []config.TriggerConfig
+	budgetSource  func(touchpointID string) (config.BudgetConfig, string, int64, bool)
+
 	stats Stats
 
 	relay *gatewayRelay
@@ -332,6 +336,18 @@ func New(cfg *config.Config, kp *sign.KeyPair, st *store.Store, reg *registry.Re
 }
 
 func (g *Gateway) SetClock(fn func() time.Time) { g.now = fn }
+
+func (g *Gateway) SetTriggerPolicySource(fn func() []config.TriggerConfig) {
+	g.policyMu.Lock()
+	g.triggerSource = fn
+	g.policyMu.Unlock()
+}
+
+func (g *Gateway) SetBudgetPolicySource(fn func(touchpointID string) (config.BudgetConfig, string, int64, bool)) {
+	g.policyMu.Lock()
+	g.budgetSource = fn
+	g.policyMu.Unlock()
+}
 
 func (g *Gateway) SetRelay(cfg RelayConfig) {
 	g.mu.Lock()
@@ -1827,7 +1843,15 @@ func filterSpecForTrigger(tr config.TriggerConfig) string {
 }
 
 func (g *Gateway) pushPoliciesToConn(conn *Conn) {
-	for _, tr := range g.cfg.Triggers {
+	g.policyMu.RLock()
+	triggerSource := g.triggerSource
+	budgetSource := g.budgetSource
+	g.policyMu.RUnlock()
+	triggers := g.cfg.Triggers
+	if triggerSource != nil {
+		triggers = triggerSource()
+	}
+	for _, tr := range triggers {
 		_ = conn.send(&pb.CoreMessage{ProtocolVersion: g.cfg.ProtocolVersion, Body: &pb.CoreMessage_TriggerPolicyUpdate{TriggerPolicyUpdate: &pb.TriggerPolicyUpdate{
 			PolicyVersion:     tr.PolicyVersion,
 			TriggerId:         tr.TriggerID,
@@ -1842,10 +1866,24 @@ func (g *Gateway) pushPoliciesToConn(conn *Conn) {
 			Enabled:           tr.Enabled,
 		}}})
 	}
+	budget := g.cfg.Budgets.Default
+	policyVersion := budgetPolicyVersionDefault
+	effectiveAt := g.now().UnixMilli()
+	if budgetSource != nil {
+		if b, pv, eff, ok := budgetSource(conn.TouchpointID); ok {
+			budget = b
+			if pv != "" {
+				policyVersion = pv
+			}
+			if eff > 0 {
+				effectiveAt = eff
+			}
+		}
+	}
 	_ = conn.send(&pb.CoreMessage{ProtocolVersion: g.cfg.ProtocolVersion, Body: &pb.CoreMessage_BudgetUpdate{BudgetUpdate: &pb.BudgetUpdate{
-		PolicyVersion: budgetPolicyVersionDefault,
-		Budget:        budgetConfigToPB(g.cfg.Budgets.Default),
-		EffectiveAtMs: g.now().UnixMilli(),
+		PolicyVersion: policyVersion,
+		Budget:        budgetConfigToPB(budget),
+		EffectiveAtMs: effectiveAt,
 	}}})
 }
 

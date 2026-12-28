@@ -215,9 +215,59 @@ type SituationSourceConfig struct {
 }
 
 type SecurityConfig struct {
-	Transport TransportSecurity `json:"transport"`
-	Identity  IdentitySecurity  `json:"identity"`
-	Control   ControlSecurity   `json:"control"`
+	Transport   TransportSecurity `json:"transport"`
+	Identity    IdentitySecurity  `json:"identity"`
+	Control     ControlSecurity   `json:"control"`
+	CertMonitor CertMonitorConfig `json:"cert_monitor"`
+}
+
+type CertMonitorConfig struct {
+	Enabled         bool         `json:"enabled"`
+	WarnDays        int          `json:"warn_days"`
+	CheckIntervalMs int64        `json:"check_interval_ms"`
+	Certs           []CertTarget `json:"certs,omitempty"`
+}
+
+type CertTarget struct {
+	Name string `json:"name"`
+	Role string `json:"role"`
+	Path string `json:"path"`
+}
+
+func (c *Config) CertMonitorTargets() []CertTarget {
+	if len(c.Security.CertMonitor.Certs) > 0 {
+		out := make([]CertTarget, 0, len(c.Security.CertMonitor.Certs))
+		for _, t := range c.Security.CertMonitor.Certs {
+			if strings.TrimSpace(t.Path) == "" {
+				continue
+			}
+			name := strings.TrimSpace(t.Name)
+			if name == "" {
+				name = strings.TrimSpace(t.Role)
+			}
+			role := strings.TrimSpace(t.Role)
+			if role == "" {
+				role = "certificate"
+			}
+			out = append(out, CertTarget{Name: name, Role: role, Path: strings.TrimSpace(t.Path)})
+		}
+		return out
+	}
+	out := []CertTarget{}
+	seen := map[string]bool{}
+	add := func(name, role, path string) {
+		path = strings.TrimSpace(path)
+		if path == "" || seen[path] {
+			return
+		}
+		seen[path] = true
+		out = append(out, CertTarget{Name: name, Role: role, Path: path})
+	}
+	add("ca", "ca", c.Security.Transport.ClientCAFile)
+	add("ca", "ca", c.Security.Transport.CAFile)
+	add("southbound", "southbound", c.Security.Transport.ServerCertFile)
+	add("northbound", "northbound", c.NorthboundTLSCertFile)
+	return out
 }
 
 type TransportSecurity struct {
@@ -259,11 +309,25 @@ type TokenExchangeSecurity struct {
 }
 
 type ControlSecurity struct {
-	Tokens       []ControlTokenSecurity `json:"tokens"`
-	TokenSubject string                 `json:"token_subject"`
-	TokenRoles   []string               `json:"token_roles"`
-	MTLS         ControlMTLSSecurity    `json:"mtls"`
-	Roles        RolePolicySecurity     `json:"roles"`
+	Tokens        []ControlTokenSecurity `json:"tokens"`
+	TokenSubject  string                 `json:"token_subject"`
+	TokenRoles    []string               `json:"token_roles"`
+	MTLS          ControlMTLSSecurity    `json:"mtls"`
+	Roles         RolePolicySecurity     `json:"roles"`
+	ReadonlyCheck ReadonlyCheckSecurity  `json:"readonly_check"`
+}
+
+type ReadonlyCheckSecurity struct {
+	Enabled      bool     `json:"enabled"`
+	ToolSuffixes []string `json:"tool_suffixes,omitempty"`
+	ParamField   string   `json:"param_field,omitempty"`
+}
+
+type RuntimeBudgetPolicy struct {
+	TouchpointID  string       `json:"touchpoint_id"`
+	PolicyVersion string       `json:"policy_version"`
+	Budget        BudgetConfig `json:"budget"`
+	EffectiveAtMs int64        `json:"effective_at_ms,omitempty"`
 }
 
 type ControlTokenSecurity struct {
@@ -404,26 +468,27 @@ type StormConfig struct {
 }
 
 type TriggerConfig struct {
-	TriggerID         string             `json:"trigger_id"`
-	Enabled           bool               `json:"enabled"`
-	DeptID            string             `json:"dept_id"`
-	Requester         string             `json:"requester"`
-	RequesterScope    []string           `json:"requester_scope"`
-	MaxSensitivity    string             `json:"max_sensitivity"`
-	SourceTouchpoint  string             `json:"source_touchpoint"`
-	Source            string             `json:"source"`
-	EventType         string             `json:"event_type"`
-	Conditions        []Condition        `json:"conditions"`
-	TargetSkill       string             `json:"target_skill"`
-	SkillVersion      string             `json:"skill_version"`
-	ModelTier         string             `json:"model_tier"`
-	IntentTemplate    string             `json:"intent_template"`
-	Budget            BudgetConfig       `json:"budget"`
-	WakeupTotalLimit  *int32             `json:"wakeup_total_limit,omitempty"`
-	WakeupQuotaPerMin int                `json:"wakeup_quota_per_min"`
-	PolicyVersion     string             `json:"policy_version"`
-	LocalPrefilter    bool               `json:"local_prefilter"`
-	PolicyRules       *PolicyRulesConfig `json:"policy_rules,omitempty"`
+	TriggerID           string             `json:"trigger_id"`
+	Enabled             bool               `json:"enabled"`
+	DeptID              string             `json:"dept_id"`
+	Requester           string             `json:"requester"`
+	RequesterScope      []string           `json:"requester_scope"`
+	MaxSensitivity      string             `json:"max_sensitivity"`
+	SourceTouchpoint    string             `json:"source_touchpoint"`
+	Source              string             `json:"source"`
+	EventType           string             `json:"event_type"`
+	Conditions          []Condition        `json:"conditions"`
+	TargetSkill         string             `json:"target_skill"`
+	SkillVersion        string             `json:"skill_version"`
+	ModelTier           string             `json:"model_tier"`
+	IntentTemplate      string             `json:"intent_template"`
+	Budget              BudgetConfig       `json:"budget"`
+	WakeupTotalLimit    *int32             `json:"wakeup_total_limit,omitempty"`
+	WakeupQuotaPerMin   int                `json:"wakeup_quota_per_min"`
+	WakeupExhaustedMode string             `json:"wakeup_exhausted_mode,omitempty"`
+	PolicyVersion       string             `json:"policy_version"`
+	LocalPrefilter      bool               `json:"local_prefilter"`
+	PolicyRules         *PolicyRulesConfig `json:"policy_rules,omitempty"`
 }
 
 func (t TriggerConfig) EffectiveWakeupTotalLimit() int32 {
@@ -512,8 +577,16 @@ func ValidateBudgetExtension(base, ext, limits BudgetConfig) (BudgetConfig, erro
 type BudgetsConfig struct {
 	Default            BudgetConfig `json:"default"`
 	WakeupQuotaPerMin  int          `json:"wakeup_quota_per_min"`
+	WakeupWarnPercent  int          `json:"wakeup_warn_percent,omitempty"`
 	OnExceeded         string       `json:"on_exceeded"`
 	ExtensionTimeoutMs int64        `json:"extension_timeout_ms"`
+}
+
+func (c *Config) EffectiveWakeupWarnPercent() int {
+	if c == nil || c.Budgets.WakeupWarnPercent <= 0 {
+		return 80
+	}
+	return c.Budgets.WakeupWarnPercent
 }
 
 type WindowQuota struct {
@@ -926,6 +999,9 @@ func (c *Config) ApplyDefaults() {
 	if c.Budgets.WakeupQuotaPerMin == 0 {
 		c.Budgets.WakeupQuotaPerMin = 30
 	}
+	if c.Budgets.WakeupWarnPercent == 0 {
+		c.Budgets.WakeupWarnPercent = 80
+	}
 	if c.Budgets.OnExceeded == "" {
 		c.Budgets.OnExceeded = "pause"
 	}
@@ -976,6 +1052,12 @@ func (c *Config) ApplyDefaults() {
 	}
 	if c.Security.Transport.Mode == "" {
 		c.Security.Transport.Mode = "mtls"
+	}
+	if c.Security.CertMonitor.WarnDays == 0 {
+		c.Security.CertMonitor.WarnDays = 30
+	}
+	if c.Security.CertMonitor.CheckIntervalMs == 0 {
+		c.Security.CertMonitor.CheckIntervalMs = 21_600_000
 	}
 	if c.Security.Identity.Provider == "" {
 		c.Security.Identity.Provider = "local"
@@ -1058,6 +1140,9 @@ func (c *Config) ApplyDefaults() {
 		if t.WakeupQuotaPerMin == 0 {
 			t.WakeupQuotaPerMin = c.Budgets.WakeupQuotaPerMin
 		}
+		if strings.TrimSpace(t.WakeupExhaustedMode) == "" {
+			t.WakeupExhaustedMode = "stop"
+		}
 	}
 }
 
@@ -1122,6 +1207,9 @@ func (c *Config) Validate() error {
 	default:
 		return fmt.Errorf("config: unknown budget on_exceeded %q", c.Budgets.OnExceeded)
 	}
+	if c.Budgets.WakeupWarnPercent < 1 || c.Budgets.WakeupWarnPercent > 100 {
+		return errors.New("config: budgets.wakeup_warn_percent must be in [1,100]")
+	}
 	switch c.Audit.FailureMode {
 	case "outbox", "block":
 	default:
@@ -1161,6 +1249,11 @@ func (c *Config) Validate() error {
 		}
 		if c.Triggers[i].WakeupTotalLimit != nil && *c.Triggers[i].WakeupTotalLimit < 0 {
 			return fmt.Errorf("config: triggers[%d].wakeup_total_limit must be >= 0", i)
+		}
+		switch c.Triggers[i].WakeupExhaustedMode {
+		case "", "stop", "continue":
+		default:
+			return fmt.Errorf("config: triggers[%d].wakeup_exhausted_mode must be stop or continue", i)
 		}
 	}
 	if err := c.ValidateSecurity(); err != nil {
@@ -1376,6 +1469,25 @@ func (c *Config) ValidateSecurity() error {
 	if c.Security.Control.MTLS.Enabled {
 		if c.Security.Control.MTLS.ServerCertFile == "" || c.Security.Control.MTLS.ServerKeyFile == "" || c.Security.Control.MTLS.ClientCAFile == "" {
 			return errors.New("config: control mtls requires server_cert_file, server_key_file and client_ca_file")
+		}
+	}
+	if c.Security.CertMonitor.WarnDays < 0 {
+		return errors.New("config: security.cert_monitor.warn_days must be >= 0")
+	}
+	if c.Security.CertMonitor.CheckIntervalMs < 0 {
+		return errors.New("config: security.cert_monitor.check_interval_ms must be >= 0")
+	}
+	if c.Security.CertMonitor.Enabled && len(c.CertMonitorTargets()) == 0 {
+		return errors.New("config: security.cert_monitor enabled requires certs or configured tls certificates")
+	}
+	if c.Security.Control.ReadonlyCheck.Enabled {
+		if len(c.Security.Control.ReadonlyCheck.ToolSuffixes) == 0 || strings.TrimSpace(c.Security.Control.ReadonlyCheck.ParamField) == "" {
+			return errors.New("config: security.control.readonly_check requires tool_suffixes and param_field")
+		}
+		for _, s := range c.Security.Control.ReadonlyCheck.ToolSuffixes {
+			if strings.TrimSpace(s) == "" {
+				return errors.New("config: security.control.readonly_check tool_suffixes must be non-empty")
+			}
 		}
 	}
 	return nil

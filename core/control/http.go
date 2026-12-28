@@ -11,9 +11,11 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"agentos/core/assets"
@@ -48,7 +50,7 @@ type Deps struct {
 	SignalBudget   func(ctx context.Context, taskID string, sig orchestration.BudgetSignal) error
 	ResolveUnknown func(ctx context.Context, in orchestration.ResolveUnknownInput) (*orchestration.UnknownRecord, error)
 	CompensateTask func(ctx context.Context, in orchestration.CompensateTaskInput) (orchestration.CompensateTaskResult, error)
-	Cleanup        func(ctx context.Context) (retention.Stats, error)
+	Cleanup        func(ctx context.Context, dryRun bool) (retention.Stats, error)
 }
 
 type Principal struct {
@@ -72,6 +74,7 @@ type Server struct {
 	tlsConfig         *tls.Config
 	gate              *eval.Gate
 	assets            *assets.Registry
+	runtimePolicyMu   sync.Mutex
 }
 
 func New(d Deps) (*Server, error) {
@@ -326,6 +329,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/admin/tasks/{id}/compensate", s.handleTaskCompensate)
 	s.mux.HandleFunc("POST /api/admin/unknown/resolve", s.handleResolveUnknown)
 	s.mux.HandleFunc("POST /api/admin/retention/cleanup", s.handleRetentionCleanup)
+	s.mux.HandleFunc("GET /api/admin/storage/stats", s.handleStorageStats)
 	s.mux.HandleFunc("POST /api/admin/audit/archive", s.handleAuditArchive)
 	s.mux.HandleFunc("POST /api/admin/audit/flush", s.handleAuditFlush)
 	s.mux.HandleFunc("POST /api/admin/certs/revoke", s.handleRevokeCert)
@@ -1090,6 +1094,14 @@ func (s *Server) handleTriggerPolicyUpdate(w http.ResponseWriter, r *http.Reques
 	if tr.WakeupQuotaPerMin == 0 {
 		tr.WakeupQuotaPerMin = s.d.Cfg.Budgets.WakeupQuotaPerMin
 	}
+	if strings.TrimSpace(tr.WakeupExhaustedMode) == "" {
+		tr.WakeupExhaustedMode = "stop"
+		if s.d.Triggers != nil {
+			if cur, ok := s.d.Triggers.Get(tr.TriggerID); ok && strings.TrimSpace(cur.WakeupExhaustedMode) != "" {
+				tr.WakeupExhaustedMode = cur.WakeupExhaustedMode
+			}
+		}
+	}
 	if strings.TrimSpace(tr.ModelTier) == "" {
 		if s.d.Triggers != nil {
 			if cur, ok := s.d.Triggers.Get(tr.TriggerID); ok && strings.TrimSpace(cur.ModelTier) != "" {
@@ -1137,6 +1149,10 @@ func (s *Server) handleTriggerPolicyUpdate(w http.ResponseWriter, r *http.Reques
 			writeErr(w, http.StatusBadRequest, "bad_request", err.Error())
 			return
 		}
+	}
+	if err := s.persistTriggerPolicy(tr); err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal", err.Error())
+		return
 	}
 	pushed := s.d.GW.PushTriggerPolicyUpdate("", tr)
 	s.appendControlAudit(r, audit.Record{
@@ -1187,6 +1203,13 @@ func (s *Server) handleBudgetUpdate(w http.ResponseWriter, r *http.Request) {
 			Detail: baseDetail + " " + summary.detail(),
 		})
 		writeGateRejected(w, decision, nil)
+		return
+	}
+	if err := s.persistBudgetPolicy(config.RuntimeBudgetPolicy{
+		TouchpointID: strings.TrimSpace(req.TouchpointID), PolicyVersion: req.PolicyVersion,
+		Budget: req.Budget, EffectiveAtMs: req.EffectiveAtMs,
+	}); err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal", err.Error())
 		return
 	}
 	pushed := s.d.GW.PushBudgetUpdate(req.TouchpointID, req.PolicyVersion, req.Budget, req.EffectiveAtMs)
@@ -1645,12 +1668,53 @@ func (s *Server) handleRetentionCleanup(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, http.StatusInternalServerError, "internal", "retention cleanup unavailable")
 		return
 	}
-	stats, err := s.d.Cleanup(r.Context())
+	var req struct {
+		DryRun bool `json:"dry_run"`
+	}
+	if err := decodeBody(r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
+	stats, err := s.d.Cleanup(r.Context(), req.DryRun)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "internal", err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "stats": stats})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "dry_run": req.DryRun, "stats": stats})
+}
+
+func (s *Server) handleStorageStats(w http.ResponseWriter, r *http.Request) {
+	if !s.requireRoles(w, r, s.rolePolicy().Ops) {
+		return
+	}
+	out := map[string]any{"driver": strings.TrimSpace(s.d.Cfg.Storage.Driver)}
+	if out["driver"] == "" {
+		out["driver"] = "bbolt"
+	}
+	if strings.EqualFold(out["driver"].(string), "bbolt") {
+		if info, err := os.Stat(filepath.Join(s.d.Cfg.DataDir, "core.db")); err == nil {
+			out["db_bytes"] = info.Size()
+		}
+	}
+	buckets := []string{
+		store.BEvents, store.BEventSrc, store.BDedup, store.BTasks, store.BApprovals,
+		store.BReceipts, store.BUnknown, store.BAudit, store.BArchive, store.BQuota,
+		store.BKv, store.BMemories, store.BMemoryUsage, store.BAuditOutbox, store.BRevoked,
+		store.BSituation, store.BSystems, store.BSitEntities, store.BSitAnomalies,
+		store.BSitEdges, store.BSitCaps, store.BSitCorrections,
+	}
+	counts, err := s.d.Store.BucketCounts(buckets)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal", err.Error())
+		return
+	}
+	out["buckets"] = counts
+	if s.d.Audit != nil {
+		if verify, verr := s.d.Audit.Verify(); verr == nil {
+			out["audit_chain"] = map[string]any{"valid": verify.Valid, "count": verify.Count, "last_hash": verify.LastHash}
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (s *Server) handleAuditArchive(w http.ResponseWriter, r *http.Request) {

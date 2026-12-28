@@ -24,9 +24,14 @@ const (
 
 	ReasonTriggerNoMatch      = "trigger_no_match"
 	ReasonWakeupQuotaExceeded = "wakeup_quota_exceeded"
+	ReasonWakeupLimitOverrun  = "wakeup_limit_overrun"
 	ReasonEstopBlocked        = "estop_blocked"
 	ReasonTakeoverBlocked     = "takeover_blocked"
 	KeyTriggered              = "triggered"
+	KeyCertExpiryWarning      = "cert_expiry_warning"
+	KeyCertExpiryCritical     = "cert_expiry_critical"
+	KeyWakeupLimitWarning     = "wakeup_limit_warning"
+	KeyWakeupLimitExhausted   = "wakeup_limit_exhausted"
 )
 
 type Evaluator struct {

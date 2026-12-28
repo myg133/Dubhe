@@ -110,6 +110,10 @@ func daysOrDefault(v, def int64) int64 {
 }
 
 func Cleanup(cfg *config.Config, st *store.Store, au *audit.Logger, nowMs int64) (CleanupStats, error) {
+	return CleanupWithOptions(cfg, st, au, nowMs, false)
+}
+
+func CleanupWithOptions(cfg *config.Config, st *store.Store, au *audit.Logger, nowMs int64, dryRun bool) (CleanupStats, error) {
 	var stats CleanupStats
 	episodicDays := int64(180)
 	semanticDays := int64(90)
@@ -187,6 +191,9 @@ func Cleanup(cfg *config.Config, st *store.Store, au *audit.Logger, nowMs int64)
 		}); err != nil {
 			return err
 		}
+		if dryRun {
+			return nil
+		}
 		for _, p := range puts {
 			if strings.HasPrefix(p.key, "memory:") {
 				if err := arch.Put([]byte(p.key), p.raw); err != nil {
@@ -211,7 +218,7 @@ func Cleanup(cfg *config.Config, st *store.Store, au *audit.Logger, nowMs int64)
 	if err != nil {
 		return stats, err
 	}
-	if (stats.EpisodicDeleted > 0 || stats.SemanticArchived > 0) && au != nil {
+	if !dryRun && (stats.EpisodicDeleted > 0 || stats.SemanticArchived > 0) && au != nil {
 		_, _ = au.Append(audit.Record{
 			EventType: audit.TypeMemory, RequesterID: "system:retention",
 			Principal: &audit.Principal{UserID: "system:retention", AgentID: "memory-retention"},

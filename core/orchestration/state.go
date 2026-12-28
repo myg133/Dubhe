@@ -229,8 +229,10 @@ type UnknownRecord struct {
 }
 
 const (
-	KVModelProfile = "runtime:model_profile"
-	KVModelTier    = "runtime:model_tier"
+	KVModelProfile    = "runtime:model_profile"
+	KVModelTier       = "runtime:model_tier"
+	KVTriggerPolicies = "runtime:trigger_policies"
+	KVBudgetPolicies  = "runtime:budget_policies"
 )
 
 func (s *StateStore) GetKVValue(key string) (string, bool, error) {

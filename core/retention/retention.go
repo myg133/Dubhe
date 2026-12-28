@@ -16,6 +16,7 @@ import (
 const dayMs int64 = 86_400_000
 
 type Stats struct {
+	DryRun            bool   `json:"dry_run"`
 	EventsDeleted     int    `json:"events_deleted"`
 	EventSrcDeleted   int    `json:"event_src_deleted"`
 	DedupDeleted      int    `json:"dedup_deleted"`
@@ -54,7 +55,12 @@ func srcCursorKey(source string, cursor int64) []byte {
 }
 
 func Cleanup(cfg *config.Config, st *store.Store, au *audit.Logger, nowMs int64) (Stats, error) {
+	return CleanupWithOptions(cfg, st, au, nowMs, false)
+}
+
+func CleanupWithOptions(cfg *config.Config, st *store.Store, au *audit.Logger, nowMs int64, dryRun bool) (Stats, error) {
 	var stats Stats
+	stats.DryRun = dryRun
 	maxEvents := cfg.EventLogMaxEvents
 
 	var minConsumer uint64
@@ -126,14 +132,18 @@ func Cleanup(cfg *config.Config, st *store.Store, au *audit.Logger, nowMs int64)
 				}
 			}
 			for _, k := range delEvents {
-				if err := events.Delete(k); err != nil {
-					return err
+				if !dryRun {
+					if err := events.Delete(k); err != nil {
+						return err
+					}
 				}
 				stats.EventsDeleted++
 			}
 			for _, k := range delSrc {
-				if err := srcIdx.Delete(k); err != nil {
-					return err
+				if !dryRun {
+					if err := srcIdx.Delete(k); err != nil {
+						return err
+					}
 				}
 				stats.EventSrcDeleted++
 			}
@@ -160,13 +170,17 @@ func Cleanup(cfg *config.Config, st *store.Store, au *audit.Logger, nowMs int64)
 			}
 		}
 		for i, k := range del {
-			if err := dedup.Delete(k); err != nil {
-				return err
+			if !dryRun {
+				if err := dedup.Delete(k); err != nil {
+					return err
+				}
 			}
 			stats.DedupDeleted++
 			if kv.Get([]byte("funnel_seen:"+keys[i])) != nil {
-				if err := kv.Delete([]byte("funnel_seen:" + keys[i])); err != nil {
-					return err
+				if !dryRun {
+					if err := kv.Delete([]byte("funnel_seen:" + keys[i])); err != nil {
+						return err
+					}
 				}
 				stats.FunnelSeenDeleted++
 			}
@@ -182,8 +196,10 @@ func Cleanup(cfg *config.Config, st *store.Store, au *audit.Logger, nowMs int64)
 			}
 			dk := ks[len("funnel_seen:"):]
 			if dedup.Get([]byte(dk)) == nil {
-				if err := kv.Delete(append([]byte(nil), k...)); err != nil {
-					return err
+				if !dryRun {
+					if err := kv.Delete(append([]byte(nil), k...)); err != nil {
+						return err
+					}
 				}
 				stats.FunnelSeenDeleted++
 			}
@@ -213,8 +229,10 @@ func Cleanup(cfg *config.Config, st *store.Store, au *audit.Logger, nowMs int64)
 				}
 			}
 			for _, k := range del {
-				if err := b.Delete(k); err != nil {
-					return err
+				if !dryRun {
+					if err := b.Delete(k); err != nil {
+						return err
+					}
 				}
 				stats.ReceiptsDeleted++
 			}
@@ -240,8 +258,10 @@ func Cleanup(cfg *config.Config, st *store.Store, au *audit.Logger, nowMs int64)
 				rec.DecidedAtMs = nowMs
 				raw, err := json.Marshal(&rec)
 				if err == nil {
-					if err := b.Put(append([]byte(nil), k...), raw); err != nil {
-						return err
+					if !dryRun {
+						if err := b.Put(append([]byte(nil), k...), raw); err != nil {
+							return err
+						}
 					}
 					stats.ApprovalsExpired++
 				}
@@ -262,8 +282,10 @@ func Cleanup(cfg *config.Config, st *store.Store, au *audit.Logger, nowMs int64)
 			}
 		}
 		for _, k := range del {
-			if err := b.Delete(k); err != nil {
-				return err
+			if !dryRun {
+				if err := b.Delete(k); err != nil {
+					return err
+				}
 			}
 			stats.ApprovalsDeleted++
 		}
@@ -318,14 +340,18 @@ func Cleanup(cfg *config.Config, st *store.Store, au *audit.Logger, nowMs int64)
 					"approval_ids": rec.ApprovalIDs, "receipt_ids": rec.ReceiptIDs,
 					"created_at_ms": rec.CreatedAtMs, "finished_at_ms": rec.FinishedAtMs, "archived_at_ms": nowMs,
 				}
-				if err := store.PutJSON(arch, "task:"+rec.TaskID, summary); err != nil {
-					return err
+				if !dryRun {
+					if err := store.PutJSON(arch, "task:"+rec.TaskID, summary); err != nil {
+						return err
+					}
 				}
 				dels = append(dels, append([]byte(nil), k...))
 			}
 			for _, k := range dels {
-				if err := b.Delete(k); err != nil {
-					return err
+				if !dryRun {
+					if err := b.Delete(k); err != nil {
+						return err
+					}
 				}
 				stats.TasksArchived++
 			}
@@ -370,14 +396,18 @@ func Cleanup(cfg *config.Config, st *store.Store, au *audit.Logger, nowMs int64)
 					"tool_name": rec.ToolName, "touchpoint_id": rec.TouchpointID, "status": rec.Status,
 					"resolution": rec.Resolution, "archived_at_ms": nowMs,
 				}
-				if err := store.PutJSON(arch, "unknown:"+rec.TaskID+"/"+rec.RunID+"/"+rec.StepID, summary); err != nil {
-					return err
+				if !dryRun {
+					if err := store.PutJSON(arch, "unknown:"+rec.TaskID+"/"+rec.RunID+"/"+rec.StepID, summary); err != nil {
+						return err
+					}
 				}
 				dels = append(dels, append([]byte(nil), k...))
 			}
 			for _, k := range dels {
-				if err := b.Delete(k); err != nil {
-					return err
+				if !dryRun {
+					if err := b.Delete(k); err != nil {
+						return err
+					}
 				}
 				stats.UnknownArchived++
 			}
@@ -389,19 +419,28 @@ func Cleanup(cfg *config.Config, st *store.Store, au *audit.Logger, nowMs int64)
 
 	auditCutoff, auditEnabled := cutoffMs(nowMs, cfg.Retention.AuditHotRetentionDays)
 	if auditEnabled && au != nil {
-		n, coldSeq, err := au.ArchiveBefore(auditCutoff)
-		if err != nil {
-			return stats, err
+		if dryRun {
+			n, coldSeq, err := au.CountArchiveBefore(auditCutoff)
+			if err != nil {
+				return stats, err
+			}
+			stats.AuditArchived = n
+			stats.AuditColdSeq = coldSeq
+		} else {
+			n, coldSeq, err := au.ArchiveBefore(auditCutoff)
+			if err != nil {
+				return stats, err
+			}
+			stats.AuditArchived = n
+			stats.AuditColdSeq = coldSeq
 		}
-		stats.AuditArchived = n
-		stats.AuditColdSeq = coldSeq
 	}
 
-	if memStats, merr := memory.Cleanup(cfg, st, au, nowMs); merr == nil {
+	if memStats, merr := memory.CleanupWithOptions(cfg, st, au, nowMs, dryRun); merr == nil {
 		stats.MemoriesArchived = memStats.EpisodicDeleted + memStats.SemanticArchived
 	}
 
-	if au != nil {
+	if !dryRun && au != nil {
 		detail, _ := json.Marshal(stats)
 		if _, err := au.Append(audit.Record{
 			EventType:   audit.TypeAdmin,

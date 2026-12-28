@@ -45,13 +45,26 @@ type TaskStarter interface {
 	StartTask(ctx context.Context, req TaskStartRequest) (taskID string, err error)
 }
 
+type WakeupAlert struct {
+	TriggerID string `json:"trigger_id"`
+	Count     int    `json:"count"`
+	Limit     int    `json:"limit"`
+	Percent   int    `json:"percent"`
+	Mode      string `json:"mode"`
+	Status    string `json:"status"`
+	Exhausted bool   `json:"exhausted"`
+	AtMs      int64  `json:"at_ms"`
+}
+
 type TriggerEngine struct {
-	mu       sync.RWMutex
-	triggers []config.TriggerConfig
-	gov      *governance.Governance
-	audit    *audit.Logger
-	starter  TaskStarter
-	funnel   *Evaluator
+	mu            sync.RWMutex
+	triggers      []config.TriggerConfig
+	gov           *governance.Governance
+	audit         *audit.Logger
+	starter       TaskStarter
+	funnel        *Evaluator
+	warnPercent   int
+	onWakeupAlert func(WakeupAlert)
 }
 
 func ValidateTriggerConfig(tr config.TriggerConfig) error {
@@ -60,6 +73,11 @@ func ValidateTriggerConfig(tr config.TriggerConfig) error {
 	}
 	if tr.WakeupTotalLimit != nil && *tr.WakeupTotalLimit < 0 {
 		return fmt.Errorf("trigger %s wakeup_total_limit must be >= 0", tr.TriggerID)
+	}
+	switch tr.WakeupExhaustedMode {
+	case "", "stop", "continue":
+	default:
+		return fmt.Errorf("trigger %s wakeup_exhausted_mode must be stop or continue", tr.TriggerID)
 	}
 	return nil
 }
@@ -71,7 +89,62 @@ func NewTriggerEngine(triggers []config.TriggerConfig, gov *governance.Governanc
 			gov.SetTriggerPolicyRules(cp[i].TriggerID, cp[i].PolicyRules)
 		}
 	}
-	return &TriggerEngine{triggers: cp, gov: gov, audit: au, starter: starter, funnel: ev}
+	return &TriggerEngine{triggers: cp, gov: gov, audit: au, starter: starter, funnel: ev, warnPercent: 80}
+}
+
+func (e *TriggerEngine) SetWakeupWarnPercent(percent int) {
+	if percent < 1 || percent > 100 {
+		percent = 80
+	}
+	e.mu.Lock()
+	e.warnPercent = percent
+	e.mu.Unlock()
+}
+
+func (e *TriggerEngine) SetWakeupAlertHandler(fn func(WakeupAlert)) {
+	e.mu.Lock()
+	e.onWakeupAlert = fn
+	e.mu.Unlock()
+}
+
+func (e *TriggerEngine) wakeupWarnPercent() int {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	if e.warnPercent <= 0 {
+		return 80
+	}
+	return e.warnPercent
+}
+
+func (e *TriggerEngine) notifyWakeupAlert(tr config.TriggerConfig, limit, count int, exhausted bool) {
+	e.mu.RLock()
+	handler := e.onWakeupAlert
+	warnPercent := e.warnPercent
+	e.mu.RUnlock()
+	if handler == nil || limit <= 0 {
+		return
+	}
+	if warnPercent <= 0 {
+		warnPercent = 80
+	}
+	status := ""
+	if count >= limit {
+		status = "exhausted"
+	} else if count*100 >= limit*warnPercent {
+		status = "warning"
+	}
+	if status == "" {
+		return
+	}
+	mode := strings.TrimSpace(tr.WakeupExhaustedMode)
+	if mode == "" {
+		mode = "stop"
+	}
+	pct := count * 100 / limit
+	handler(WakeupAlert{
+		TriggerID: tr.TriggerID, Count: count, Limit: limit, Percent: pct, Mode: mode,
+		Status: status, Exhausted: status == "exhausted", AtMs: time.Now().UnixMilli(),
+	})
 }
 
 func (e *TriggerEngine) Upsert(tr config.TriggerConfig) error {
@@ -187,10 +260,28 @@ func (e *TriggerEngine) OnCandidate(ctx context.Context, ev *pb.Event, payload m
 			continue
 		}
 		matchedAny = true
-		if allowed, _ := e.gov.AllowWakeupLayers(tr.DeptID, ev.Source, tr.TriggerID, tr.WakeupQuotaPerMin, tr.EffectiveWakeupTotalLimit()); !allowed {
-			quotaExceeded = true
-			obs.Default().Counter("agentos.wakeups.blocked", map[string]string{"reason": "quota"}, 1)
-			continue
+		limit := int(tr.EffectiveWakeupTotalLimit())
+		allowed, reason := e.gov.AllowWakeupLayers(tr.DeptID, ev.Source, tr.TriggerID, tr.WakeupQuotaPerMin, tr.EffectiveWakeupTotalLimit())
+		if !allowed {
+			if reason == "max_wakeups_exhausted" {
+				e.notifyWakeupAlert(tr, limit, limit, true)
+				mode := strings.TrimSpace(tr.WakeupExhaustedMode)
+				if mode == "continue" {
+					e.funnel.Inc(ReasonWakeupLimitOverrun)
+				} else {
+					quotaExceeded = true
+					obs.Default().Counter("agentos.wakeups.blocked", map[string]string{"reason": "quota"}, 1)
+					continue
+				}
+			} else {
+				quotaExceeded = true
+				obs.Default().Counter("agentos.wakeups.blocked", map[string]string{"reason": "quota"}, 1)
+				continue
+			}
+		} else if limit > 0 {
+			if count, cerr := e.gov.WakeupTotalCount(tr.TriggerID); cerr == nil {
+				e.notifyWakeupAlert(tr, limit, count, count >= limit)
+			}
 		}
 		intent := renderIntentTemplate(tr.IntentTemplate, ev, payload)
 		if intent == "" {
