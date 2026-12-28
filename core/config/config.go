@@ -57,6 +57,7 @@ type Config struct {
 	ObjectStore           ObjectStoreConfig    `json:"object_store"`
 	Planning              PlanningConfig       `json:"planning"`
 	Resilience            ResilienceConfig     `json:"resilience"`
+	SelfAnchor            SelfAnchorConfig     `json:"self_anchor"`
 }
 
 const (
@@ -1011,6 +1012,7 @@ func (c *Config) ApplyDefaults() {
 	if c.Compensation.PolicyVersion == "" {
 		c.Compensation.PolicyVersion = "compensation-v1"
 	}
+	c.applySelfAnchorDefaults()
 	if c.Audit.FailureMode == "" {
 		c.Audit.FailureMode = "outbox"
 	}
@@ -1257,6 +1259,9 @@ func (c *Config) Validate() error {
 		}
 	}
 	if err := c.ValidateSecurity(); err != nil {
+		return err
+	}
+	if err := c.validateSelfAnchor(); err != nil {
 		return err
 	}
 	switch strings.ToLower(strings.TrimSpace(c.Storage.Driver)) {

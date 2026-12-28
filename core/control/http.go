@@ -333,6 +333,9 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/admin/audit/archive", s.handleAuditArchive)
 	s.mux.HandleFunc("POST /api/admin/audit/flush", s.handleAuditFlush)
 	s.mux.HandleFunc("POST /api/admin/certs/revoke", s.handleRevokeCert)
+	s.mux.HandleFunc("POST /api/admin/touchpoints/{id}/quarantine", s.handleQuarantine)
+	s.mux.HandleFunc("POST /api/admin/touchpoints/{id}/unquarantine", s.handleUnquarantine)
+	s.mux.HandleFunc("GET /api/admin/quarantine", s.handleListQuarantine)
 	s.mux.HandleFunc("POST /api/admin/takeover", s.handleTakeover)
 	s.mux.HandleFunc("POST /api/admin/takeover/release", s.handleReleaseTakeover)
 	s.mux.HandleFunc("GET /api/takeover", s.handleListTakeover)
@@ -391,16 +394,21 @@ type registrySkillView struct {
 }
 
 type registryView struct {
-	TouchpointID    string              `json:"touchpoint_id"`
-	ManifestVersion string              `json:"manifest_version"`
-	OwnerDept       string              `json:"owner_dept"`
-	Scope           string              `json:"scope"`
-	Connected       bool                `json:"connected"`
-	ConnectionID    string              `json:"connection_id,omitempty"`
-	Warnings        []string            `json:"warnings,omitempty"`
-	Tools           []registryToolView  `json:"tools"`
-	Skills          []registrySkillView `json:"skills"`
-	EventSources    []string            `json:"event_sources"`
+	TouchpointID     string              `json:"touchpoint_id"`
+	ManifestVersion  string              `json:"manifest_version"`
+	OwnerDept        string              `json:"owner_dept"`
+	Scope            string              `json:"scope"`
+	Kind             string              `json:"kind,omitempty"`
+	Builtin          bool                `json:"builtin"`
+	Connected        bool                `json:"connected"`
+	Quarantined      bool                `json:"quarantined"`
+	QuarantineReason string              `json:"quarantine_reason,omitempty"`
+	QuarantinedAtMs  int64               `json:"quarantined_at_ms,omitempty"`
+	ConnectionID     string              `json:"connection_id,omitempty"`
+	Warnings         []string            `json:"warnings,omitempty"`
+	Tools            []registryToolView  `json:"tools"`
+	Skills           []registrySkillView `json:"skills"`
+	EventSources     []string            `json:"event_sources"`
 }
 
 func (s *Server) registryViews() []registryView {
@@ -408,7 +416,9 @@ func (s *Server) registryViews() []registryView {
 	for _, info := range s.d.Reg.All() {
 		v := registryView{
 			TouchpointID: info.TouchpointID, ManifestVersion: info.ManifestVersion,
-			OwnerDept: info.OwnerDept, Scope: info.Scope, Connected: info.Connected,
+			OwnerDept: info.OwnerDept, Scope: info.Scope, Kind: info.Kind, Builtin: info.Builtin,
+			Connected: info.Connected, Quarantined: info.Quarantined,
+			QuarantineReason: info.QuarantineReason, QuarantinedAtMs: info.QuarantinedAtMs,
 			ConnectionID: info.ConnectionID, Warnings: info.Warnings,
 		}
 		for _, t := range info.Manifest.GetTools() {
@@ -621,7 +631,7 @@ func (s *Server) handleApprovalDecision(w http.ResponseWriter, r *http.Request) 
 		switch {
 		case strings.Contains(msg, "not found"):
 			status = http.StatusNotFound
-		case strings.Contains(msg, "not in the allowed"), strings.Contains(msg, "cannot approve"), strings.Contains(msg, "lacks approver role"):
+		case strings.Contains(msg, "not in the allowed"), strings.Contains(msg, "cannot approve"), strings.Contains(msg, "lacks approver role"), strings.Contains(msg, "quarantined"):
 			status = http.StatusForbidden
 		case strings.Contains(msg, "not pending"), strings.Contains(msg, "expired"), strings.Contains(msg, "already approved"):
 			status = http.StatusConflict
@@ -1756,6 +1766,32 @@ func (s *Server) handleAuditFlush(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "flushed": flushed, "pending": s.d.Audit.PendingOutbox()})
 }
 
+func (s *Server) handleUnquarantine(w http.ResponseWriter, r *http.Request) {
+	if !s.requireRoles(w, r, s.rolePolicy().Ops) {
+		return
+	}
+	tpID := r.PathValue("id")
+	var req struct {
+		Reason string `json:"reason"`
+	}
+	_ = decodeBody(r, &req)
+	actor := principalFrom(r).Subject
+	reason := strings.TrimSpace(req.Reason)
+	if reason == "" {
+		reason = "operator release after credential recovery"
+	}
+	released, err := s.d.GW.UnquarantineTouchpoint(tpID, actor, reason)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "touchpoint_id": tpID, "released": released})
+}
+
+func (s *Server) handleListQuarantine(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{"quarantined": s.d.GW.QuarantinedTouchpoints()})
+}
+
 func (s *Server) handleRevokeCert(w http.ResponseWriter, r *http.Request) {
 	if !s.requireRoles(w, r, s.rolePolicy().Ops) {
 		return
@@ -1790,7 +1826,39 @@ func (s *Server) handleRevokeCert(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
 	}
+	if tpID := strings.TrimSpace(req.TouchpointID); tpID != "" {
+		qReason := strings.TrimSpace(req.Reason)
+		if qReason == "" {
+			qReason = "certificate_revoked"
+		}
+		if err := s.d.GW.QuarantineTouchpoint(tpID, serial, qReason, actor); err != nil {
+			writeErr(w, http.StatusBadRequest, "bad_request", err.Error())
+			return
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "serial": identity.NormalizeSerial(serial), "revoked_certs": s.d.GW.RevokedCertCount()})
+}
+
+func (s *Server) handleQuarantine(w http.ResponseWriter, r *http.Request) {
+	if !s.requireRoles(w, r, s.rolePolicy().Ops) {
+		return
+	}
+	tpID := r.PathValue("id")
+	var req struct {
+		Serial string `json:"serial"`
+		Reason string `json:"reason"`
+	}
+	_ = decodeBody(r, &req)
+	actor := principalFrom(r).Subject
+	reason := strings.TrimSpace(req.Reason)
+	if reason == "" {
+		reason = "operator_quarantine"
+	}
+	if err := s.d.GW.QuarantineTouchpoint(tpID, req.Serial, reason, actor); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "touchpoint_id": tpID, "quarantined": true})
 }
 
 type TakeoverRecord struct {

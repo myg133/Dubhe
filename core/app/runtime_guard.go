@@ -77,7 +77,10 @@ func (a *App) runCertMonitorLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			a.CertMonitor.RunOnce()
+			rep := a.CertMonitor.RunOnce()
+			if a.SelfAnchor != nil {
+				a.SelfAnchor.OnCertReport(rep)
+			}
 		}
 	}
 }

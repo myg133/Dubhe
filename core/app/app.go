@@ -32,6 +32,7 @@ import (
 	"agentos/core/pipeline"
 	"agentos/core/registry"
 	"agentos/core/retention"
+	"agentos/core/selfanchor"
 	"agentos/core/situation"
 	"agentos/core/store"
 	pgstore "agentos/core/store/postgres"
@@ -52,6 +53,8 @@ type Options struct {
 	TaskStarter      funnel.TaskStarter
 	Inference        inference.Provider
 	IMOutbound       im.Outbound
+	ConfigPath       string
+	SelfRestart      selfanchor.RestartPrimitive
 }
 
 type RecordingStarter struct {
@@ -121,6 +124,10 @@ type App struct {
 	sitProviderMu sync.Mutex
 	sitProvider   func(nowMs int64) map[string]situation.SourceSnapshot
 	sitDone       chan struct{}
+
+	SelfAnchor     *selfanchor.Anchor
+	selfRestartCh  chan struct{}
+	selfRestartOne sync.Once
 }
 
 func New(cfg *config.Config, opts Options) (*App, error) {
@@ -247,7 +254,7 @@ func New(cfg *config.Config, opts Options) (*App, error) {
 		Funnel: ev, Gov: gov, Inference: inf, State: state,
 		Situation: sit, Memory: mem, Assembler: asm, Objects: objects,
 		imOutbound: imOutbound, ctx: ctx, cancel: cancel,
-		wakeupAlertSeen: map[string]string{},
+		wakeupAlertSeen: map[string]string{}, selfRestartCh: make(chan struct{}),
 	}
 	a.Dispatcher = pipeline.NewDispatcher(st, func() {
 		if a.Gateway != nil {
@@ -318,6 +325,7 @@ func New(cfg *config.Config, opts Options) (*App, error) {
 	a.Triggers = trig
 	a.Gateway.SetTriggerPolicySource(trig.All)
 	a.Gateway.SetBudgetPolicySource(a.runtimeBudgetPolicy)
+	a.Gateway.SetQuarantineHandler(a.handleQuarantine)
 	a.Dispatcher.Register(NewFunnelConsumer(st, ev, trig))
 	a.Dispatcher.Register(NewAuditConsumer(au))
 	a.Dispatcher.Register(NewSituationConsumer(st, sit))
@@ -342,15 +350,41 @@ func New(cfg *config.Config, opts Options) (*App, error) {
 		cancel()
 		return nil, err
 	}
-	if len(unclosed) > 0 {
-		go a.Activities.RunStartupReconcile(ctx, unclosed)
-	}
 	if cfg.Security.CertMonitor.Enabled {
 		if targets := cfg.CertMonitorTargets(); len(targets) > 0 {
 			a.CertMonitor = certmonitor.New(cfg.Security.CertMonitor, targets, a.handleCertAlert, time.Now)
-			a.CertMonitor.RunOnce()
-			go a.runCertMonitorLoop(ctx)
 		}
+	}
+	if cfg.SelfAnchor.Enabled {
+		sa, err := selfanchor.New(selfanchor.Options{
+			Cfg: cfg, Store: st, Audit: au, Gateway: a.Gateway, Gov: gov,
+			Restart: opts.SelfRestart, ConfigPath: opts.ConfigPath, Shutdown: a.signalSelfRestart,
+			CertReport: func() certmonitor.Report {
+				if a.CertMonitor == nil {
+					return certmonitor.Report{}
+				}
+				return a.CertMonitor.Report()
+			},
+		})
+		if err != nil {
+			a.Stop()
+			return nil, err
+		}
+		a.SelfAnchor = sa
+		if err := sa.Start(ctx); err != nil {
+			a.Stop()
+			return nil, err
+		}
+	}
+	if a.CertMonitor != nil {
+		rep := a.CertMonitor.RunOnce()
+		if a.SelfAnchor != nil {
+			a.SelfAnchor.OnCertReport(rep)
+		}
+		go a.runCertMonitorLoop(ctx)
+	}
+	if len(unclosed) > 0 {
+		go a.Activities.RunStartupReconcile(ctx, unclosed)
 	}
 	a.checkWakeupAlertsOnStartup()
 	a.sitDone = sitDone
@@ -575,6 +609,16 @@ func (a *App) RequestCancel(ctx context.Context, taskID, actor, reason string) (
 
 func (a *App) ControlAddr() string { return a.controlAddr }
 
+func (a *App) signalSelfRestart() {
+	a.selfRestartOne.Do(func() {
+		if a.selfRestartCh != nil {
+			close(a.selfRestartCh)
+		}
+	})
+}
+
+func (a *App) RestartSignaled() <-chan struct{} { return a.selfRestartCh }
+
 func (a *App) ResolveUnknown(ctx context.Context, in orchestration.ResolveUnknownInput) (*orchestration.UnknownRecord, error) {
 	return a.Activities.ResolveUnknown(ctx, in)
 }
@@ -787,6 +831,9 @@ func (a *App) stop() {
 	}
 	if a.Orchestrator != nil {
 		a.Orchestrator.Stop()
+	}
+	if a.SelfAnchor != nil {
+		a.SelfAnchor.Stop()
 	}
 	if a.Gateway != nil {
 		a.Gateway.Stop()

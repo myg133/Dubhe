@@ -218,6 +218,19 @@ func (e *TriggerEngine) OnCandidate(ctx context.Context, ev *pb.Event, payload m
 		})
 		return false, "", "", nil
 	}
+	if e.gov.TouchpointQuarantined(ev.TouchpointId) {
+		e.funnel.Inc(ReasonQuarantineBlocked)
+		obs.Default().Counter("agentos.wakeups.blocked", map[string]string{"reason": "quarantine"}, 1)
+		_, _ = e.audit.Append(audit.Record{
+			EventType:    audit.TypeAdmin,
+			Principal:    &audit.Principal{AgentID: "star-core"},
+			TouchpointID: ev.TouchpointId,
+			Decision:     "trigger_quarantine_blocked",
+			TraceID:      ev.TraceId,
+			Detail:       "touchpoint=" + ev.TouchpointId + " quarantined: " + e.gov.TouchpointQuarantineReason(ev.TouchpointId),
+		})
+		return false, "", "", nil
+	}
 
 	matchedAny := false
 	quotaExceeded := false

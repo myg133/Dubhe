@@ -188,6 +188,23 @@ func (g *Governance) forbiddenByPolicyFor(triggerID, name string) bool {
 
 func (g *Governance) Now() time.Time { return g.now() }
 
+func (g *Governance) TouchpointQuarantined(tpID string) bool {
+	if g == nil || g.reg == nil || tpID == "" {
+		return false
+	}
+	return g.reg.IsQuarantined(tpID)
+}
+
+func (g *Governance) TouchpointQuarantineReason(tpID string) string {
+	if g == nil || g.reg == nil || tpID == "" {
+		return ""
+	}
+	if st, ok := g.reg.Quarantine(tpID); ok {
+		return st.Reason
+	}
+	return ""
+}
+
 func (g *Governance) KeyPair() *sign.KeyPair { return g.kp }
 
 type EstopRecord struct {
@@ -672,6 +689,9 @@ func (g *Governance) prepareStep(in StepInput, skipApprovalRequirement bool, ski
 	if blocked, why := g.TakeoverBlocking(in.TouchpointID, in.TaskID); blocked {
 		return nil, &GateError{Code: "takeover_active", Message: why}
 	}
+	if g.reg != nil && g.reg.IsQuarantined(in.TouchpointID) {
+		return nil, &GateError{Code: "touchpoint_quarantined", Message: "touchpoint quarantined: " + in.TouchpointID}
+	}
 	owner, tool, ok := g.reg.FindToolOn(in.TouchpointID, in.ToolName)
 	if !ok {
 		obs.Default().Counter("agentos.governance.denied", map[string]string{"reason": "unknown_tool"}, 1)
@@ -680,6 +700,9 @@ func (g *Governance) prepareStep(in StepInput, skipApprovalRequirement bool, ski
 	if in.TouchpointID != "" && owner != in.TouchpointID {
 		obs.Default().Counter("agentos.governance.denied", map[string]string{"reason": "tool_touchpoint_mismatch"}, 1)
 		return nil, &GateError{Code: "tool_touchpoint_mismatch", Message: fmt.Sprintf("tool %s belongs to touchpoint %s, not %s", in.ToolName, owner, in.TouchpointID)}
+	}
+	if g.reg != nil && g.reg.IsQuarantined(owner) {
+		return nil, &GateError{Code: "touchpoint_quarantined", Message: "touchpoint quarantined: " + owner}
 	}
 	if g.forbiddenByPolicyFor(in.TriggerID, tool.Name) {
 		obs.Default().Counter("agentos.governance.denied", map[string]string{"reason": "policy_forbidden"}, 1)

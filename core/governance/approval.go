@@ -322,6 +322,18 @@ func (g *Governance) DecideApprovalAs(approvalID, decision string, ident Approve
 	g.approvalMu.Lock()
 	defer g.approvalMu.Unlock()
 	approver := ident.Subject
+	if existing, ok, gerr := g.GetApproval(approvalID); gerr == nil && ok && existing != nil && g.reg != nil && g.reg.IsQuarantined(existing.TouchpointID) {
+		_, _ = g.audit.Append(audit.Record{
+			EventType: audit.TypeApproval, DeptID: existing.DeptID, RequesterID: existing.Requester,
+			Principal: &audit.Principal{UserID: approver, AgentID: "star-core"}, TaskID: existing.TaskID,
+			RunID: existing.RunID, StepID: existing.StepID, TouchpointID: existing.TouchpointID,
+			PolicyIDVersion: existing.PolicyVersion, Decision: "denied_quarantined", ArgsDigest: existing.ArgsDigest,
+			IdempotencyKey: existing.IdempotencyKey, ApprovalTicketID: existing.ApprovalID, TraceID: existing.TraceID,
+			Detail: "touchpoint=" + existing.TouchpointID + " quarantined; approval blocked",
+		})
+		obs.Default().Counter("agentos.governance.denied", map[string]string{"reason": "approval_quarantined"}, 1)
+		return nil, nil, false, fmt.Errorf("touchpoint %s is quarantined; approval cannot be granted", existing.TouchpointID)
+	}
 	if decision != "approved" && decision != "rejected" {
 		return nil, nil, false, fmt.Errorf("invalid approval decision %q", decision)
 	}

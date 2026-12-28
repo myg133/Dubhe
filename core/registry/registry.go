@@ -19,29 +19,35 @@ import (
 )
 
 type TouchpointInfo struct {
-	TouchpointID    string
-	OwnerDept       string
-	Scope           string
-	PublicKey       ed25519.PublicKey
-	Manifest        *pb.CapabilityManifest
-	ManifestVersion string
-	Tools           map[string]*pb.ToolContract
-	Skills          []*pb.SkillIndex
-	EventSources    []*pb.EventSource
-	Connected       bool
-	ConnectionID    string
-	RegisteredAtMs  int64
-	Warnings        []string
+	TouchpointID     string
+	Kind             string
+	Builtin          bool
+	Quarantined      bool
+	QuarantineReason string
+	QuarantinedAtMs  int64
+	OwnerDept        string
+	Scope            string
+	PublicKey        ed25519.PublicKey
+	Manifest         *pb.CapabilityManifest
+	ManifestVersion  string
+	Tools            map[string]*pb.ToolContract
+	Skills           []*pb.SkillIndex
+	EventSources     []*pb.EventSource
+	Connected        bool
+	ConnectionID     string
+	RegisteredAtMs   int64
+	Warnings         []string
 }
 
 var ErrStaleConnection = errors.New("registry: stale connection")
 
 type Registry struct {
-	backend registryBackend
+	backend     registryBackend
+	quarantines *quarantineRegistry
 }
 
 func New() *Registry {
-	return &Registry{backend: newMemoryBackend()}
+	return &Registry{backend: newMemoryBackend(), quarantines: &quarantineRegistry{data: map[string]QuarantineState{}}}
 }
 
 func NewRedis(addr, password string, db int, prefix string, leaseTTL time.Duration) (*Registry, error) {
@@ -55,7 +61,7 @@ func NewRedis(addr, password string, db int, prefix string, leaseTTL time.Durati
 		_ = client.Close()
 		return nil, fmt.Errorf("registry: redis ping %s: %w", addr, err)
 	}
-	return &Registry{backend: newRedisBackend(client, prefix, leaseTTL)}, nil
+	return &Registry{backend: newRedisBackend(client, prefix, leaseTTL), quarantines: &quarantineRegistry{data: map[string]QuarantineState{}}}, nil
 }
 
 const (
@@ -260,14 +266,30 @@ func (r *Registry) Get(tpID string) (*TouchpointInfo, bool) {
 	if err != nil {
 		return nil, false
 	}
-	return info, ok
+	if ok && info != nil {
+		return r.overlayQuarantine(info), true
+	}
+	if qinfo := r.quarantinedInfo(tpID); qinfo != nil {
+		return qinfo, true
+	}
+	return nil, false
 }
 
 func (r *Registry) GetWithError(tpID string) (*TouchpointInfo, bool, error) {
 	if r == nil || r.backend == nil {
 		return nil, false, errors.New("registry unavailable")
 	}
-	return r.backend.get(tpID)
+	info, ok, err := r.backend.get(tpID)
+	if err != nil || ok {
+		if ok {
+			r.overlayQuarantine(info)
+		}
+		return info, ok, err
+	}
+	if qinfo := r.quarantinedInfo(tpID); qinfo != nil {
+		return qinfo, true, nil
+	}
+	return nil, false, nil
 }
 
 func (r *Registry) PublicKey(tpID string) (ed25519.PublicKey, error) {
@@ -289,6 +311,16 @@ func (r *Registry) All() []*TouchpointInfo {
 	if err != nil {
 		return nil
 	}
+	seen := map[string]bool{}
+	for _, info := range out {
+		if info == nil {
+			continue
+		}
+		seen[info.TouchpointID] = true
+		r.overlayQuarantine(info)
+	}
+	out = append(out, r.quarantinedInfos(seen)...)
+	sort.SliceStable(out, func(i, j int) bool { return out[i].TouchpointID < out[j].TouchpointID })
 	return out
 }
 
@@ -300,6 +332,9 @@ func (r *Registry) AllExpectedActive(expected []string) bool {
 		return false
 	}
 	for _, id := range expected {
+		if r.IsQuarantined(id) {
+			return false
+		}
 		info, ok, err := r.backend.get(id)
 		if err != nil || !ok || !info.Connected {
 			return false

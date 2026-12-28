@@ -160,6 +160,7 @@ type Conn struct {
 	TouchpointID string
 	OwnerDept    string
 	Scope        string
+	Builtin      bool
 	PublicKey    ed25519.PublicKey
 	State        string
 	CreatedAtMs  int64
@@ -295,8 +296,12 @@ type Gateway struct {
 	grpc             *grpc.Server
 	now              func() time.Time
 
-	approvalHandlerMu sync.RWMutex
-	approvalHandler   func(tpID string, req *pb.ApprovalRequest)
+	approvalHandlerMu   sync.RWMutex
+	approvalHandler     func(tpID string, req *pb.ApprovalRequest)
+	quarantineHandlerMu sync.RWMutex
+	quarantineHandler   func(tpID, serial, reason, actor string)
+	govEventMu          sync.Mutex
+	anomalySeen         map[string]int64
 
 	policyMu      sync.RWMutex
 	triggerSource func() []config.TriggerConfig
@@ -476,6 +481,9 @@ func (g *Gateway) Start(ctx context.Context) error {
 	if err := g.loadRevocation(); err != nil {
 		return err
 	}
+	if err := g.loadQuarantine(); err != nil {
+		return err
+	}
 	var opts []grpc.ServerOption
 	if g.transportMode() != "dev_plaintext" {
 		creds, err := g.serverCredentials()
@@ -635,6 +643,14 @@ func (g *Gateway) Channel(stream pb.TouchpointCore_ChannelServer) error {
 			_ = stream.Send(rejectWelcome(mismatch, g.cfg.ProtocolVersion))
 			return nil
 		}
+	}
+	if g.isQuarantined(hello.TouchpointId) {
+		g.stats.HelloRejected.Add(1)
+		if st, ok := g.reg.Quarantine(hello.TouchpointId); ok {
+			_, _ = g.audit.Append(audit.Record{EventType: audit.TypeAdmin, Principal: &audit.Principal{AgentID: "star-core"}, TouchpointID: hello.TouchpointId, Decision: "hello_rejected", Detail: "code=touchpoint_quarantined reason=" + st.Reason})
+		}
+		_ = stream.Send(rejectWelcome("touchpoint_quarantined", g.cfg.ProtocolVersion))
+		return nil
 	}
 	pub, rejectReason := g.verifyHello(hello)
 	if rejectReason != "" {
@@ -898,6 +914,10 @@ func (g *Gateway) handleMessage(conn *Conn, msg *pb.TouchpointMessage) {
 }
 
 func (g *Gateway) handleRegister(conn *Conn, reg *pb.CapabilityManifestRegister) {
+	if g.isQuarantined(conn.TouchpointID) {
+		g.rejectRegister(conn, "register_rejected", "touchpoint_quarantined")
+		return
+	}
 	manifest := reg.GetManifest()
 	if manifest == nil {
 		g.rejectRegister(conn, "register_rejected", "missing manifest")
@@ -912,8 +932,14 @@ func (g *Gateway) handleRegister(conn *Conn, reg *pb.CapabilityManifestRegister)
 		g.rejectRegister(conn, "register_rejected", "manifest contract invalid: "+err.Error())
 		return
 	}
+	kind := "external"
+	if conn.Builtin {
+		kind = "self"
+	}
 	info := &registry.TouchpointInfo{
 		TouchpointID:    conn.TouchpointID,
+		Kind:            kind,
+		Builtin:         conn.Builtin,
 		OwnerDept:       conn.OwnerDept,
 		Scope:           conn.Scope,
 		PublicKey:       conn.PublicKey,
@@ -1010,6 +1036,9 @@ func (g *Gateway) rejectRegister(conn *Conn, decision, reason string) {
 }
 
 func (g *Gateway) handleManifestChanged(conn *Conn, ch *pb.CapabilityManifestChanged) {
+	if g.isQuarantined(conn.TouchpointID) {
+		return
+	}
 	m := ch.GetManifest()
 	if m == nil {
 		return
@@ -1038,8 +1067,14 @@ func (g *Gateway) handleManifestChanged(conn *Conn, ch *pb.CapabilityManifestCha
 	for _, es := range normalized.Events {
 		newSources[es.Source] = true
 	}
+	kind := "external"
+	if conn.Builtin {
+		kind = "self"
+	}
 	info := &registry.TouchpointInfo{
 		TouchpointID:    conn.TouchpointID,
+		Kind:            kind,
+		Builtin:         conn.Builtin,
 		OwnerDept:       conn.OwnerDept,
 		Scope:           conn.Scope,
 		PublicKey:       conn.PublicKey,
@@ -1197,6 +1232,10 @@ func (g *Gateway) markEventInvalid(conn *Conn, kind string) {
 }
 
 func (g *Gateway) handleEvent(conn *Conn, ev *pb.Event) {
+	if g.isQuarantined(conn.TouchpointID) {
+		g.auditEventBlocked(conn.TouchpointID, ev)
+		return
+	}
 	g.stats.EventsReceived.Add(1)
 	source := ""
 	if ev != nil {
@@ -1422,6 +1461,7 @@ func (g *Gateway) handleReceipt(conn *Conn, r *pb.Receipt) {
 		log.Printf("[gateway] invalid receipt signature from %s receipt=%s: %v", conn.TouchpointID, r.ReceiptId, err)
 		return
 	}
+	g.checkReceiptAnomaly(conn.TouchpointID, r)
 
 	if (r.Kind == "" || r.Kind == "command") && r.IdempotencyKey != "" && r.Decision == "allowed" {
 		if err := g.storeReceipt(r); err != nil {
@@ -1566,6 +1606,12 @@ func (g *Gateway) reaper() {
 				if st == StateActive || st == StateDegraded {
 					activeTP[c.TouchpointID] = c.ID
 				}
+				if c.Builtin {
+					c.mu.Lock()
+					c.lastHeartbeatMs = nowMs
+					c.mu.Unlock()
+					continue
+				}
 				if st != StateActive && st != StateRegistering && st != StateDegraded && st != StateDraining {
 					continue
 				}
@@ -1610,6 +1656,9 @@ func (g *Gateway) commandConn(tpID string) *Conn {
 }
 
 func (g *Gateway) connectionForCommand(tpID string) (*Conn, error) {
+	if g.isQuarantined(tpID) {
+		return nil, fmt.Errorf("touchpoint_quarantined: %s", tpID)
+	}
 	g.mu.Lock()
 	conn := g.byTP[tpID]
 	g.mu.Unlock()
@@ -1716,6 +1765,9 @@ func (g *Gateway) SendCommandAndWaitReceiptWithAck(ctx context.Context, cmd *pb.
 		return nil, fmt.Errorf("unsupported_action: %s", cmd.Action)
 	}
 	tpID := cmd.Requester.Audience
+	if g.isQuarantined(tpID) {
+		return nil, fmt.Errorf("touchpoint_quarantined: %s", tpID)
+	}
 	obs.Default().Counter("agentos.commands.dispatched", map[string]string{"touchpoint": tpID, "tool": cmd.ToolName}, 1)
 	waitKey := cmd.IdempotencyKey
 	if waitKey == "" {
@@ -1724,7 +1776,16 @@ func (g *Gateway) SendCommandAndWaitReceiptWithAck(ctx context.Context, cmd *pb.
 
 	if cmd.IdempotencyKey != "" {
 		if r, ok := g.LookupStoredReceipt(cmd.IdempotencyKey); ok && (r.Kind == "" || r.Kind == "command") && cmd.Action != "cancel" && cmd.Action != "reconcile" && r.Decision == "allowed" {
-			return r, nil
+			params := cmd.Params
+			if strings.TrimSpace(string(params)) == "" {
+				params = []byte("{}")
+			}
+			if r.ArgsDigest == "" {
+				return r, nil
+			}
+			if d, derr := sign.DigestJSON(params); derr == nil && d == r.ArgsDigest {
+				return r, nil
+			}
 		}
 	}
 	conn, err := g.connectionForCommand(tpID)
@@ -1815,6 +1876,9 @@ func (g *Gateway) dispatchApprovalRequest(conn *Conn, req *pb.ApprovalRequest) {
 func (g *Gateway) DeliverApprovalDecision(ctx context.Context, tpID string, dec *pb.ApprovalDecision) error {
 	if dec == nil {
 		return errors.New("approval decision is required")
+	}
+	if g.isQuarantined(tpID) {
+		return fmt.Errorf("touchpoint_quarantined: %s", tpID)
 	}
 	conn, err := g.connectionForCommand(tpID)
 	if err != nil {

@@ -440,6 +440,9 @@ func (a *Activities) PreparePlan(ctx context.Context, in TaskWorkflowInput) (out
 		obs.Default().Counter("agentos.quality.intent_skill_match", map[string]string{"channel": "trigger", "result": "mismatch"}, 1)
 		return out, fmt.Errorf("skill_not_registered: %s", tr.TargetSkill)
 	}
+	if a.Reg.IsQuarantined(ownerTP) {
+		return out, temporal.NewNonRetryableApplicationError("touchpoint_quarantined: "+ownerTP, "touchpoint_quarantined", nil)
+	}
 	pub, err := a.Reg.PublicKey(ownerTP)
 	if err != nil {
 		return out, err

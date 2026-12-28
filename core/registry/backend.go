@@ -131,6 +131,8 @@ func (m *memoryBackend) refreshLease(tpID string, ttl time.Duration) error {
 
 type storedTouchpoint struct {
 	TouchpointID    string          `json:"touchpoint_id"`
+	Kind            string          `json:"kind,omitempty"`
+	Builtin         bool            `json:"builtin,omitempty"`
 	OwnerDept       string          `json:"owner_dept"`
 	Scope           string          `json:"scope"`
 	PublicKey       []byte          `json:"public_key"`
@@ -195,7 +197,7 @@ func (r *redisBackend) ctx() (context.Context, context.CancelFunc) {
 
 func encodeTouchpoint(info *TouchpointInfo) ([]byte, error) {
 	st := storedTouchpoint{
-		TouchpointID: info.TouchpointID, OwnerDept: info.OwnerDept, Scope: info.Scope,
+		TouchpointID: info.TouchpointID, Kind: info.Kind, Builtin: info.Builtin, OwnerDept: info.OwnerDept, Scope: info.Scope,
 		PublicKey: append([]byte(nil), info.PublicKey...), ManifestVersion: info.ManifestVersion,
 		Connected: info.Connected, ConnectionID: info.ConnectionID,
 		RegisteredAtMs: info.RegisteredAtMs, Warnings: append([]string(nil), info.Warnings...),
@@ -216,7 +218,7 @@ func decodeTouchpoint(raw []byte) (*TouchpointInfo, error) {
 		return nil, err
 	}
 	out := &TouchpointInfo{
-		TouchpointID: st.TouchpointID, OwnerDept: st.OwnerDept, Scope: st.Scope,
+		TouchpointID: st.TouchpointID, Kind: st.Kind, Builtin: st.Builtin, OwnerDept: st.OwnerDept, Scope: st.Scope,
 		PublicKey: st.PublicKey, ManifestVersion: st.ManifestVersion,
 		Connected: st.Connected, ConnectionID: st.ConnectionID,
 		RegisteredAtMs: st.RegisteredAtMs, Warnings: st.Warnings,

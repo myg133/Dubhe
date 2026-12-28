@@ -32,6 +32,7 @@ const (
 	KeyCertExpiryCritical     = "cert_expiry_critical"
 	KeyWakeupLimitWarning     = "wakeup_limit_warning"
 	KeyWakeupLimitExhausted   = "wakeup_limit_exhausted"
+	ReasonQuarantineBlocked   = "quarantine_blocked"
 )
 
 type Evaluator struct {

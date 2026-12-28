@@ -311,10 +311,16 @@ func (s *Service) skillFor(ident Identity, hint *TaskHint) (ownerTP string, skil
 	if s.d.Reg == nil {
 		return "", "", "", NewError(CodeStreamUnavailable, "runtime registry unavailable")
 	}
+	if hint != nil && strings.TrimSpace(hint.TouchpointID) != "" && s.d.Reg.IsQuarantined(hint.TouchpointID) {
+		return "", "", "", Errorf(CodeForbidden, "touchpoint %s is quarantined; new tasks rejected", hint.TouchpointID)
+	}
 	if hint != nil && strings.TrimSpace(hint.SkillID) != "" {
 		owner, idx, found := s.d.Reg.FindSkill(hint.TouchpointID, hint.SkillID)
 		if !found {
 			return "", "", "", Errorf(CodeNotFound, "skill %q is not registered", hint.SkillID)
+		}
+		if s.d.Reg.IsQuarantined(owner) {
+			return "", "", "", Errorf(CodeForbidden, "touchpoint %s is quarantined; new tasks rejected", owner)
 		}
 		if !governance.PermissionSatisfied(ident.Scope, idx.Permissions) {
 			return "", "", "", Errorf(CodeForbidden, "requester lacks permission for skill %s", idx.SkillId)
@@ -345,7 +351,12 @@ func (s *Service) skillFor(ident Identity, hint *TaskHint) (ownerTP string, skil
 	}
 	sort.SliceStable(cands, func(i, j int) bool { return cands[i].idx.SkillId < cands[j].idx.SkillId })
 	matched := false
+	quarantinedOnly := false
 	for _, c := range cands {
+		if s.d.Reg.IsQuarantined(c.owner) {
+			quarantinedOnly = true
+			continue
+		}
 		if !governance.PermissionSatisfied(ident.Scope, c.idx.Permissions) || !sensitivityAllowed(ident.MaxSensitivity, c.idx.Sensitivity) {
 			continue
 		}
@@ -353,6 +364,9 @@ func (s *Service) skillFor(ident Identity, hint *TaskHint) (ownerTP string, skil
 		return c.owner, c.idx.SkillId, c.idx.Version, nil
 	}
 	if len(cands) > 0 && !matched {
+		if quarantinedOnly {
+			return "", "", "", NewError(CodeForbidden, "candidate touchpoint is quarantined; new tasks rejected")
+		}
 		return "", "", "", NewError(CodeForbidden, "no registered skill is permitted for requester")
 	}
 	return "", "", "", NewError(CodeStreamUnavailable, "no registered skill available")
@@ -392,6 +406,9 @@ func (s *Service) SubmitIntent(ctx context.Context, ident Identity, req IntentRe
 	}
 	if err := config.ValidateCredential(text); err != nil {
 		return IntentResult{}, NewError(CodeUnsupportedType, "intent text rejected by content policy: "+err.Error())
+	}
+	if s.d.Reg != nil && req.TaskHint != nil && strings.TrimSpace(req.TaskHint.TouchpointID) != "" && s.d.Reg.IsQuarantined(strings.TrimSpace(req.TaskHint.TouchpointID)) {
+		return IntentResult{}, Errorf(CodeForbidden, "touchpoint %s is quarantined; new tasks rejected", strings.TrimSpace(req.TaskHint.TouchpointID))
 	}
 	raw, _ := json.Marshal(map[string]any{
 		"text": req.Text, "attachments": req.Attachments, "context_refs": req.ContextRefs, "task_hint": req.TaskHint,
@@ -815,7 +832,7 @@ func (s *Service) DecideApproval(ctx context.Context, ident Identity, req Approv
 			return ApprovalDecisionResult{}, e
 		case strings.Contains(msg, "already approved"):
 			return ApprovalDecisionResult{}, NewError(CodeApprovalForbidden, msg)
-		case strings.Contains(msg, "not in the allowed"), strings.Contains(msg, "cannot approve"), strings.Contains(msg, "lacks approver role"):
+		case strings.Contains(msg, "not in the allowed"), strings.Contains(msg, "cannot approve"), strings.Contains(msg, "lacks approver role"), strings.Contains(msg, "quarantined"):
 			return ApprovalDecisionResult{}, NewError(CodeApprovalForbidden, msg)
 		default:
 			return ApprovalDecisionResult{}, NewError(CodeUnsupportedType, msg)
@@ -1637,6 +1654,8 @@ func (s *Service) QueryRegistry(ctx context.Context, ident Identity) (map[string
 		tps = append(tps, map[string]any{
 			"touchpoint_id": info.TouchpointID, "manifest_version": info.ManifestVersion,
 			"owner_dept": info.OwnerDept, "scope": info.Scope, "connected": info.Connected,
+			"kind": info.Kind, "builtin": info.Builtin, "quarantined": info.Quarantined,
+			"quarantine_reason": info.QuarantineReason, "quarantined_at_ms": info.QuarantinedAtMs,
 			"connection_id": info.ConnectionID, "warnings": info.Warnings,
 			"tools": tools, "skills": skills, "event_sources": sources,
 		})

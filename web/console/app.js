@@ -203,7 +203,7 @@
       waiting_approval: "待审批", waiting_budget: "预算暂停", waiting_input: "待输入", waiting_registration: "待注册",
       running: "运行中", planning: "规划中", received: "已接收", reconciling: "对账中", canceling: "取消中",
       succeeded: "已完成", failed: "失败", dispatched: "已下发", acked: "已确认", active: "在线", connected: "已连接",
-      disconnected: "离线", degraded: "降级", resolved_executed: "已判定：已执行", resolved_not_executed: "已判定：未执行",
+      disconnected: "离线", degraded: "降级", quarantined: "已隔离", resolved_executed: "已判定：已执行", resolved_not_executed: "已判定：未执行",
       pending_manual_reconciliation: "待人工判定", invalid_output: "输出无效", unknown: "结果待确认", deployed: "已发布",
       allowed: "允许", denied: "拒绝", in_progress: "进行中", matched: "已对账", verified: "已验签", unverified: "未验签",
       unreachable: "不可达", offline: "离线", closed: "已关闭", open: "待处理", acknowledged: "已确认", retrying: "重试中",
@@ -253,6 +253,10 @@
       "admin/touchpoint_registered": "星锚注册", "admin/touchpoint_disconnected": "星锚断开", "admin/heartbeat_timeout": "星锚心跳超时",
       "admin/cert_expiry_warning": "证书到期提醒", "admin/cert_expiry_critical": "证书到期告警", "admin/retention_cleanup": "保留期清理",
       "admin/wakeup_limit_warning": "唤醒配额提醒", "admin/wakeup_limit_exhausted": "唤醒配额耗尽",
+      "admin/touchpoint_quarantined": "星锚已隔离", "admin/touchpoint_unquarantined": "星锚已解除隔离",
+      "admin/task_quarantined_canceled": "隔离取消任务", "approval/denied_quarantined": "隔离拦截审批",
+      "admin/receipt_anomaly": "回执异常", "admin/self_anchor_restart_issued": "自锚受控重启已下发",
+      "admin/self_anchor_restart_recovered": "自锚重启恢复回执", "admin/self_anchor_restart_in_progress": "自锚重启写前落盘",
       "estop/engaged": "急停触发", "estop/released": "急停解除", "estop/global_fallback": "全局急停（安全回退）",
       "auth/denied": "鉴权拒绝", "degradation/degraded": "系统降级"
     };
@@ -430,7 +434,7 @@
     if (["succeeded", "approved", "valid", "active", "resolved_executed", "connected", "ok", "healthy", "reconciled", "matched", "verified", "allowed", "applied"].includes(low)) return "ok";
     if (["running", "planning", "received", "dispatched", "acked", "reconciling", "pending", "in_progress", "deployed"].includes(low)) return "info";
     if (["waiting_approval", "waiting_input", "waiting_budget", "waiting_registration", "canceling", "expired", "disconnected", "degraded", "pending_manual_reconciliation", "warning", "unverified", "retrying"].includes(low)) return "warn";
-    if (["failed", "rejected", "canceled", "denied", "critical"].includes(low)) return "danger";
+    if (["failed", "rejected", "canceled", "denied", "critical", "quarantined"].includes(low)) return "danger";
     return "";
   }
 
@@ -1089,7 +1093,18 @@
     return Object.values(byId).sort((a, b) => a.id.localeCompare(b.id));
   }
 
+  function tpQuarantined(v) {
+    return Boolean((v.reg && v.reg.quarantined) || (v.access && v.access.quarantined));
+  }
+
+  function tpKindText(v) {
+    if (v.reg && v.reg.builtin) return "内置/自锚";
+    if (v.access && v.access.builtin) return "内置/自锚";
+    return "外部锚";
+  }
+
   function tpStatus(v) {
+    if (tpQuarantined(v)) return "quarantined";
     if (v.reg && v.reg.connected) return "active";
     if (v.conn && v.conn.state === "active") return "active";
     if (v.access && v.access.status) return v.access.status;
@@ -1098,6 +1113,7 @@
   }
 
   function tpConnected(v) {
+    if (tpQuarantined(v)) return false;
     return Boolean((v.reg && v.reg.connected) || (v.conn && v.conn.state === "active") || (v.access && v.access.connected));
   }
 
@@ -1566,7 +1582,8 @@
         for (const v of list) {
           const st = tpStatus(v);
           const dot = st === "active" ? "ok" : st === "rejected" ? "danger" : "warn";
-          const label = v.reg && v.reg.touchpoint_id ? v.reg.touchpoint_id : v.id;
+          const baseLabel = v.reg && v.reg.touchpoint_id ? v.reg.touchpoint_id : v.id;
+          const label = (tpKindText(v) === "内置/自锚") ? baseLabel + " · 内置/自锚" : baseLabel;
           tpWrap.appendChild(e("button", {
             type: "button", class: "nav-link", title: v.id, dataset: { route: "touchpoint", param: v.id }
           }, e("span", { class: "nav-dot " + dot }), e("span", { class: "nl-text" }, label)));
@@ -1722,11 +1739,12 @@
       const access = v.access || {};
       const tools = reg.tools || [];
       const skills = reg.skills || [];
+      const typeText = tpKindText(v);
       return e("button", {
         type: "button", class: "map-node tp", dataset: { mapNode: "tp:" + v.id, route: "touchpoint", param: v.id },
-        title: "星锚 " + v.id
+        title: "星锚 " + v.id + " · " + typeText
       },
-        e("div", { class: "mn-k" }, "星锚", e("span", { class: "map-chip " + (tpConnected(v) ? "ok" : "warn") }, humanStatus(st))),
+        e("div", { class: "mn-k" }, "星锚", e("span", { class: "map-chip" }, typeText), e("span", { class: "map-chip " + (tpConnected(v) ? "ok" : "warn") }, humanStatus(st))),
         e("div", { class: "mn-title" }, v.id),
         e("div", { class: "mn-val" }, tools.length || access.tools_count || 0, e("small", null, "工具")),
         e("div", { class: "mn-line" }, (skills.length || access.skills_count || 0) + " skill · " + (reg.event_sources || []).length + " 事件源"),
@@ -2413,6 +2431,7 @@
     const manifest = reg.manifest_version || access.manifest_version || "";
 
     const facts = [
+      fact("类型", tpKindText(v), tpQuarantined(v) ? "已隔离" : "运行时注册"),
       fact("状态", humanStatus(status), tpConnected(v) ? "已连接" : "未连接"),
       fact("延迟", conn.lag_ms !== undefined ? conn.lag_ms + "ms" : "—", conn.last_heartbeat_ms ? "心跳 " + fmtClock(conn.last_heartbeat_ms) : ""),
       fact("队列 / 信用", (conn.queue_depth !== undefined ? conn.queue_depth : "—") + " / " + (conn.credits_remaining !== undefined ? conn.credits_remaining : "—"), ""),
@@ -2422,8 +2441,10 @@
     ];
 
     const connCard = card("身份、连接与租约", null,
+      tpQuarantined(v) ? e("div", { class: "alert error" }, "已隔离：" + (reg.quarantine_reason || access.quarantine_reason || "证书吊销或失陷判定") + "；新任务拒绝、在途任务收敛、审批拦截、事件与命令双向隔离。") : null,
       e("div", { class: "kv-grid" },
         kv("星锚", id, true),
+        kv("类型", tpKindText(v)),
         kv("归属 / 范围", (reg.owner_dept || access.owner_dept || "—") + " / " + scopeText(reg.scope || access.scope)),
         kv("连接状态", humanStatus(conn.state || status)),
         kv("最后心跳", conn.last_heartbeat_ms ? fmtTime(conn.last_heartbeat_ms) : "—"),
@@ -3518,6 +3539,7 @@
     ];
     const accessRows = entries.map((x) => [
       e("span", { class: "mono tiny" }, x.touchpoint_id || "—"),
+      e("span", { class: "tiny" }, x.builtin ? "内置/自锚" : "外部锚"),
       e("span", { class: "tiny" }, x.owner_dept || "—"),
       e("span", { class: "tiny" }, scopeText(x.scope)),
       e("div", { class: "row wrap" },
@@ -3577,8 +3599,8 @@
         e("div", { class: "note mb8" }, "白名单来自服务端配置；状态来自运行时注册表；被拒记录来自星门审计。"),
         e("div", { class: "table-wrap" },
           e("table", { class: "table compact", id: "touchpoint-access-table" },
-            e("thead", null, e("tr", null, ["星锚", "部门", "范围", "准入", "状态", "能力", "被拒", "最近被拒", "最近被拒原因"].map((h) => e("th", null, h)))),
-            e("tbody", null, accessRows.length ? accessRows.map((r) => e("tr", null, r.map((c) => e("td", null, c)))) : e("tr", null, e("td", { colspan: 9 }, e("div", { class: "empty" }, "暂无星锚接入配置"))))
+            e("thead", null, e("tr", null, ["星锚", "类型", "部门", "范围", "准入", "状态", "能力", "被拒", "最近被拒", "最近被拒原因"].map((h) => e("th", null, h)))),
+            e("tbody", null, accessRows.length ? accessRows.map((r) => e("tr", null, r.map((c) => e("td", null, c)))) : e("tr", null, e("td", { colspan: 10 }, e("div", { class: "empty" }, "暂无星锚接入配置"))))
           )
         ),
         e("div", { class: "section-k mt12" }, "最近拒绝记录（共 " + rejections.length + " 次，同类合并）"),

@@ -56,6 +56,7 @@ func (s *Service) touchpointAccess() map[string]any {
 		entry := map[string]any{
 			"touchpoint_id": tpID, "owner_dept": e.OwnerDept, "scope": e.Scope,
 			"whitelisted": true, "in_registry": false, "connected": false,
+			"kind": "external", "builtin": false, "quarantined": false,
 			"status": "waiting_registration", "manifest_version": "", "warnings": []string{},
 			"tools_count": 0, "skills_count": 0, "rejected_count": rejectCount[tpID],
 		}
@@ -67,7 +68,14 @@ func (s *Service) touchpointAccess() map[string]any {
 				entry["warnings"] = append([]string(nil), info.Warnings...)
 				entry["tools_count"] = len(info.Tools)
 				entry["skills_count"] = len(info.Skills)
-				if info.Connected {
+				entry["kind"] = info.Kind
+				entry["builtin"] = info.Builtin
+				entry["quarantined"] = info.Quarantined
+				entry["quarantine_reason"] = info.QuarantineReason
+				entry["quarantined_at_ms"] = info.QuarantinedAtMs
+				if info.Quarantined {
+					entry["status"] = "quarantined"
+				} else if info.Connected {
 					entry["status"] = "active"
 				} else {
 					entry["status"] = "disconnected"
@@ -104,9 +112,14 @@ func (s *Service) touchpointAccess() map[string]any {
 			if info.Connected {
 				status = "active"
 			}
+			if info.Quarantined {
+				status = "quarantined"
+			}
 			entry := map[string]any{
 				"touchpoint_id": info.TouchpointID, "owner_dept": info.OwnerDept, "scope": info.Scope,
 				"whitelisted": false, "in_registry": true, "connected": info.Connected,
+				"kind": info.Kind, "builtin": info.Builtin, "quarantined": info.Quarantined,
+				"quarantine_reason": info.QuarantineReason, "quarantined_at_ms": info.QuarantinedAtMs,
 				"status": status, "manifest_version": info.ManifestVersion,
 				"warnings":    append([]string(nil), info.Warnings...),
 				"tools_count": len(info.Tools), "skills_count": len(info.Skills),
