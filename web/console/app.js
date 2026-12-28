@@ -558,7 +558,7 @@
 
   function simpleTable(headers, rows, emptyText, opts) {
     const o = opts || {};
-    return e("div", { class: "table-wrap" },
+    return e("div", { class: "table-wrap" + (o.wrapClass ? " " + o.wrapClass : "") },
       e("table", { class: "table" + (o.compact ? " compact" : "") },
         e("thead", null, e("tr", null, headers.map((h) => e("th", null, h)))),
         e("tbody", null, rows.length
@@ -2347,7 +2347,7 @@
       key: "gateway", type: "gateway", id: "stargate", cx: rmX, cy: gatewayY,
       badge: "星门", title: "星门", health: gwHealth, anomalies: 0,
       lines: [
-        topoAvailable ? ("北向入口 · 会话 " + (sessionTotal || shownSessions.length || 0)) : "北向入口 · 当前会话已连接",
+        topoAvailable ? ("北向入口 · 会话 " + (sessionTotal || shownSessions.length || 0)) : "北向入口 · 本会话在线",
         "hub.v1 · REST / WSS"
       ],
       route: { view: "manage", param: "ops-config" }
@@ -2393,10 +2393,10 @@
   }
 
   function topoGlyphEl(health, cx, cy) {
-    if (health === "anomaly") return svgEl("rect", { class: "topo-glyph glyph-anomaly", x: cx - 3.5, y: cy - 3.5, width: 7, height: 7, transform: "rotate(45 " + cx + " " + cy + ")", fill: "#d85454" });
-    if (health === "stale") return svgEl("path", { class: "topo-glyph glyph-stale", d: "M " + cx + " " + (cy - 4) + " L " + (cx + 4) + " " + (cy + 3.5) + " L " + (cx - 4) + " " + (cy + 3.5) + " Z", fill: "#d09c3c" });
-    if (health === "isolated") return svgEl("rect", { class: "topo-glyph glyph-isolated", x: cx - 3.5, y: cy - 3.5, width: 7, height: 7, fill: "none", stroke: "#9a7be0", "stroke-width": "1.6" });
-    return svgEl("circle", { class: "topo-glyph glyph-ok", cx: cx, cy: cy, r: 3.6, fill: "#34a877" });
+    if (health === "anomaly") return svgEl("rect", { class: "topo-glyph glyph-anomaly", x: cx - 4, y: cy - 4, width: 8, height: 8, transform: "rotate(45 " + cx + " " + cy + ")", fill: "#d85454" });
+    if (health === "stale") return svgEl("path", { class: "topo-glyph glyph-stale", d: "M " + cx + " " + (cy - 4.5) + " L " + (cx + 4.5) + " " + (cy + 4) + " L " + (cx - 4.5) + " " + (cy + 4) + " Z", fill: "#d09c3c" });
+    if (health === "isolated") return svgEl("rect", { class: "topo-glyph glyph-isolated", x: cx - 4, y: cy - 4, width: 8, height: 8, fill: "none", stroke: "#9a7be0", "stroke-width": "1.8" });
+    return svgEl("circle", { class: "topo-glyph glyph-ok", cx: cx, cy: cy, r: 4, fill: "#34a877" });
   }
 
   function topoOverlapCount(model) {
@@ -2435,7 +2435,7 @@
     }
     const kids = [];
     kids.push(svgEl("rect", { class: "topo-box", x: x, y: y, width: w, height: h, rx: 12 }));
-    const bw = 14 + n.badge.length * 10.4;
+    const bw = 16 + n.badge.length * 11.4;
     kids.push(svgEl("rect", { class: "topo-badge-bg", x: x + 10, y: y + 9, width: bw, height: 16, rx: 5 }));
     kids.push(svgEl("text", { class: "topo-badge", x: x + 17, y: y + 21 }, n.badge));
     kids.push(topoGlyphEl(n.health, x + 10 + bw + 9, y + 17));
@@ -4778,7 +4778,7 @@
       ];
     });
     const peersCard = card("星桥对端", chip("已连接 " + connected + "/" + peers.length, "outline", "sm"),
-      simpleTable(["对端桥 ID", "状态", "对端星门 / 指纹", "范围 / 备注", "目录 / 心跳", "过桥", "操作"], peerRows, ba.enabled ? "暂无对端 · 通过「生成邀请码 + 邀请建桥」添加" : "本核未启用星桥", { compact: true })
+      simpleTable(["对端桥 ID", "状态", "对端星门 / 指纹", "范围 / 备注", "目录 / 心跳", "过桥", "操作"], peerRows, ba.enabled ? "暂无对端 · 通过「生成邀请码 + 邀请建桥」添加" : "本核未启用星桥", { compact: true, wrapClass: "bridge-peers-table" })
     );
     const reqRows = pendingReqs.map((r) => [
       e("div", null, e("div", { class: "mono tiny" }, r.origin_core_id || "—"), e("div", { class: "tiny muted" }, "桥 ID " + (r.origin_bridge_id || "—"))),
@@ -5639,7 +5639,7 @@
       else showToast("已记录审批进度 " + ((res && res.approvers) ? res.approvers.length : 0) + "/" + ((res && res.required_approvals) || a.required_approvals || 1), "ok");
       delete state.busy[approvalId];
       await refreshAll();
-      if (todoBefore && state.route.view === "todo" && state.route.param === currentTodoKey) {
+      if (todoBefore) {
         const remaining = todoItems();
         const stillThere = remaining.some((x) => x.key === currentTodoKey);
         if (!stillThere) {
