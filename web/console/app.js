@@ -38,7 +38,8 @@
     { id: "budget", name: "预算", desc: "任务预算配置、用量与预算暂停" },
     { id: "roles", name: "角色与敏感度", desc: "角色矩阵、S0–S3 阶梯与当前身份权限" },
     { id: "assets", name: "资产与发布门禁", desc: "注册表 skill / tool 资产与 eval.Gate 说明" },
-    { id: "ops-config", name: "部署与运维配置", desc: "运行时配置、存储连接与星锚接入白名单" }
+    { id: "ops-config", name: "部署与运维配置", desc: "运行时配置、存储连接与星锚接入白名单" },
+    { id: "bridge", name: "星桥", desc: "星桥身份与指纹、邀请-审批建桥、对端范围与隔离" }
   ];
 
   const ROLE_MATRIX = [
@@ -133,6 +134,17 @@
     tpTakeoverReason: {},
     tpError: {},
     estopForm: { scope: "global", target: "", reason: "", ack: false, phrase: "", error: "" },
+    bridgeAdmin: { enabled: false, identity: null, peers: [], invitations: [], requests: [], joins: [], can_ops: false, can_approve: false },
+    bridgeUi: {
+      error: "", busy: false, inviteAck: false, inviteResult: null,
+      join: { endpoint: "", code: "", depts: "it-ops", sens: "S1", note: "", confirm: false },
+      manual: { peerId: "", coreId: "", endpoint: "", pubkey: "", depts: "it-ops", sens: "S1", note: "", enabled: true, confirm: false, fp: "" },
+      edit: { peerId: "", depts: "", sens: "S1", note: "", enabled: true, confirm: false },
+      toggle: { peerId: "", enabled: true, confirm: false },
+      del: { peerId: "", typed: "" },
+      quarantine: { peerId: "", mode: "quarantine", reason: "", confirm: false },
+      joinReason: {}, joinError: {}, joinBusy: {}
+    },
     modal: null,
     lastActionMessage: ""
   };
@@ -267,6 +279,11 @@
       "admin/bridge_delegation_completed": "星桥委托完成", "admin/bridge_delegation_failed": "星桥委托失败",
       "admin/bridge_delegation_reconciled": "星桥委托对账", "admin/bridge_task_quarantined_canceled": "星桥隔离取消任务",
       "admin/bridge_event_publish_failed": "星桥事件发布失败",
+      "admin/bridge_peer_added": "星桥对端已添加", "admin/bridge_peer_updated": "星桥对端已更新", "admin/bridge_peer_removed": "星桥对端已移除",
+      "admin/bridge_invitation_created": "星桥邀请码已生成", "admin/bridge_invite_used": "星桥邀请码已使用",
+      "admin/bridge_join_requested": "收到建桥申请", "admin/bridge_join_started": "建桥请求已发出",
+      "admin/bridge_join_approved": "建桥申请已批准", "admin/bridge_join_rejected": "建桥申请已拒绝",
+      "admin/bridge_join_completed": "星桥建桥完成",
       "admin/receipt_anomaly": "回执异常", "admin/self_anchor_restart_issued": "自锚受控重启已下发",
       "admin/self_anchor_restart_recovered": "自锚重启恢复回执", "admin/self_anchor_restart_in_progress": "自锚重启写前落盘",
       "estop/engaged": "急停触发", "estop/released": "急停解除", "estop/global_fallback": "全局急停（安全回退）",
@@ -625,6 +642,17 @@
     state.tpTakeoverReason = {};
     state.tpError = {};
     state.estopForm = { scope: "global", target: "", reason: "", ack: false, phrase: "", error: "" };
+    state.bridgeAdmin = { enabled: false, identity: null, peers: [], invitations: [], requests: [], joins: [], can_ops: false, can_approve: false };
+    state.bridgeUi = {
+      error: "", busy: false, inviteAck: false, inviteResult: null,
+      join: { endpoint: "", code: "", depts: "it-ops", sens: "S1", note: "", confirm: false },
+      manual: { peerId: "", coreId: "", endpoint: "", pubkey: "", depts: "it-ops", sens: "S1", note: "", enabled: true, confirm: false, fp: "" },
+      edit: { peerId: "", depts: "", sens: "S1", note: "", enabled: true, confirm: false },
+      toggle: { peerId: "", enabled: true, confirm: false },
+      del: { peerId: "", typed: "" },
+      quarantine: { peerId: "", mode: "quarantine", reason: "", confirm: false },
+      joinReason: {}, joinError: {}, joinBusy: {}
+    };
     state.modal = null;
     state.lastActionMessage = "";
     state.loaded = false;
@@ -922,7 +950,8 @@
         estop: "/hub/v1/estop",
         takeover: "/hub/v1/takeover",
         receipts: "/hub/v1/receipts?limit=150",
-        registry: "/hub/v1/registry"
+        registry: "/hub/v1/registry",
+        bridgeOverview: "/hub/v1/bridge-admin/overview"
       };
       const keys = Object.keys(paths);
       const results = await Promise.allSettled(keys.map((k) => api(paths[k])));
@@ -953,6 +982,19 @@
         else if (key === "receipts") state.receipts = data.receipts || [];
         else if (key === "registry") {
           state.registry = { touchpoints: data.touchpoints || [], touchpoint_access: data.touchpoint_access || null };
+        } else if (key === "bridgeOverview") {
+          state.bridgeAdmin = {
+            enabled: data.enabled !== false,
+            identity: data.identity || null,
+            peers: Array.isArray(data.peers) ? data.peers : [],
+            invitations: Array.isArray(data.invitations) ? data.invitations : [],
+            requests: Array.isArray(data.requests) ? data.requests : [],
+            joins: Array.isArray(data.joins) ? data.joins : [],
+            connected_peers: data.connected_peers || 0,
+            quarantined_peers: data.quarantined_peers || [],
+            can_ops: Boolean(data.can_ops),
+            can_approve: Boolean(data.can_approve)
+          };
         }
       }
       if (!state.selectedReceiptId && state.receipts.length > 0) state.selectedReceiptId = state.receipts[0].receipt_id;
@@ -1078,6 +1120,19 @@
         tone: "warn"
       });
     }
+    for (const r of (state.bridgeAdmin && state.bridgeAdmin.requests) || []) {
+      if (!r || r.status !== "pending") continue;
+      items.push({
+        key: "bridgejoin:" + r.request_id,
+        type: "bridge_join",
+        bridgeJoin: r,
+        taskId: "",
+        title: "建桥申请 · " + (r.origin_core_id || r.origin_bridge_id || "对端星核"),
+        sub: [r.origin_endpoint || "—", "范围 " + ((r.allowed_depts || []).join("、") || "—") + " · " + (r.max_sensitivity || "—")].join(" · "),
+        meta: "建桥申请",
+        tone: "info"
+      });
+    }
     return items;
   }
 
@@ -1129,15 +1184,75 @@
   function bridgePeerStateText(p) {
     if (!p) return "—";
     if (p.quarantined) return "已隔离";
+    if (p.enabled === false) return "已禁用";
     if (p.connected) return "已连接";
-    return "离线";
+    return "已断开";
   }
 
   function bridgeStateTone(p) {
     if (!p) return "warn";
     if (p.quarantined) return "danger";
+    if (p.enabled === false) return "outline";
     if (p.connected) return "ok";
     return "warn";
+  }
+
+  function bridgeAdminData() {
+    return state.bridgeAdmin || {};
+  }
+
+  function bridgeIdentityView() {
+    const ba = bridgeAdminData();
+    if (ba.identity && ba.identity.fingerprint) return ba.identity;
+    const info = bridgeInfo();
+    if (info && info.identity) return info.identity;
+    return null;
+  }
+
+  function bridgePeersAdmin() {
+    const ba = bridgeAdminData();
+    if (Array.isArray(ba.peers) && (ba.peers.length || ba.enabled)) return ba.peers;
+    return bridgePeers();
+  }
+
+  function bridgeCatalogText(p) {
+    const cat = p && p.catalog;
+    if (!cat || !Array.isArray(cat.skills) || !cat.skills.length) return "—";
+    return cat.skills.slice(0, 4).map((s) => (s.skill_id || "skill") + "@" + (s.version || "?")).join("、");
+  }
+
+  function bridgeOriginText(origin) {
+    if (origin === "invite") return "邀请建桥";
+    if (origin === "manual") return "手动 Pin";
+    if (origin === "config") return "配置文件";
+    return origin || "—";
+  }
+
+  function bridgeJoinStatusText(s) {
+    if (s === "pending") return "等待对端审批";
+    if (s === "approved") return "已批准并建桥";
+    if (s === "rejected") return "已拒绝";
+    return s || "—";
+  }
+
+  function bridgeJoinStatusTone(s) {
+    if (s === "approved") return "ok";
+    if (s === "rejected") return "danger";
+    return "warn";
+  }
+
+  function bridgeInviteStatusText(s) {
+    if (s === "issued") return "待使用";
+    if (s === "pending") return "建桥请求待审批";
+    if (s === "used") return "已使用";
+    if (s === "rejected") return "已拒绝（失效）";
+    if (s === "expired") return "已过期";
+    if (s === "revoked") return "已撤销";
+    return s || "—";
+  }
+
+  function splitDepts(v) {
+    return String(v || "").split(/[,，\s]+/).map((x) => x.trim()).filter(Boolean);
   }
 
   function tpStatus(v) {
@@ -1797,7 +1912,7 @@
       e("div", { class: "mn-title" }, "未配置"),
       e("div", { class: "mn-line" }, "bridge.enabled=false")
     )] : (bridgePeerList.length ? bridgePeerList.map((p) => e("button", {
-      type: "button", class: "map-node sat", dataset: { mapNode: "bridge:" + (p.peer_id || "") }, onClick: () => go("manage", "ops-config"),
+      type: "button", class: "map-node sat", dataset: { mapNode: "bridge:" + (p.peer_id || "") }, onClick: () => go("manage", "bridge"),
       title: "星桥 " + (p.core_id || p.peer_id) + " · " + bridgePeerStateText(p)
     },
       e("div", { class: "mn-k" }, "星桥", e("span", { class: "map-chip" }, "对端"), e("span", { class: "map-chip " + bridgeStateTone(p) }, bridgePeerStateText(p))),
@@ -1805,7 +1920,7 @@
       e("div", { class: "mn-val" }, p.inbox_count || 0, e("small", null, "过桥事件")),
       e("div", { class: "mn-line" }, "委托 出 " + (p.delegations_out || 0) + " · 入 " + (p.delegations_in || 0)),
       e("div", { class: "mn-line" }, p.last_error ? "最近错误 " + shortText(p.last_error, 28) : "敏感度 " + (p.max_sensitivity || "—") + " · 部门 " + ((p.allowed_depts || []).join("、") || "—"))
-    )) : [e("button", { type: "button", class: "map-node sat", dataset: { mapNode: "bridge:local" }, onClick: () => go("manage", "ops-config"), title: "星桥本核" },
+    )) : [e("button", { type: "button", class: "map-node sat", dataset: { mapNode: "bridge:local" }, onClick: () => go("manage", "bridge"), title: "星桥本核" },
       e("div", { class: "mn-k" }, "星桥", e("span", { class: "map-chip warn" }, "未配置对端")),
       e("div", { class: "mn-title" }, bridge.bridge_id || "—"),
       e("div", { class: "mn-line" }, "本核桥身份 · 等待 peers 配置")
@@ -1936,7 +2051,84 @@
     return e("div", { class: "todo-layout" }, queuePanel, renderBrief(selected));
   }
 
+  function renderBridgeJoinBrief(item) {
+    const r = item.bridgeJoin || {};
+    const rid = r.request_id || "";
+    const busy = Boolean(state.bridgeUi.joinBusy[rid]);
+    const reason = state.bridgeUi.joinReason[rid] || "";
+    const err = state.bridgeUi.joinError[rid] || "";
+    const depts = (r.allowed_depts || []).join("、") || "—";
+    const head = e("div", { class: "card brief-head-card" },
+      e("div", { class: "brief-head" },
+        e("div", null,
+          e("div", { class: "brief-title" }, "建桥申请 · " + (r.origin_core_id || "对端星核")),
+          e("div", { class: "brief-sub" }, "发起核 " + (r.origin_core_id || "—") + " · 桥 ID " + (r.origin_bridge_id || "—") + " · " + fmtWhen(r.created_at_ms))
+        ),
+        e("div", { class: "row wrap" },
+          chip("星桥", "outline", "sm"),
+          statusBadge("pending")
+        )
+      )
+    );
+    const reqCard = e("div", { class: "card brief-card" },
+      e("div", { class: "section-k" }, "发起核与请求范围"),
+      e("div", { class: "kv-grid" },
+        kv("发起核", r.origin_core_id || "—"),
+        kv("对端桥 ID", r.origin_bridge_id || "—"),
+        kv("对端星门 URL", r.origin_endpoint || "—", true),
+        kv("对端桥公钥指纹", r.origin_fingerprint || "—", true),
+        kv("允许部门", depts),
+        kv("敏感度上限", r.max_sensitivity || "—"),
+        kv("备注", r.note || "—"),
+        kv("申请人", r.requester || "—")
+      ),
+      e("div", { class: "note mt8" }, "请与对端管理员带外核对公钥指纹后再决定；批准后双方自动落配置并自动互 pin，拒绝后邀请码失效。")
+    );
+    const actionChildren = [];
+    if (readOnly()) {
+      actionChildren.push(e("div", { class: "note" }, "只读视图：不可决定。"));
+    } else if (!canApprover()) {
+      actionChildren.push(e("div", { class: "note" }, "仅审批人可批准或拒绝建桥申请（服务端将 403）。"));
+    } else {
+      const rejectBtn = actionButton("拒绝建桥申请", "bridge-join-reject", { requestId: rid }, { cls: "danger", disabled: busy || !reason.trim(), sm: true });
+      actionChildren.push(e("div", { class: "field" },
+        e("label", { class: "field-label-sm", for: "bridge-join-comment" }, "审批意见 / 拒绝理由（拒绝必填）"),
+        e("input", {
+          id: "bridge-join-comment", class: "input wide", type: "text", placeholder: "填写批准说明或拒绝理由",
+          value: reason,
+          onInput: (ev) => {
+            state.bridgeUi.joinReason[rid] = ev.target.value;
+            rejectBtn.disabled = busy || !ev.target.value.trim();
+          }
+        })
+      ));
+      actionChildren.push(e("div", { class: "row wrap" },
+        actionButton("批准并自动双向建桥", "bridge-join-approve", { requestId: rid }, { cls: "primary", disabled: busy, sm: true }),
+        rejectBtn
+      ));
+      if (err) actionChildren.push(e("div", { class: "alert error" }, err));
+    }
+    const actionCard = e("div", { class: "card brief-card" },
+      e("div", { class: "section-k" }, "处理"),
+      e("div", { class: "stack" }, actionChildren)
+    );
+    const impactCard = e("div", { class: "card brief-card" },
+      e("div", { class: "section-k" }, "影响"),
+      e("div", { class: "stack-sm" },
+        e("div", { class: "meta-line" }, "批准：写入对端配置（pin 该公钥、允许部门与敏感度上限），立即热加载并尝试互连。"),
+        e("div", { class: "meta-line" }, "拒绝：不建立任何信任，邀请码失效。"),
+        e("div", { class: "meta-line" }, "该动作属管理配置审批，不走任务审批队列。")
+      )
+    );
+    const techBox = idBox("技术标识", [["request_id", rid], ["invite_id", r.invite_id || ""], ["审批人", state.identity ? state.identity.subject : ""]]);
+    return e("div", { class: "stack" },
+      head,
+      e("div", { class: "brief-grid" }, reqCard, impactCard, actionCard, techBox ? e("div", { class: "card brief-card span2 tech-card" }, techBox) : null)
+    );
+  }
+
   function renderBrief(item) {
+    if (item.type === "bridge_join") return renderBridgeJoinBrief(item);
     const task = item.taskId ? taskById(item.taskId) : null;
     const isApproval = item.type === "approval";
     const approval = item.approval || null;
@@ -3323,6 +3515,7 @@
       case "roles": return renderRolesPage(m);
       case "assets": return renderAssetsPage(m);
       case "ops-config": return renderOpsConfigPage(m);
+      case "bridge": return renderBridgePage(m);
       default: return e("div", null, viewHead("管理与配置", "", []));
     }
   }
@@ -3669,9 +3862,8 @@
         e("span", { class: "tiny" }, sitText)
       ];
     });
-    const bridgeCard = card("星桥连接（" + bList.length + "）", chip(bInfo ? (bInfo.bridge_id || "星桥") : "未启用", "outline", "sm"),
-      e("div", { class: "note mb8" }, bInfo ? ("星桥身份 " + (bInfo.bridge_id || "—") + " · 本核 " + (bInfo.core_id || "—") + " · 已连接 " + (bInfo.connected_peers || 0) + "/" + bList.length + " · 隔离 " + ((bInfo.quarantined_peers || []).length)) : "本核未启用星桥。"),
-      simpleTable(["对端核心", "状态", "最近心跳", "过桥事件", "委托 出/入", "阻断 / 重复", "只读态势摘要"], bridgeRows, bInfo ? "未配置对端（仅本核星桥身份在线）" : "未启用", { compact: true })
+    const bridgeCard = card("星桥", routeButton("前往星桥管理 →", "manage", "bridge", { sm: true }),
+      e("div", { class: "note" }, bInfo ? ("星桥身份 " + (bInfo.bridge_id || "—") + " · 已连接 " + (bInfo.connected_peers || 0) + "/" + bList.length + " · 隔离 " + ((bInfo.quarantined_peers || []).length) + "。建桥、编辑范围、隔离与删除请前往「星桥」页。") : "本核未启用星桥。")
     );
     const main = [
       e("div", { class: "facts" }, ...facts),
@@ -3693,6 +3885,408 @@
       bridgeCard
     ];
     return e("div", null, manageHeader(m), manageLayout(main, [gateSideCard("ops-config")]));
+  }
+
+  function bridgeSideCard() {
+    return card("建桥流程与治理口径", chip("邀请-审批", "outline", "sm"),
+      e("div", { class: "gate-steps" },
+        [["1", "对端生成邀请码", "被邀请核管理员在其星桥页生成一次性邀请码，带外交给发起核"],
+         ["2", "发起核填写并请求", "对端星门 URL + 邀请码 + 允许部门/敏感度 + 本端身份指纹"],
+         ["3", "对端审批人审批", "建桥申请出现在待我处理/决策简报，核对指纹后批准或拒绝"],
+         ["4", "自动双向落配置", "批准即双方自动 pin、持久化并热加载互连；拒绝则邀请码失效"]].map(([n, t, d]) => e("div", { class: "gate-step" }, e("span", { class: "gate-num" }, n), e("div", null, e("b", null, t), d)))
+      ),
+      e("div", { class: "note mt8" }, "添加/修改/删除桥对端属管理配置动作：ops 角色 + 强确认 + 全审计，不走任务审批；建桥申请由对端审批人审批。隔离/解除沿用既有桥隔离能力与审计。"),
+      e("div", { class: "note mt6" }, "手动互 pin 保留为高级选项，仅作备用；默认走邀请-审批。")
+    );
+  }
+
+  function renderBridgePage(m) {
+    const ba = bridgeAdminData();
+    const idn = bridgeIdentityView();
+    const peers = bridgePeersAdmin();
+    const requests = ba.requests || [];
+    const pendingReqs = requests.filter((r) => r.status === "pending");
+    const invitations = ba.invitations || [];
+    const joins = ba.joins || [];
+    const connected = Number(ba.connected_peers !== undefined ? ba.connected_peers : peers.filter((p) => p.connected).length);
+    const opsOk = canOps();
+    const facts = [
+      fact("本端星桥身份", idn ? (idn.bridge_id || "—") : ((bridgeInfo() || {}).bridge_id || "—"), idn ? ("本核 " + (idn.core_id || "—")) : "未启用"),
+      fact("星桥对端", peers.length, "已连接 " + connected),
+      fact("待审批建桥申请", pendingReqs.length, "待我处理中可见"),
+      fact("待使用邀请码", invitations.filter((i) => i.status === "issued" || i.status === "pending").length, "一次性 · 带外传递")
+    ];
+    const actionsRow = e("div", { class: "row wrap mb8" },
+      opsOk ? actionButton("生成邀请码", "bridge-invite-open", null, { cls: "primary", sm: true }) : null,
+      opsOk ? actionButton("邀请建桥", "bridge-join-open", null, { cls: "primary", sm: true }) : null,
+      opsOk ? actionButton("手动互 pin 添加（高级）", "bridge-manual-open", null, { sm: true }) : null,
+      !opsOk && !readOnly() ? e("span", { class: "tiny muted" }, "仅 ops 角色可生成邀请码、发起建桥或修改配置（服务端 403）") : null,
+      readOnly() ? e("span", { class: "tiny muted" }, "只读视图：仅查看。") : null
+    );
+    const identityCard = card("本端桥身份",
+      chip(idn ? "私钥不出域 · 文件 0600" : "未启用", "outline", "sm"),
+      idn ? e("div", { class: "stack-sm" },
+        e("div", { class: "kv-grid" },
+          kv("桥 ID", idn.bridge_id || "—"),
+          kv("所属星核", idn.core_id || "—"),
+          kv("公钥（base64）", idn.public_key || "—", true)
+        ),
+        e("div", { class: "field" },
+          e("label", { class: "field-label-sm" }, "本端公钥指纹（与对端管理员带外核对）"),
+          e("div", { class: "row wrap" },
+            e("code", { class: "mono", id: "bridge-own-fp", style: "font-size:15px;font-weight:700" }, idn.fingerprint || "—"),
+            actionButton("复制指纹", "bridge-copy-fp", { fp: idn.fingerprint || "" }, { sm: true }),
+            actionButton("复制公钥", "bridge-copy-fp", { fp: idn.public_key || "" }, { sm: true })
+          )
+        ),
+        e("div", { class: "note" }, "私钥只保存在本核密钥文件（0600），不进入页面、审计与日志；对外只展示公钥与指纹。")
+      ) : e("div", { class: "empty" }, "本核未启用星桥")
+    );
+
+    const peerRows = peers.map((p) => {
+      const pid = p.peer_id || "";
+      const statsText = "收 " + String(p.inbox_count || 0) + " / 送 " + String(p.events_acked || 0);
+      const delegText = "出 " + String(p.delegations_out || 0) + " / 入 " + String(p.delegations_in || 0);
+      const blockText = "敏感度 " + String(p.events_blocked_sensitivity || 0) + " · 部门 " + String(p.events_blocked_dept || 0) + " · 重复 " + String(p.inbox_duplicates || 0);
+      const ops = [];
+      if (opsOk) {
+        ops.push(actionButton("编辑", "bridge-edit-open", { peerId: pid }, { sm: true }));
+        if (p.quarantined) ops.push(actionButton("解除隔离", "bridge-quarantine-open", { peerId: pid, mode: "unquarantine" }, { sm: true }));
+        else ops.push(actionButton("隔离", "bridge-quarantine-open", { peerId: pid, mode: "quarantine" }, { cls: "danger", sm: true }));
+        if (p.enabled === false) ops.push(actionButton("启用", "bridge-toggle-open", { peerId: pid, enable: "1" }, { sm: true }));
+        else ops.push(actionButton("禁用", "bridge-toggle-open", { peerId: pid, enable: "0" }, { sm: true }));
+        ops.push(actionButton("删除", "bridge-delete-open", { peerId: pid }, { cls: "danger", sm: true }));
+      }
+      return [
+        e("div", null, e("div", { class: "mono tiny" }, pid), e("div", { class: "tiny muted" }, "核心 " + (p.core_id || "—") + " · " + bridgeOriginText(p.origin))),
+        e("div", { class: "row wrap" }, chip(bridgePeerStateText(p), bridgeStateTone(p), "sm"), p.last_error ? e("span", { class: "tiny muted" }, shortText(p.last_error, 24)) : null),
+        e("div", null, e("div", { class: "tiny break" }, p.endpoint || "—"), e("div", { class: "tiny muted" }, "指纹 " + shortHash(p.public_key_fingerprint || "—"))),
+        e("div", null, e("div", { class: "tiny" }, "部门 " + ((p.allowed_depts || []).join("、") || "—") + " · " + (p.max_sensitivity || "—")), e("div", { class: "tiny muted" }, p.note ? "备注 " + shortText(p.note, 24) : "—")),
+        e("div", null, e("div", { class: "tiny break" }, bridgeCatalogText(p)), e("div", { class: "tiny muted" }, "最近心跳 " + (p.last_heartbeat_ms ? fmtClock(p.last_heartbeat_ms) : "—"))),
+        e("div", null, e("div", { class: "tiny" }, "事件 " + statsText), e("div", { class: "tiny muted" }, "委托 " + delegText + " · " + blockText)),
+        e("div", { class: "row wrap" }, ...ops)
+      ];
+    });
+    const peersCard = card("星桥对端（" + peers.length + "）", chip("热加载 · 不重启生效", "outline", "sm"),
+      e("div", { class: "note mb8" }, "状态：已连接 / 已断开 / 已隔离 / 已禁用；目录摘要来自最近一次 hello 交换。"),
+      simpleTable(["对端桥 ID", "状态", "对端星门/指纹", "范围与备注", "目录摘要/心跳", "过桥统计", "操作"], peerRows, ba.enabled ? "暂无对端：可通过「生成邀请码 + 邀请建桥」或高级手动互 pin 添加" : "本核未启用星桥", { compact: true })
+    );
+
+    const reqRows = pendingReqs.map((r) => [
+      e("div", null, e("div", { class: "mono tiny" }, r.origin_core_id || "—"), e("div", { class: "tiny muted" }, "桥 ID " + (r.origin_bridge_id || "—"))),
+      e("span", { class: "tiny break" }, r.origin_endpoint || "—"),
+      e("span", { class: "mono tiny" }, shortHash(r.origin_fingerprint || "—")),
+      e("span", { class: "tiny" }, ((r.allowed_depts || []).join("、") || "—") + " · " + (r.max_sensitivity || "—")),
+      e("span", { class: "tiny" }, r.note || "—"),
+      e("span", { class: "tiny mono nowrap" }, fmtWhen(r.created_at_ms)),
+      e("div", { class: "row wrap" }, routeButton("去决策简报", "todo", "bridgejoin:" + r.request_id, { sm: true }))
+    ]);
+    const reqCard = card("待审批建桥申请（" + pendingReqs.length + "）", chip("对端治理关口", "outline", "sm"),
+      e("div", { class: "note mb8" }, "建桥请求只创建待审批记录、不建立信任；审批人在「待我处理」核对发起核身份、URL、指纹与范围后批准或拒绝。"),
+      simpleTable(["发起核", "对端星门 URL", "公钥指纹", "请求范围", "备注", "时间", "处理"], reqRows, "暂无待审批建桥申请", { compact: true })
+    );
+
+    const joinRows = joins.map((j) => [
+      e("div", null, e("div", { class: "tiny break" }, j.endpoint || "—"), e("div", { class: "mono tiny muted" }, shortHash(j.request_id || "—"))),
+      e("div", { class: "row wrap" }, chip(bridgeJoinStatusText(j.status), bridgeJoinStatusTone(j.status), "sm"), j.peer_id ? e("span", { class: "mono tiny" }, j.peer_id + " → " + (j.core_id || "")) : null),
+      e("span", { class: "tiny break" }, j.reason || j.last_error || "—"),
+      e("span", { class: "tiny mono nowrap" }, fmtWhen(j.created_at_ms))
+    ]);
+    const inviteRows = invitations.map((i) => [
+      e("span", { class: "mono tiny" }, (i.invite_id || "—").slice(0, 16) + "…"),
+      e("span", null, chip(bridgeInviteStatusText(i.status), i.status === "used" ? "ok" : (i.status === "rejected" || i.status === "expired" ? "danger" : "outline"), "sm")),
+      e("span", { class: "tiny mono nowrap" }, i.expires_at_ms ? countdown(i.expires_at_ms) : "—"),
+      e("span", { class: "tiny" }, i.created_by || "—"),
+      e("span", { class: "tiny mono" }, i.peer_id || "—")
+    ]);
+    const main = [
+      e("div", { class: "facts" }, ...facts),
+      actionsRow,
+      identityCard,
+      peersCard,
+      reqCard,
+      card("邀请建桥进度（" + joins.length + "）", chip("发起核", "outline", "sm"),
+        simpleTable(["对端星门 URL / 请求", "状态", "原因 / 最近错误", "发起时间"], joinRows, "暂无建桥请求", { compact: true })
+      ),
+      card("邀请码（" + invitations.length + "）", chip("一次性 · 不显示原文", "outline", "sm"),
+        simpleTable(["邀请码 ID", "状态", "剩余有效期", "生成人", "对应对端"], inviteRows, "暂无邀请码", { compact: true })
+      )
+    ];
+    return e("div", null, manageHeader(m), manageLayout(main, [bridgeSideCard()]));
+  }
+
+  function renderBridgeModal() {
+    const m = state.modal || {};
+    const closeBtn = actionButton("×", "close-modal", null, { cls: "modal-close plain", title: "关闭" });
+    if (m.type === "bridge-invite") {
+      const u = state.bridgeUi;
+      const res = u.inviteResult;
+      const body = res ? e("div", { class: "stack" },
+        e("div", { class: "alert info" }, "邀请码已生成（仅显示一次）。请通过可信带外渠道交给发起核管理员；对端凭此码发起建桥请求后进入本核审批队列。"),
+        e("div", { class: "field" },
+          e("label", { class: "field-label-sm", for: "bridge-invite-code" }, "一次性邀请码（整段复制）"),
+          e("textarea", { id: "bridge-invite-code", class: "input wide mono", rows: 4, readonly: "readonly", value: res.code || "" })
+        ),
+        e("div", { class: "row wrap" },
+          actionButton("复制邀请码", "bridge-copy-fp", { fp: res.code || "", target: "bridge-invite-code" }, { cls: "primary", sm: true }),
+          e("span", { class: "tiny muted" }, "有效期至 " + fmtWhen(res.expires_at_ms) + "（", countdown(res.expires_at_ms), "）")
+        ),
+        e("div", { class: "note" }, "对端星门 URL 由发起核填写；邀请码绑定本核星门证书指纹，对端提交时据此校验本核身份。")
+      ) : e("div", { class: "stack" },
+        e("div", { class: "note" }, "生成一次性邀请码，默认有效期 24 小时，仅可使用一次。带外交给发起核管理员，保证建桥请求是本核知情同意的。"),
+        e("label", { class: "ack-line" },
+          e("input", { id: "bridge-invite-ack", type: "checkbox", checked: u.inviteAck, onChange: (ev) => { u.inviteAck = ev.target.checked; renderModal(); } }),
+          e("span", null, "我确认生成一次性邀请码（管理配置动作，写审计）")
+        ),
+        u.error ? e("div", { class: "alert error" }, u.error) : null
+      );
+      return e("div", { class: "modal-backdrop", dataset: { action: "backdrop" } },
+        e("div", { class: "modal card-modal", role: "dialog", "aria-modal": "true", "aria-label": "生成一次性邀请码" },
+          e("div", { class: "modal-head" },
+            e("div", { class: "modal-head-left" },
+              e("div", { class: "estop-emblem plain" }, "码"),
+              e("div", null, e("h2", { class: "modal-title plain" }, "生成一次性邀请码"), e("div", { class: "modal-sub plain" }, "被邀请核生成 → 带外交给发起核 → 发起核发起建桥请求 → 本核审批人审批"))
+            ),
+            closeBtn
+          ),
+          e("div", { class: "modal-body" }, body),
+          e("div", { class: "modal-foot" },
+            actionButton("关闭", "close-modal", null, { sm: true }),
+            res ? null : actionButton("生成邀请码", "bridge-invite-create", null, { id: "bridge-invite-create-btn", cls: "primary", sm: true, disabled: !u.inviteAck || Boolean(u.busy) })
+          )
+        )
+      );
+    }
+    if (m.type === "bridge-join") {
+      const u = state.bridgeUi;
+      const f = u.join;
+      const idn = bridgeIdentityView();
+      const sensSel = e("select", { id: "bridge-join-sens", class: "select", onChange: (ev) => { f.sens = ev.target.value; } },
+        ["S0", "S1", "S2", "S3"].map((v) => { const o = e("option", { value: v }, v); if (f.sens === v) o.selected = true; return o; }));
+      return e("div", { class: "modal-backdrop", dataset: { action: "backdrop" } },
+        e("div", { class: "modal card-modal", role: "dialog", "aria-modal": "true", "aria-label": "添加星桥 · 邀请建桥" },
+          e("div", { class: "modal-head" },
+            e("div", { class: "modal-head-left" },
+              e("div", { class: "estop-emblem plain" }, "桥"),
+              e("div", null, e("h2", { class: "modal-title plain" }, "添加星桥 · 邀请-审批建桥"), e("div", { class: "modal-sub plain" }, "填对端星门 URL 与一次性邀请码；对端审批通过后自动双向落配置并互 pin"))
+            ),
+            closeBtn
+          ),
+          e("div", { class: "modal-body" },
+            e("div", { class: "gate-steps" },
+              [["1", "本端桥身份", "既有身份 · 私钥不出域（0600）"], ["2", "填写对端与邀请码", "URL + 邀请码 + 允许部门/敏感度"], ["3", "提交并由对端审批", "批准前不建立任何信任"]].map(([n, t, d]) => e("div", { class: "gate-step" }, e("span", { class: "gate-num" }, n), e("div", null, e("b", null, t), d)))
+            ),
+            e("div", { class: "card-sub mt8" }, "本端桥身份（展示既有；与对端带外核对指纹）"),
+            e("div", { class: "kv-grid" },
+              kv("桥 ID", idn ? idn.bridge_id : "—"),
+              kv("本端公钥指纹", idn ? idn.fingerprint : "本核未启用星桥", true)
+            ),
+            e("div", { class: "form-row mt8" },
+              e("div", { class: "field" },
+                e("label", { class: "field-label-sm", for: "bridge-join-endpoint" }, "对端星门 URL（例：https://192.168.5.230:7546）"),
+                e("input", { id: "bridge-join-endpoint", class: "input wide", type: "text", placeholder: "https://…", value: f.endpoint, onInput: (ev) => { f.endpoint = ev.target.value; } })
+              )
+            ),
+            e("div", { class: "field" },
+              e("label", { class: "field-label-sm", for: "bridge-join-code" }, "一次性邀请码（由对端管理员带外交给你）"),
+              e("textarea", { id: "bridge-join-code", class: "input wide mono", rows: 3, placeholder: "sbinv1.…", value: f.code, onInput: (ev) => { f.code = ev.target.value; } })
+            ),
+            e("div", { class: "form-row" },
+              e("div", { class: "field" }, e("label", { class: "field-label-sm", for: "bridge-join-depts" }, "允许部门（逗号分隔）"), e("input", { id: "bridge-join-depts", class: "input", type: "text", value: f.depts, onInput: (ev) => { f.depts = ev.target.value; } })),
+              e("div", { class: "field" }, e("label", { class: "field-label-sm", for: "bridge-join-sens" }, "过桥敏感度上限"), sensSel),
+              e("div", { class: "field" }, e("label", { class: "field-label-sm", for: "bridge-join-note" }, "备注（可选）"), e("input", { id: "bridge-join-note", class: "input", type: "text", value: f.note, onInput: (ev) => { f.note = ev.target.value; } }))
+            ),
+            e("label", { class: "ack-line" },
+              e("input", { id: "bridge-join-confirm", type: "checkbox", checked: f.confirm, onChange: (ev) => { f.confirm = ev.target.checked; } }),
+              e("span", null, "我已核对对端 URL 与邀请码，确认以 ops 身份提交建桥请求（写审计；对端审批通过后自动配置）")
+            ),
+            u.error ? e("div", { class: "alert error" }, u.error) : null
+          ),
+          e("div", { class: "modal-foot" },
+            actionButton("取消", "close-modal", null, { sm: true }),
+            actionButton("提交建桥请求", "bridge-join-submit", null, { id: "bridge-join-submit-btn", cls: "primary", sm: true, disabled: Boolean(u.busy) })
+          )
+        )
+      );
+    }
+    if (m.type === "bridge-manual") {
+      const u = state.bridgeUi;
+      const f = u.manual;
+      const sensSel = e("select", { id: "bridge-manual-sens", class: "select", onChange: (ev) => { f.sens = ev.target.value; } },
+        ["S0", "S1", "S2", "S3"].map((v) => { const o = e("option", { value: v }, v); if (f.sens === v) o.selected = true; return o; }));
+      return e("div", { class: "modal-backdrop", dataset: { action: "backdrop" } },
+        e("div", { class: "modal card-modal", role: "dialog", "aria-modal": "true", "aria-label": "手动互 pin 添加星桥" },
+          e("div", { class: "modal-head" },
+            e("div", { class: "modal-head-left" },
+              e("div", { class: "estop-emblem plain" }, "Pin"),
+              e("div", null, e("h2", { class: "modal-title plain" }, "手动互 pin 添加（高级）"), e("div", { class: "modal-sub plain" }, "两边各自添加并带外核对公钥指纹；单边配置不成立"))
+            ),
+            closeBtn
+          ),
+          e("div", { class: "modal-body" },
+            e("div", { class: "note" }, "粘贴对端星桥页展示的桥 ID、核心 ID、星门 URL 与公钥（base64）；下方实时计算指纹，请与对端控制台显示的指纹逐字核对。"),
+            e("div", { class: "form-row" },
+              e("div", { class: "field" }, e("label", { class: "field-label-sm", for: "bridge-manual-peer" }, "对端桥 ID（peer_id）"), e("input", { id: "bridge-manual-peer", class: "input", type: "text", value: f.peerId, onInput: (ev) => { f.peerId = ev.target.value; } })),
+              e("div", { class: "field" }, e("label", { class: "field-label-sm", for: "bridge-manual-core" }, "对端核心 ID"), e("input", { id: "bridge-manual-core", class: "input", type: "text", value: f.coreId, onInput: (ev) => { f.coreId = ev.target.value; } }))
+            ),
+            e("div", { class: "field" }, e("label", { class: "field-label-sm", for: "bridge-manual-endpoint" }, "对端星门 URL"), e("input", { id: "bridge-manual-endpoint", class: "input wide", type: "text", placeholder: "https://…", value: f.endpoint, onInput: (ev) => { f.endpoint = ev.target.value; } })),
+            e("div", { class: "field" },
+              e("label", { class: "field-label-sm", for: "bridge-manual-pubkey" }, "对端桥公钥（base64 ed25519）"),
+              e("input", { id: "bridge-manual-pubkey", class: "input wide mono", type: "text", value: f.pubkey, onInput: (ev) => { f.pubkey = ev.target.value; updateManualFingerprint(ev.target.value); } }),
+              e("div", { class: "tiny muted mt6" }, "计算指纹：", e("code", { id: "bridge-manual-fp", class: "mono" }, f.fp || "（粘贴公钥后显示）"))
+            ),
+            e("div", { class: "form-row" },
+              e("div", { class: "field" }, e("label", { class: "field-label-sm", for: "bridge-manual-depts" }, "允许部门（逗号分隔）"), e("input", { id: "bridge-manual-depts", class: "input", type: "text", value: f.depts, onInput: (ev) => { f.depts = ev.target.value; } })),
+              e("div", { class: "field" }, e("label", { class: "field-label-sm", for: "bridge-manual-sens" }, "过桥敏感度上限"), sensSel),
+              e("div", { class: "field" }, e("label", { class: "field-label-sm", for: "bridge-manual-note" }, "备注（可选）"), e("input", { id: "bridge-manual-note", class: "input", type: "text", value: f.note, onInput: (ev) => { f.note = ev.target.value; } }))
+            ),
+            e("label", { class: "ack-line" },
+              e("input", { id: "bridge-manual-enabled", type: "checkbox", checked: f.enabled, onChange: (ev) => { f.enabled = ev.target.checked; } }),
+              e("span", null, "添加后立即启用连接")
+            ),
+            e("label", { class: "ack-line" },
+              e("input", { id: "bridge-manual-confirm", type: "checkbox", checked: f.confirm, onChange: (ev) => { f.confirm = ev.target.checked; } }),
+              e("span", null, "我已与对端管理员带外核对公钥指纹，确认添加（管理配置动作，写审计）")
+            ),
+            u.error ? e("div", { class: "alert error" }, u.error) : null
+          ),
+          e("div", { class: "modal-foot" },
+            actionButton("取消", "close-modal", null, { sm: true }),
+            actionButton("提交并添加", "bridge-manual-submit", null, { id: "bridge-manual-submit-btn", cls: "primary", sm: true, disabled: Boolean(u.busy) })
+          )
+        )
+      );
+    }
+    if (m.type === "bridge-edit") {
+      const u = state.bridgeUi;
+      const f = u.edit;
+      const sensSel = e("select", { id: "bridge-edit-sens", class: "select", onChange: (ev) => { f.sens = ev.target.value; } },
+        ["S0", "S1", "S2", "S3"].map((v) => { const o = e("option", { value: v }, v); if (f.sens === v) o.selected = true; return o; }));
+      return e("div", { class: "modal-backdrop", dataset: { action: "backdrop" } },
+        e("div", { class: "modal card-modal", role: "dialog", "aria-modal": "true", "aria-label": "编辑星桥对端" },
+          e("div", { class: "modal-head" },
+            e("div", { class: "modal-head-left" },
+              e("div", { class: "estop-emblem plain" }, "编"),
+              e("div", null, e("h2", { class: "modal-title plain" }, "编辑对端 · " + (f.peerId || "")), e("div", { class: "modal-sub plain" }, "修改允许部门、敏感度上限、备注或启停；写审计并热加载生效"))
+            ),
+            closeBtn
+          ),
+          e("div", { class: "modal-body" },
+            e("div", { class: "form-row" },
+              e("div", { class: "field" }, e("label", { class: "field-label-sm", for: "bridge-edit-depts" }, "允许部门（逗号分隔）"), e("input", { id: "bridge-edit-depts", class: "input wide", type: "text", value: f.depts, onInput: (ev) => { f.depts = ev.target.value; } })),
+              e("div", { class: "field" }, e("label", { class: "field-label-sm", for: "bridge-edit-sens" }, "过桥敏感度上限"), sensSel)
+            ),
+            e("div", { class: "field" }, e("label", { class: "field-label-sm", for: "bridge-edit-note" }, "备注"), e("input", { id: "bridge-edit-note", class: "input wide", type: "text", value: f.note, onInput: (ev) => { f.note = ev.target.value; } })),
+            e("label", { class: "ack-line" },
+              e("input", { id: "bridge-edit-enabled", type: "checkbox", checked: f.enabled, onChange: (ev) => { f.enabled = ev.target.checked; } }),
+              e("span", null, "启用该对端连接")
+            ),
+            e("label", { class: "ack-line" },
+              e("input", { id: "bridge-edit-confirm", type: "checkbox", checked: f.confirm, onChange: (ev) => { f.confirm = ev.target.checked; } }),
+              e("span", null, "我确认修改该桥对端配置（管理配置动作，写审计）")
+            ),
+            u.error ? e("div", { class: "alert error" }, u.error) : null
+          ),
+          e("div", { class: "modal-foot" },
+            actionButton("取消", "close-modal", null, { sm: true }),
+            actionButton("保存修改", "bridge-edit-submit", null, { id: "bridge-edit-submit-btn", cls: "primary", sm: true, disabled: Boolean(u.busy) })
+          )
+        )
+      );
+    }
+    if (m.type === "bridge-toggle") {
+      const u = state.bridgeUi;
+      const f = u.toggle;
+      return e("div", { class: "modal-backdrop", dataset: { action: "backdrop" } },
+        e("div", { class: "modal card-modal", role: "dialog", "aria-modal": "true", "aria-label": "启停星桥对端" },
+          e("div", { class: "modal-head" },
+            e("div", { class: "modal-head-left" },
+              e("div", { class: "estop-emblem plain" }, "启"),
+              e("div", null, e("h2", { class: "modal-title plain" }, (f.enabled ? "启用" : "禁用") + "对端 · " + (f.peerId || "")), e("div", { class: "modal-sub plain" }, f.enabled ? "启用后热加载立即尝试握手" : "禁用后停止该对端心跳/过桥/委托，不删除配置"))
+            ),
+            closeBtn
+          ),
+          e("div", { class: "modal-body" },
+            e("label", { class: "ack-line" },
+              e("input", { id: "bridge-toggle-confirm", type: "checkbox", checked: f.confirm, onChange: (ev) => { f.confirm = ev.target.checked; renderModal(); } }),
+              e("span", null, "我确认" + (f.enabled ? "启用" : "禁用") + "该星桥对端（管理配置动作，写审计）")
+            ),
+            u.error ? e("div", { class: "alert error" }, u.error) : null
+          ),
+          e("div", { class: "modal-foot" },
+            actionButton("取消", "close-modal", null, { sm: true }),
+            actionButton(f.enabled ? "确认启用" : "确认禁用", "bridge-toggle-submit", null, { id: "bridge-toggle-submit-btn", cls: f.enabled ? "primary" : "danger-solid", sm: true, disabled: !f.confirm || Boolean(u.busy) })
+          )
+        )
+      );
+    }
+    if (m.type === "bridge-quarantine") {
+      const u = state.bridgeUi;
+      const f = u.quarantine;
+      const q = f.mode === "quarantine";
+      return e("div", { class: "modal-backdrop", dataset: { action: "backdrop" } },
+        e("div", { class: "modal card-modal", role: "dialog", "aria-modal": "true", "aria-label": "隔离星桥对端" },
+          e("div", { class: "modal-head" },
+            e("div", { class: "modal-head-left" },
+              e("div", { class: "estop-emblem plain" }, "隔"),
+              e("div", null, e("h2", { class: "modal-title plain" }, (q ? "隔离" : "解除隔离") + "对端 · " + (f.peerId || "")), e("div", { class: "modal-sub plain" }, q ? "立即拒绝该对端一切入站请求，收敛在途任务与审批；写审计" : "解除持久化隔离标记，重新握手并续传"))
+            ),
+            closeBtn
+          ),
+          e("div", { class: "modal-body" },
+            e("div", { class: "field" },
+              e("label", { class: "field-label-sm", for: "bridge-quarantine-reason" }, q ? "隔离原因（必填）" : "解除原因（可选）"),
+              e("input", { id: "bridge-quarantine-reason", class: "input wide", type: "text", value: f.reason, onInput: (ev) => { f.reason = ev.target.value; } })
+            ),
+            e("label", { class: "ack-line" },
+              e("input", { id: "bridge-quarantine-confirm", type: "checkbox", checked: f.confirm, onChange: (ev) => { f.confirm = ev.target.checked; } }),
+              e("span", null, q ? "我确认隔离该对端（不撤回对端已执行的远端副作用）" : "我确认解除该对端的隔离")
+            ),
+            u.error ? e("div", { class: "alert error" }, u.error) : null
+          ),
+          e("div", { class: "modal-foot" },
+            actionButton("取消", "close-modal", null, { sm: true }),
+            actionButton(q ? "确认隔离" : "确认解除", "bridge-quarantine-submit", null, { id: "bridge-quarantine-submit-btn", cls: q ? "danger-solid" : "primary", sm: true, disabled: Boolean(u.busy) })
+          )
+        )
+      );
+    }
+    if (m.type === "bridge-delete") {
+      const u = state.bridgeUi;
+      const f = u.del;
+      const ok = (f.typed || "").trim() === f.peerId && f.peerId !== "";
+      return e("div", { class: "modal-backdrop", dataset: { action: "backdrop" } },
+        e("div", { class: "modal card-modal", role: "dialog", "aria-modal": "true", "aria-label": "删除星桥对端" },
+          e("div", { class: "modal-head" },
+            e("div", { class: "modal-head-left" },
+              e("div", { class: "estop-emblem plain" }, "删"),
+              e("div", null, e("h2", { class: "modal-title plain" }, "删除对端 · " + (f.peerId || "")), e("div", { class: "modal-sub plain" }, "删除该桥对端配置；立即断开并停止过桥，写审计。不撤回对端已执行动作"))
+            ),
+            closeBtn
+          ),
+          e("div", { class: "modal-body" },
+            e("div", { class: "alert warn" }, "此操作不可撤销（可重新通过邀请-审批或手动互 pin 重建）。请输入对端桥 ID 以强确认："),
+            e("div", { class: "field" },
+              e("label", { class: "field-label-sm", for: "bridge-delete-confirm" }, "输入 " + f.peerId),
+              e("input", {
+                id: "bridge-delete-confirm", class: "input wide mono", type: "text", value: f.typed, placeholder: f.peerId,
+                onInput: (ev) => {
+                  f.typed = ev.target.value;
+                  const b = $("bridge-delete-submit-btn");
+                  if (b) b.disabled = !((f.typed || "").trim() === f.peerId && f.peerId !== "") || Boolean(state.bridgeUi.busy);
+                }
+              })
+            ),
+            u.error ? e("div", { class: "alert error" }, u.error) : null
+          ),
+          e("div", { class: "modal-foot" },
+            actionButton("取消", "close-modal", null, { sm: true }),
+            actionButton("确认删除", "bridge-delete-submit", null, { id: "bridge-delete-submit-btn", cls: "danger-solid", sm: true, disabled: !ok || Boolean(u.busy) })
+          )
+        )
+      );
+    }
+    return null;
   }
 
   function renderCurrentView() {
@@ -3721,6 +4315,10 @@
     }
     if (state.modal.type === "gate") {
       appendChildren(root, renderGateModal());
+      return;
+    }
+    if (String(state.modal.type || "").startsWith("bridge-")) {
+      appendChildren(root, renderBridgeModal());
       return;
     }
     clearNode(root);
@@ -4351,6 +4949,286 @@
     renderModal();
   }
 
+  function bridgeApiError(err, fallback) {
+    if (err && err.status === 401) return "";
+    const msg = (err && err.data && (err.data.message || err.data.error)) || (err && err.message) || String(err);
+    if (err && err.status === 403) return "无权限（服务端 403）：" + msg;
+    return fallback + "：" + msg;
+  }
+
+  function openBridgeModal(type, init) {
+    if (readOnly()) { showToast("只读视图不可操作星桥配置", "error"); return; }
+    if (!canOps()) { showToast("仅 ops 角色可执行该星桥管理动作（服务端 403）", "error"); return; }
+    const u = state.bridgeUi;
+    u.error = "";
+    u.busy = false;
+    u.inviteResult = null;
+    u.inviteAck = false;
+    state.modal = Object.assign({ type: type }, init || {});
+    renderModal();
+  }
+
+  async function updateManualFingerprint(v) {
+    const f = state.bridgeUi.manual;
+    const raw = String(v || "").trim();
+    const el = $("bridge-manual-fp");
+    f.fp = "";
+    if (!raw) { if (el) el.textContent = "（粘贴公钥后显示）"; return; }
+    try {
+      const bin = atob(raw);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+      if (bytes.length !== 32) { f.fp = "（公钥应为 32 字节 ed25519）"; if (el) el.textContent = f.fp; return; }
+      const digest = await crypto.subtle.digest("SHA-256", bytes);
+      const arr = new Uint8Array(digest);
+      let b64 = "";
+      for (let i = 0; i < arr.length; i += 1) b64 += String.fromCharCode(arr[i]);
+      f.fp = "SHA256:" + btoa(b64).replace(/=+$/, "");
+    } catch (err) {
+      f.fp = "（公钥不是有效的 base64）";
+    }
+    if (el) el.textContent = f.fp;
+  }
+
+  function copyText(text, targetId) {
+    const value = String(text || "");
+    const fallback = () => {
+      if (targetId) {
+        const target = $(targetId);
+        if (target) {
+          target.focus();
+          target.select();
+          try { document.execCommand("copy"); showToast("已复制", "ok"); return; } catch (err) { void err; }
+        }
+      }
+      showToast("复制失败，请手动选择文本", "warn");
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(value).then(() => showToast("已复制", "ok")).catch(() => fallback());
+      return;
+    }
+    fallback();
+  }
+
+  async function bridgeInviteCreate() {
+    const u = state.bridgeUi;
+    if (!u.inviteAck || u.busy) return;
+    u.busy = true;
+    u.error = "";
+    renderModal();
+    try {
+      const res = await api("/hub/v1/bridge-admin/invitations", { method: "POST", body: { confirm: true } });
+      u.busy = false;
+      u.inviteResult = res;
+      showToast("邀请码已生成（仅显示一次）", "ok");
+      await refreshAll();
+      renderModal();
+    } catch (err) {
+      u.busy = false;
+      if (err.status === 401) return;
+      u.error = bridgeApiError(err, "生成邀请码失败");
+      renderModal();
+    }
+  }
+
+  async function bridgeJoinSubmit() {
+    const u = state.bridgeUi;
+    const f = u.join;
+    if (u.busy) return;
+    const endpoint = (f.endpoint || "").trim();
+    const code = (f.code || "").trim();
+    const depts = splitDepts(f.depts);
+    if (!endpoint) { u.error = "请填写对端星门 URL"; renderModal(); return; }
+    if (!code) { u.error = "请粘贴一次性邀请码"; renderModal(); return; }
+    if (!depts.length) { u.error = "请填写允许部门（至少一个）"; renderModal(); return; }
+    if (!f.confirm) { u.error = "请勾选强确认后再提交"; renderModal(); return; }
+    u.busy = true;
+    u.error = "";
+    renderModal();
+    try {
+      const res = await api("/hub/v1/bridge-admin/join", {
+        method: "POST",
+        body: { endpoint, invite_code: code, allowed_depts: depts, max_sensitivity: f.sens || "S1", note: (f.note || "").trim(), confirm: true }
+      });
+      u.busy = false;
+      state.modal = null;
+      u.join = { endpoint: "", code: "", depts: "it-ops", sens: "S1", note: "", confirm: false };
+      showToast("建桥请求已发出（" + (res.request_id || "") + "），等待对端审批人批准", "ok");
+      await refreshAll();
+      renderApp();
+    } catch (err) {
+      u.busy = false;
+      if (err.status === 401) return;
+      u.error = bridgeApiError(err, "发起建桥请求失败");
+      renderModal();
+    }
+  }
+
+  async function bridgeManualSubmit() {
+    const u = state.bridgeUi;
+    const f = u.manual;
+    if (u.busy) return;
+    const depts = splitDepts(f.depts);
+    if (!(f.peerId || "").trim() || !(f.coreId || "").trim()) { u.error = "请填写对端桥 ID 与核心 ID"; renderModal(); return; }
+    if (!(f.endpoint || "").trim()) { u.error = "请填写对端星门 URL"; renderModal(); return; }
+    if (!(f.pubkey || "").trim()) { u.error = "请粘贴对端桥公钥"; renderModal(); return; }
+    if (!depts.length) { u.error = "请填写允许部门"; renderModal(); return; }
+    if (!f.confirm) { u.error = "请勾选强确认（已带外核对指纹）"; renderModal(); return; }
+    u.busy = true;
+    u.error = "";
+    renderModal();
+    try {
+      await api("/hub/v1/bridge-admin/peers", {
+        method: "POST",
+        body: {
+          peer_id: (f.peerId || "").trim(), core_id: (f.coreId || "").trim(), endpoint: (f.endpoint || "").trim(),
+          public_key: (f.pubkey || "").trim(), allowed_depts: depts, max_sensitivity: f.sens || "S1",
+          note: (f.note || "").trim(), enabled: Boolean(f.enabled), confirm: true
+        }
+      });
+      u.busy = false;
+      state.modal = null;
+      u.manual = { peerId: "", coreId: "", endpoint: "", pubkey: "", depts: "it-ops", sens: "S1", note: "", enabled: true, confirm: false, fp: "" };
+      showToast("星桥对端已添加（热加载生效，写审计）", "ok");
+      await refreshAll();
+      renderApp();
+    } catch (err) {
+      u.busy = false;
+      if (err.status === 401) return;
+      u.error = bridgeApiError(err, "添加对端失败");
+      renderModal();
+    }
+  }
+
+  async function bridgeEditSubmit() {
+    const u = state.bridgeUi;
+    const f = u.edit;
+    if (u.busy) return;
+    const depts = splitDepts(f.depts);
+    if (!depts.length) { u.error = "请填写允许部门"; renderModal(); return; }
+    if (!f.confirm) { u.error = "请勾选强确认后再保存"; renderModal(); return; }
+    u.busy = true;
+    u.error = "";
+    renderModal();
+    try {
+      await api("/hub/v1/bridge-admin/peers/" + encodeURIComponent(f.peerId), {
+        method: "PATCH",
+        body: { allowed_depts: depts, max_sensitivity: f.sens || "S1", note: (f.note || "").trim(), enabled: Boolean(f.enabled), confirm: true }
+      });
+      u.busy = false;
+      state.modal = null;
+      showToast("对端配置已更新（热加载生效，写审计）", "ok");
+      await refreshAll();
+      renderApp();
+    } catch (err) {
+      u.busy = false;
+      if (err.status === 401) return;
+      u.error = bridgeApiError(err, "保存对端失败");
+      renderModal();
+    }
+  }
+
+  async function bridgeToggleSubmit() {
+    const u = state.bridgeUi;
+    const f = u.toggle;
+    if (u.busy || !f.confirm) return;
+    u.busy = true;
+    u.error = "";
+    renderModal();
+    try {
+      await api("/hub/v1/bridge-admin/peers/" + encodeURIComponent(f.peerId) + "/" + (f.enabled ? "enable" : "disable"), { method: "POST", body: { confirm: true } });
+      u.busy = false;
+      state.modal = null;
+      showToast(f.enabled ? "对端已启用（热加载）" : "对端已禁用（热加载）", "ok");
+      await refreshAll();
+      renderApp();
+    } catch (err) {
+      u.busy = false;
+      if (err.status === 401) return;
+      u.error = bridgeApiError(err, "启停对端失败");
+      renderModal();
+    }
+  }
+
+  async function bridgeQuarantineSubmit() {
+    const u = state.bridgeUi;
+    const f = u.quarantine;
+    if (u.busy) return;
+    const q = f.mode === "quarantine";
+    if (q && !(f.reason || "").trim()) { u.error = "隔离必须填写原因"; renderModal(); return; }
+    if (!f.confirm) { u.error = "请勾选确认"; renderModal(); return; }
+    u.busy = true;
+    u.error = "";
+    renderModal();
+    try {
+      await api("/hub/v1/bridge-admin/peers/" + encodeURIComponent(f.peerId) + (q ? "/quarantine" : "/unquarantine"), {
+        method: "POST", body: { reason: (f.reason || "").trim() || (q ? "operator_quarantine" : "operator_unquarantine") }
+      });
+      u.busy = false;
+      state.modal = null;
+      showToast(q ? "对端已隔离（在途任务/审批已收敛，写审计）" : "对端已解除隔离（重新握手）", "ok");
+      await refreshAll();
+      renderApp();
+    } catch (err) {
+      u.busy = false;
+      if (err.status === 401) return;
+      u.error = bridgeApiError(err, q ? "隔离对端失败" : "解除隔离失败");
+      renderModal();
+    }
+  }
+
+  async function bridgeDeleteSubmit() {
+    const u = state.bridgeUi;
+    const f = u.del;
+    if (u.busy) return;
+    if ((f.typed || "").trim() !== f.peerId || !f.peerId) { u.error = "请输入完整的对端桥 ID 以确认"; renderModal(); return; }
+    u.busy = true;
+    u.error = "";
+    renderModal();
+    try {
+      await api("/hub/v1/bridge-admin/peers/" + encodeURIComponent(f.peerId) + "?confirm=" + encodeURIComponent(f.typed.trim()), { method: "DELETE", body: { confirm: f.typed.trim(), reason: "console_delete" } });
+      u.busy = false;
+      state.modal = null;
+      showToast("星桥对端已删除（写审计）", "ok");
+      await refreshAll();
+      renderApp();
+    } catch (err) {
+      u.busy = false;
+      if (err.status === 401) return;
+      u.error = bridgeApiError(err, "删除对端失败");
+      renderModal();
+    }
+  }
+
+  async function bridgeDecideJoin(requestId, decision) {
+    const u = state.bridgeUi;
+    if (!requestId || u.joinBusy[requestId]) return;
+    const comment = (u.joinReason[requestId] || "").trim();
+    if (decision === "rejected" && !comment) {
+      u.joinError[requestId] = "拒绝必须填写理由";
+      renderApp();
+      return;
+    }
+    u.joinBusy[requestId] = true;
+    u.joinError[requestId] = "";
+    renderApp();
+    try {
+      await api("/hub/v1/bridge-admin/requests/" + encodeURIComponent(requestId) + "/decision", { method: "POST", body: { decision, comment } });
+      u.joinBusy[requestId] = false;
+      delete u.joinReason[requestId];
+      delete u.joinError[requestId];
+      showToast(decision === "approved" ? "已批准建桥申请：双方自动落配置并尝试互连" : "已拒绝建桥申请：邀请码失效", "ok");
+      await refreshAll();
+      if (state.route.view === "todo" && state.route.param === "bridgejoin:" + requestId) state.route.param = "";
+      renderApp();
+    } catch (err) {
+      u.joinBusy[requestId] = false;
+      if (err.status === 401) return;
+      u.joinError[requestId] = bridgeApiError(err, decision === "approved" ? "批准失败" : "拒绝失败");
+      renderApp();
+    }
+  }
+
   function handleAction(el) {
     const act = el.dataset.action;
     if (act === "backdrop") {
@@ -4363,6 +5241,83 @@
     if (act === "close-modal") {
       state.modal = null;
       renderModal();
+      return;
+    }
+    if (act === "bridge-invite-open") {
+      openBridgeModal("bridge-invite");
+      return;
+    }
+    if (act === "bridge-join-open") {
+      state.bridgeUi.join = { endpoint: "", code: "", depts: "it-ops", sens: "S1", note: "", confirm: false };
+      openBridgeModal("bridge-join");
+      return;
+    }
+    if (act === "bridge-manual-open") {
+      state.bridgeUi.manual = { peerId: "", coreId: "", endpoint: "", pubkey: "", depts: "it-ops", sens: "S1", note: "", enabled: true, confirm: false, fp: "" };
+      openBridgeModal("bridge-manual");
+      return;
+    }
+    if (act === "bridge-invite-create") {
+      bridgeInviteCreate();
+      return;
+    }
+    if (act === "bridge-join-submit") {
+      bridgeJoinSubmit();
+      return;
+    }
+    if (act === "bridge-manual-submit") {
+      bridgeManualSubmit();
+      return;
+    }
+    if (act === "bridge-edit-open") {
+      const pid = el.dataset.peerId || "";
+      const p = bridgePeersAdmin().find((x) => x.peer_id === pid);
+      if (!p) { showToast("未找到对端 " + pid, "error"); return; }
+      state.bridgeUi.edit = { peerId: pid, depts: (p.allowed_depts || []).join(","), sens: p.max_sensitivity || "S1", note: p.note || "", enabled: p.enabled !== false, confirm: false };
+      openBridgeModal("bridge-edit");
+      return;
+    }
+    if (act === "bridge-edit-submit") {
+      bridgeEditSubmit();
+      return;
+    }
+    if (act === "bridge-toggle-open") {
+      state.bridgeUi.toggle = { peerId: el.dataset.peerId || "", enabled: el.dataset.enable === "1", confirm: false };
+      openBridgeModal("bridge-toggle");
+      return;
+    }
+    if (act === "bridge-toggle-submit") {
+      bridgeToggleSubmit();
+      return;
+    }
+    if (act === "bridge-quarantine-open") {
+      state.bridgeUi.quarantine = { peerId: el.dataset.peerId || "", mode: el.dataset.mode === "unquarantine" ? "unquarantine" : "quarantine", reason: "", confirm: false };
+      openBridgeModal("bridge-quarantine");
+      return;
+    }
+    if (act === "bridge-quarantine-submit") {
+      bridgeQuarantineSubmit();
+      return;
+    }
+    if (act === "bridge-delete-open") {
+      state.bridgeUi.del = { peerId: el.dataset.peerId || "", typed: "" };
+      openBridgeModal("bridge-delete");
+      return;
+    }
+    if (act === "bridge-delete-submit") {
+      bridgeDeleteSubmit();
+      return;
+    }
+    if (act === "bridge-copy-fp") {
+      copyText(el.dataset.fp || "", el.dataset.target || "");
+      return;
+    }
+    if (act === "bridge-join-approve") {
+      bridgeDecideJoin(el.dataset.requestId || "", "approved");
+      return;
+    }
+    if (act === "bridge-join-reject") {
+      bridgeDecideJoin(el.dataset.requestId || "", "rejected");
       return;
     }
     if (act === "open-estop") {

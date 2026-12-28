@@ -13,7 +13,7 @@ import (
 
 func (b *Bridge) peerAllowedDepts(pr *peerRuntime) map[string]bool {
 	out := map[string]bool{}
-	for _, d := range pr.cfg.AllowedDepts {
+	for _, d := range pr.config().AllowedDepts {
 		d = strings.TrimSpace(d)
 		if d != "" {
 			out[d] = true
@@ -23,7 +23,7 @@ func (b *Bridge) peerAllowedDepts(pr *peerRuntime) map[string]bool {
 }
 
 func (b *Bridge) crossEventsToPeer(pr *peerRuntime) {
-	cursorKey := "bridge:cursor:" + pr.cfg.PeerID
+	cursorKey := "bridge:cursor:" + pr.config().PeerID
 	cursor := int64(0)
 	if raw, ok := b.kvGet(cursorKey); ok {
 		_, _ = fmt.Sscanf(raw, "%d", &cursor)
@@ -38,7 +38,7 @@ func (b *Bridge) crossEventsToPeer(pr *peerRuntime) {
 	if len(recs) == 0 {
 		return
 	}
-	maxRank := sensitivityRank(pr.cfg.MaxSensitivity)
+	maxRank := sensitivityRank(pr.config().MaxSensitivity)
 	allowed := b.peerAllowedDepts(pr)
 	lastSeq := cursor
 	var blockedSens, blockedDept int
@@ -144,15 +144,15 @@ func (b *Bridge) pullSituation(pr *peerRuntime) {
 	pr.stats.LastSituationPullMs = nowMs
 	pr.stats.LastSituationError = ""
 	pr.mu.Unlock()
-	b.persistSituation(pr.cfg.PeerID, &summary, nowMs)
+	b.persistSituation(pr.config().PeerID, &summary, nowMs)
 }
 
 func (b *Bridge) buildSituationSummary(pr *peerRuntime) SituationSummary {
 	nowMs := b.nowMs()
-	capRank := sensitivityRank(pr.cfg.MaxSensitivity)
+	capRank := sensitivityRank(pr.config().MaxSensitivity)
 	out := SituationSummary{
 		CoreID: b.cfg.CoreID, GeneratedAtMs: nowMs, ReadOnly: true,
-		Depts: append([]string(nil), pr.cfg.AllowedDepts...), MaxSensitivity: pr.cfg.MaxSensitivity,
+		Depts: append([]string(nil), pr.config().AllowedDepts...), MaxSensitivity: pr.config().MaxSensitivity,
 		Systems: []SituationSystem{}, AnomaliesBySeverity: map[string]int{},
 	}
 	if b.sit == nil {
@@ -161,14 +161,14 @@ func (b *Bridge) buildSituationSummary(pr *peerRuntime) SituationSummary {
 	systems := map[string]SituationSystem{}
 	entitySeen := map[string]bool{}
 	anomalySeen := map[string]bool{}
-	for _, dept := range pr.cfg.AllowedDepts {
+	for _, dept := range pr.config().AllowedDepts {
 		dept = strings.TrimSpace(dept)
 		if dept == "" {
 			continue
 		}
 		snap, err := b.sit.Query(situation.Caller{
-			Subject: "bridge:" + pr.cfg.PeerID, DeptID: dept, Roles: []string{},
-			Scope: []string{}, MaxSensitivity: pr.cfg.MaxSensitivity,
+			Subject: "bridge:" + pr.config().PeerID, DeptID: dept, Roles: []string{},
+			Scope: []string{}, MaxSensitivity: pr.config().MaxSensitivity,
 		}, situation.QueryFilter{})
 		if err != nil {
 			continue

@@ -233,6 +233,7 @@ const (
 	KVModelTier       = "runtime:model_tier"
 	KVTriggerPolicies = "runtime:trigger_policies"
 	KVBudgetPolicies  = "runtime:budget_policies"
+	KVBridgePeers     = "runtime:bridge_peers"
 )
 
 func (s *StateStore) GetKVValue(key string) (string, bool, error) {

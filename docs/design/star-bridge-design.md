@@ -128,6 +128,7 @@ disconnected ──hello+heartbeat 成功──▶ connected
 - 令牌格式：`bridge1.<base64url(payload_json)>.<base64url(ed25519_sig)>`；签名消息为 `"bridge-token-v1|" + base64url(payload_json)`；payload 字段：`iss`（本核 bridge_id）、`sub`（本核 core_id）、`aud`（目标对端 peer_id）、`iat_ms`、`exp_ms`（默认 TTL 60s）、`jti`（随机 UUID）。
 - 校验（对端入站，fail-closed）：`Authorization: Bearer <token>` 存在且前缀正确 → `iss` 必须命中一个已配置且 `enabled` 的 `peers[].peer_id` → 用该对端 `public_key` 验签 → `aud == 本地 bridge_id` → `exp_ms > now` 且 `iat_ms <= now + 5min` → `jti` 未在防重放窗口出现过（内存表按 `exp_ms` 清理）。任一步失败返回 401 `ERR_BRIDGE_AUTH`，写审计 `admin/bridge_auth_rejected`（仅原因分类/远端地址，不含令牌原文）。
 - 撤销/吊销：从 `peers[]` 移除该对端或轮换其 `public_key` → 旧令牌验签失败（401）；已建立连接在下一次心跳/请求失败并断开。显式隔离是更强的本地状态（持久化、拒绝一切、在途收敛）。
+- 传输层对端证书信任：`bridge.peers[].ca_file` 可选指定对端星门 TLS 服务器证书的 PEM CA，加载为该 peer 专用 RootCAs（未设置时使用系统根证书；配置启动时校验可读且为 PEM 证书）；hostname/IP SAN 由 Go TLS 标准校验，桥对等身份仍由上述桥身份令牌承担；dev 环回 HTTP 可留空，production endpoint 必须 https。
 
 ### 4.2 能力目录交换
 
@@ -302,3 +303,61 @@ disconnected ──hello+heartbeat 成功──▶ connected
 4. 桥隔离仅本地生效，不能撤回对端已发生的副作用；无跨核补偿回滚、无远端证明（attestation）；吊销通过配置变更/公钥轮换或本地隔离实现。
 5. 委托回执在 A 侧由桥密钥签名、由 A Gateway 按内置桥触点公钥验签；B 侧执行回执签名保持 B 本地验签，A 只记录 B 回执摘要与引用（不引入跨核信任根传递）。
 6. 真双机跨网段部署依赖第二台 VM；未就绪时列入 roadmap 完成记录的后置项，不冒充已完成。
+
+## 12. 界面化管理与邀请-审批建桥（R-20 / DEC-135）
+
+> 用户 2026-12-28 19:10 定：「建立星桥……在系统页面上，通过配置的方式来建桥……肯定不能是运行脚本或外部方式来做」；19:15 补充：「星云组网不重新部署、不只靠两边各自配——在一个星核里配置，通过协议和审批完成双向配置」。
+
+### 12.1 问题与目标
+
+- R-19 的建桥方式是「`core.json` 静态 `peers[]` + 手工交换密钥文件 + 重启生效」，R-19 批次 3 的真双机实测也由脚本完成；这不符合产品形态。
+- R-20 目标：**建桥 = 页面配置 + 协议审批**。星核自身的安装/证书签发仍是装机行为（一次性安装脚本/手册 + 各核本地 CA），不属于建桥。
+- 默认路径为「邀请-审批」：被邀请核在控制台生成一次性邀请码（带外交给发起核）→ 发起核在控制台填对端 URL + 邀请码 + 范围 + 本端身份 → 被邀请核审批人在「待我处理/决策简报」核对指纹后批准/拒绝 → 批准后两侧自动落配置并热连接；拒绝则邀请码失效。手动互 pin 保留为高级选项。
+
+### 12.2 控制面管理 API 与持久化热加载
+
+- **控制面（回环 + 管理令牌 + ops/审批人角色）**：`GET /api/admin/bridge/identity`、`GET/POST /api/admin/bridge/peers`、`GET/PATCH/DELETE /api/admin/bridge/peers/{id}`、`POST /api/admin/bridge/peers/{id}/enable|disable`、`POST/GET /api/admin/bridge/invitations`、`GET /api/admin/bridge/requests`、`POST /api/admin/bridge/requests/{id}/decision`、`POST/GET /api/admin/bridge/join`（细节见 SD CTR-H-36）。北向以 `/hub/v1/bridge-admin/*` 镜像同一能力供控制台浏览器调用（IdP 令牌 + `permissions.ops/approver`，只读身份 403；SD CTR-N-19）。
+- **强确认**：peer 增/改/删/启停、生成邀请码、发起建桥均要求请求体 `confirm:true`；删除要求 `confirm` 等于 `peer_id`（界面用输入/勾选二次确认）。审批决定不需要 confirm（审批本身即关口），拒绝必须填理由。
+- **持久化**：对端列表写入 bbolt KV `runtime:bridge_peers`（复用 R-17 runtime 策略的 `StateStore` KV 机制；存在即覆盖 `core.json` 的 `peers` 初始列表，空 map 表示全部删除，重启不丢）。
+- **热加载**：对端运行时改为原子快照（cfg / 公钥 / HTTP client 一起切换）+ 每对端独立循环上下文；新增/更新/删除/启停即时生效，不重启桥组件；连接中修改端点/公钥/CA 会触发重新握手；删除清理隔离标记、过桥游标、目录/态势快照与自动落盘的 CA 文件。
+- **自动 CA 落盘**：邀请-审批落地的对端 CA PEM 写到 `<data_dir>/bridge-peers/<peer_id>.ca.pem` 并作为该对端 `ca_file`（无需手工拷文件/改配置）。
+
+### 12.3 邀请码与 join 协议（`/hub/v1/bridge/join/*`）
+
+- **邀请码**：`sbinv1.<base64url(JSON{v:"invite.v1", id, s, fp})>`；`fp` 是被邀请核星门 TLS 证书 SHA256 指纹（`SHA256:<base64raw>`）；一次性、默认 TTL 24h（`bridge.invite_ttl_ms`，最长 30 天）；被邀请核只存 secret 哈希（`bridge:invite:<id>`），邀请码原文只在生成响应中出现一次，不进入列表/审计/日志。
+- **发起（POST `/hub/v1/bridge/join/request`，无桥令牌、邀请码能力鉴权）**：发起核携带 `invite_code`、本端 `origin_core_id/origin_bridge_id/origin_endpoint/origin_public_key/origin_ca_pem`、请求范围 `allowed_depts/max_sensitivity`、`note`；HTTPS 下按邀请码内嵌 `fp` pin 对端证书（不依赖系统信任库），并校验协议版本与字段。被邀请核校验邀请码（存在/未过期/未使用/secret 哈希/未绑定其他 origin）、限流（每 IP 20/min、全局 120/min、pending≤32），**只创建待审批建桥申请**（`bridge:join_req:<request_id>`，邀请码置 pending），不建立任何信任；同一 origin 重试幂等并轮换 `poll_token`。
+- **轮询（POST `/hub/v1/bridge/join/status`）**：仅凭 `request_id + poll_token` 查询；`pending` / `approved` / `rejected`；批准时返回被邀请核 `bridge_id/core_id/public_key/northbound_base_url/transport CA PEM` 与商定范围。
+- **对端审批**：建桥申请在控制台「待我处理/决策简报」呈现为「建桥申请」（发起核、桥 ID、URL、公钥指纹、请求范围、备注）；审批人（`approvers.allowed` 或 `approvers.roles`，非 auditor）批准/拒绝。审批人身份可用同域 `user/it-ops` 账号（代批口径如实记录）。
+- **批准后自动双向落配置**：B 落 peer（pin A 公钥、A endpoint、A CA PEM→自动文件、范围/备注，origin=invite、request_id）→ 持久化 → 热启动；B 邀请码置 used；A 的轮询协程取回批准应答后自动落 peer（pin B 公钥、A 填写的 B URL、B CA PEM、范围/备注，origin=invite）→ 持久化 → 热连接；两侧 `hello` 互认后 connected。
+- **拒绝路径**：B 拒绝（comment 必填）→ 申请 rejected、邀请码 rejected（失效）；A 轮询到 rejected → 本地 join 记录显示被拒原因，不落任何对端配置；后续复用同一邀请码被拒。
+- **过期/非法/限流**：过期邀请码 401 `ERR_BRIDGE_INVITE_EXPIRED`；非法/已用/已拒/secret 不匹配 401 `ERR_BRIDGE_INVITE_INVALID`；限流/队列上限 429 `ERR_BRIDGE_RATE_LIMITED`；两侧审计记录 `bridge_invitation_created`、`bridge_invite_used`、`bridge_join_started`、`bridge_join_requested`、`bridge_join_approved`、`bridge_join_rejected`、`bridge_join_completed`。
+
+### 12.4 控制台 L3「星桥」一节
+
+- 管理页新增「星桥」（位于管理与配置组，遵循 DEC-131 具体概念与降噪）：本端桥身份卡片（桥 ID、所属星核、公钥 base64、大字公钥指纹 + 复制、私钥不出域 0600 说明）；星桥对端列表（桥 ID/核心/来源、状态 已连接/已断开/已隔离/已禁用、对端星门/指纹、部门/敏感度/备注、目录摘要、最近心跳、过桥统计、编辑/隔离/解除/启用/禁用/删除）；待审批建桥申请；邀请建桥进度；邀请码列表（仅元数据 + 剩余有效期）。
+- 弹窗向导：生成邀请码（强确认 → 展示一次性邀请码 + 复制 + 有效期）；添加星桥 · 邀请-审批建桥（① 本端桥身份与指纹 → ② 对端星门 URL + 邀请码 + 允许部门/敏感度/备注 → ③ 强确认提交）；手动互 pin（高级：填对端桥 ID/核心 ID/URL/公钥，浏览器实时计算 SHA256 指纹供带外核对，强确认）；编辑（部门/敏感度/备注/启用）；隔离/解除；启停强确认；删除（输入对端桥 ID 强确认）。
+- 「待我处理/决策简报」新增「建桥申请」：显示发起核、桥 ID、URL、公钥指纹、请求范围、备注、申请人；审批人可填意见批准或填理由拒绝；只读/非审批人只显示说明（服务端同时 403）。
+- 大屏星桥节点由 `pipeline.bridge`（即桥运行时状态）驱动，点击进入「星桥」页；ops-config 的旧星桥只读卡片收敛为指向星桥页的入口（降噪）。
+
+### 12.5 治理口径（为何不走任务审批）
+
+- 添加/修改/删除/启停桥 peer、生成邀请码、发起建桥属**管理配置动作**（与星锚白名单 pin 同级）：改变的是核间信任根与本核入站信任边界，不直接对外部业务系统执行写操作，故采用「管理角色 ops + 强确认 + 全审计」，不走任务审批队列（任务审批语义绑定 task/run/step/args_digest/审批凭证，用于写命令前的人类把关，不适用于配置对象）。
+- 建桥请求另设对端审批人关口（邀请码带外保证被邀请核知情同意 + 审批人核对指纹后批准/拒绝）：邀请码只凭证「被邀请核同意被请求」，审批才是建立信任的关口；批准后自动落配置，拒绝则失效。
+- 隔离/解除沿用既有 `bridge.QuarantinePeer/UnquarantinePeer`（同一端点、同一审计、在途收敛语义不变）。
+- 上述端点不发布策略/资产/模型档位/全局预算，不进 `eval.Gate` 发布门禁例外清单。
+
+### 12.6 硬验收（真双机）
+
+- 环境：hub-a（开发机 `var/cabin1`，星门 `https://192.168.31.156:7545`）↔ hub-b（VM2 `192.168.5.230:7546`，独立信任域 `hub-b.agentos.local`）。
+- 步骤（全部经两核控制台界面，零脚本、零 SSH、零配置文件编辑）：① 删除现有桥（两核各在「星桥」页强确认删除现有对端）→ ② B 控制台生成邀请码并带外交给 A → ③ A 控制台「邀请建桥」填 B 的 URL + 邀请码 + 范围 + 强确认 → ④ B 控制台「待我处理」审批人核对指纹后批准 → ⑤ 两侧自动落配置并 connected → ⑥ 跨核委托双审批全链再次走通（A 审批 `bridge.delegate`，B 审批目标写工具，A 回执 matched/签名 verified）→ 两侧审计链 valid。
+- 截图与两侧审计证据存 `var/r20-evidence/`（`acceptance/` 时间线与截图、`acceptance-report.md`、VM2 变更逐条记录 `vm2-changes.json`）。
+- 2026-12-28 实测结果（+08:00）：19:42:21 B 界面删桥（审计 seq=321 `bridge_peer_removed`）/ 19:42:23 A 界面删桥（seq=5136）→ 19:43:23.731 B 生成邀请码 → 19:43:26.817 A 提交建桥请求 → 19:43:28.636 B 审批人批准 → 19:43:33.010 B 侧自动落配置连接 / 19:43:35.679 A 侧连接（两侧 origin=invite）→ 19:43:42.670 A 控制台审批 `bridge.delegate` → 19:43:45.957 B 控制台审批 `osops.restart_unit` → 19:43:47.343 双任务 succeeded、A 回执 `rcpt-bridge-c47f0373-a61` `reconcile_status=matched`/`signature_valid=true`；终态 A 审计 valid 5158 / B 审计 valid 370；自动落盘 CA 文件 `bridge-peers/bridge-core-hub-b.ca.pem`（A）与 `bridge-peers/bridge-core-cabin1.ca.pem`（B）。VM2 部署变更（二进制替换 + 新增 `/opt/agentos/web/console` + 重启服务）逐条记于 `vm2-changes.json`，不属建桥动作。
+
+### 12.7 边界
+
+1. 星核安装/升级/证书签发仍是装机行为（一次性安装脚本/手册 + 各核本地 CA），不属于建桥。
+2. 邀请码带外传递由管理员负责；控制台只生成/复制，不内置邮件/IM 自动发送。
+3. 邀请码/建桥申请/pending 请求状态存 bbolt，不纳入 retention 自动清理；限流为进程内固定窗口计数（重启清零、不跨实例共享）。
+4. 建桥审批不走任务审批、不签审批凭证、不进 eval.Gate 发布门禁（管理配置审批）。
+5. 界面不提供本端桥身份密钥轮换（首次启用自动生成 0600；轮换需改配置并让全部对端重新 pin，留作后续）。
+6. 本轮不接受陌生核无邀请码请求；对端同 `peer_id` 重建按更新覆盖处理；邀请码一次仅绑定一个待审批申请。

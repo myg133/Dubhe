@@ -412,15 +412,17 @@ func New(cfg *config.Config, opts Options) (*App, error) {
 
 	if !opts.ControlDisabled {
 		var bridgeCtrl control.BridgeController
+		var bridgeAdminCtrl control.BridgeAdminController
 		if a.Bridge != nil {
 			bridgeCtrl = a.Bridge
+			bridgeAdminCtrl = a.Bridge
 		}
 		ctrl, err := control.New(control.Deps{
 			Cfg: cfg, GW: a.Gateway, Gov: gov, Disp: a.Dispatcher, State: state,
 			Orch: a.Orchestrator, Audit: au, Funnel: ev, Reg: reg, Store: st,
 			Triggers: trig, CancelTask: a.RequestCancel, SignalBudget: a.SignalBudget,
 			ResolveUnknown: a.ResolveUnknown, CompensateTask: a.CompensateTask, Cleanup: a.RunCleanupMode,
-			Bridge: bridgeCtrl,
+			Bridge: bridgeCtrl, BridgeAdmin: bridgeAdminCtrl,
 		})
 		if err != nil {
 			a.Stop()
@@ -599,6 +601,7 @@ func (a *App) startNorthbound() error {
 	srv.SetA2A(a2a.New(srv))
 	if a.Bridge != nil {
 		srv.SetBridge(a.Bridge.Handler())
+		srv.SetBridgeAdmin(a.Bridge)
 	}
 	srv.SetTestPage(web.Handler())
 	consoleDir := strings.TrimSpace(cfg.ConsoleDir)

@@ -1,10 +1,13 @@
 package config
 
 import (
+	"crypto/x509"
 	"encoding/base64"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"net/url"
+	"os"
 	"strings"
 )
 
@@ -13,8 +16,10 @@ type BridgePeerConfig struct {
 	CoreID         string   `json:"core_id"`
 	Endpoint       string   `json:"endpoint"`
 	PublicKey      string   `json:"public_key"`
+	CAFile         string   `json:"ca_file,omitempty"`
 	AllowedDepts   []string `json:"allowed_depts,omitempty"`
 	MaxSensitivity string   `json:"max_sensitivity,omitempty"`
+	Note           string   `json:"note,omitempty"`
 	Enabled        *bool    `json:"enabled,omitempty"`
 }
 
@@ -38,6 +43,7 @@ type BridgeConfig struct {
 	DelegateScope          []string           `json:"delegate_scope,omitempty"`
 	DelegateMaxSensitivity string             `json:"delegate_max_sensitivity,omitempty"`
 	DelegateModelTier      string             `json:"delegate_model_tier,omitempty"`
+	InviteTTLMs            int64              `json:"invite_ttl_ms,omitempty"`
 	Peers                  []BridgePeerConfig `json:"peers,omitempty"`
 }
 
@@ -92,6 +98,9 @@ func (c *Config) applyBridgeDefaults() {
 	}
 	if b.CrossIntervalMs <= 0 {
 		b.CrossIntervalMs = 500
+	}
+	if b.InviteTTLMs <= 0 {
+		b.InviteTTLMs = 24 * 60 * 60 * 1000
 	}
 	if strings.TrimSpace(b.MaxSensitivity) == "" {
 		b.MaxSensitivity = "S1"
@@ -218,6 +227,19 @@ func (c *Config) validateBridge() error {
 		pk, err := base64.StdEncoding.DecodeString(strings.TrimSpace(p.PublicKey))
 		if err != nil || len(pk) != 32 {
 			return fmt.Errorf("config: bridge.peers[%d].public_key must be a base64 ed25519 public key", i)
+		}
+		if strings.TrimSpace(p.CAFile) != "" {
+			raw, rerr := os.ReadFile(strings.TrimSpace(p.CAFile))
+			if rerr != nil {
+				return fmt.Errorf("config: bridge.peers[%d].ca_file: %w", i, rerr)
+			}
+			block, _ := pem.Decode(raw)
+			if block == nil || block.Type != "CERTIFICATE" {
+				return fmt.Errorf("config: bridge.peers[%d].ca_file must contain a PEM certificate", i)
+			}
+			if _, perr := x509.ParseCertificate(block.Bytes); perr != nil {
+				return fmt.Errorf("config: bridge.peers[%d].ca_file: %w", i, perr)
+			}
 		}
 		if len(p.AllowedDepts) == 0 {
 			return fmt.Errorf("config: bridge.peers[%d].allowed_depts is required", i)

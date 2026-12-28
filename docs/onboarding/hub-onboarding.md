@@ -325,6 +325,7 @@ REST 所有响应头 `X-Correlation-Id` 与现有 `X-Trace-Id`/`traceparent` tra
 | CTR-N-16 | 鉴权拒绝审计（R-14，DEC-118） |
 | CTR-N-17 | REST 请求体 schema 与补充口径（cut11，DEC-119；R-17 补齐 DEC-124/126） |
 | CTR-N-18 | 第二刀控制台补充契约（DEC-121..128，R-17 收口） |
+| CTR-N-19 | 控制台星桥管理契约（R-20，DEC-135） |
 
 ## 12. 最小可复制示例
 

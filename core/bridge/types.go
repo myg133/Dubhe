@@ -20,6 +20,26 @@ const (
 	ErrBadRequest       = "ERR_BRIDGE_BAD_REQUEST"
 	ErrConflict         = "ERR_BRIDGE_CONFLICT"
 	ErrInternal         = "ERR_BRIDGE_INTERNAL"
+	ErrInviteInvalid    = "ERR_BRIDGE_INVITE_INVALID"
+	ErrInviteExpired    = "ERR_BRIDGE_INVITE_EXPIRED"
+	ErrRateLimited      = "ERR_BRIDGE_RATE_LIMITED"
+	ErrJoinNotFound     = "ERR_BRIDGE_JOIN_NOT_FOUND"
+)
+
+const (
+	InviteCodePrefix    = "sbinv1."
+	InviteStateIssued   = "issued"
+	InviteStatePending  = "pending"
+	InviteStateUsed     = "used"
+	InviteStateRejected = "rejected"
+	InviteStateRevoked  = "revoked"
+	InviteStateExpired  = "expired"
+)
+
+const (
+	JoinStatePending  = "pending"
+	JoinStateApproved = "approved"
+	JoinStateRejected = "rejected"
 )
 
 const (

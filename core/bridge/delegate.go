@@ -496,7 +496,7 @@ func (b *Bridge) executeDelegate(cmd *pb.Command, args map[string]any, argsDiges
 		}
 	}
 	pr := b.findPeerByID(peerID)
-	if pr == nil || !pr.cfg.IsEnabled() {
+	if pr == nil || !pr.config().IsEnabled() {
 		return b.failDelegateReceipt(cmd, argsDigest, "denied", "unknown_peer", false)
 	}
 	if b.PeerQuarantined(peerID) {
@@ -637,7 +637,7 @@ func (b *Bridge) delegatedResultJSON(outRec *delegOutRecord, outcome, reason str
 		"remote_receipts": outRec.RemoteReceipts, "outcome": outcome, "reason": reason,
 	}
 	if pr := b.findPeerByID(outRec.PeerID); pr != nil {
-		payload["remote_core_id"] = pr.cfg.CoreID
+		payload["remote_core_id"] = pr.config().CoreID
 	}
 	raw, _ := json.Marshal(payload)
 	return string(raw)

@@ -58,6 +58,7 @@ type Deps struct {
 	CompensateTask func(ctx context.Context, in orchestration.CompensateTaskInput) (orchestration.CompensateTaskResult, error)
 	Cleanup        func(ctx context.Context, dryRun bool) (retention.Stats, error)
 	Bridge         BridgeController
+	BridgeAdmin    BridgeAdminController
 }
 
 type Principal struct {
@@ -344,8 +345,22 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/admin/touchpoints/{id}/unquarantine", s.handleUnquarantine)
 	s.mux.HandleFunc("GET /api/admin/quarantine", s.handleListQuarantine)
 	s.mux.HandleFunc("GET /api/admin/bridge", s.handleBridgeStatus)
+	s.mux.HandleFunc("GET /api/admin/bridge/identity", s.handleBridgeIdentity)
+	s.mux.HandleFunc("GET /api/admin/bridge/peers", s.handleBridgePeerList)
+	s.mux.HandleFunc("POST /api/admin/bridge/peers", s.handleBridgePeerAdd)
+	s.mux.HandleFunc("GET /api/admin/bridge/peers/{id}", s.handleBridgePeerGet)
+	s.mux.HandleFunc("PATCH /api/admin/bridge/peers/{id}", s.handleBridgePeerUpdate)
+	s.mux.HandleFunc("DELETE /api/admin/bridge/peers/{id}", s.handleBridgePeerDelete)
+	s.mux.HandleFunc("POST /api/admin/bridge/peers/{id}/enable", s.handleBridgePeerEnable)
+	s.mux.HandleFunc("POST /api/admin/bridge/peers/{id}/disable", s.handleBridgePeerDisable)
 	s.mux.HandleFunc("POST /api/admin/bridge/peers/{id}/quarantine", s.handleBridgeQuarantine)
 	s.mux.HandleFunc("POST /api/admin/bridge/peers/{id}/unquarantine", s.handleBridgeUnquarantine)
+	s.mux.HandleFunc("POST /api/admin/bridge/invitations", s.handleBridgeInviteCreate)
+	s.mux.HandleFunc("GET /api/admin/bridge/invitations", s.handleBridgeInviteList)
+	s.mux.HandleFunc("GET /api/admin/bridge/requests", s.handleBridgeRequestList)
+	s.mux.HandleFunc("POST /api/admin/bridge/requests/{id}/decision", s.handleBridgeRequestDecision)
+	s.mux.HandleFunc("POST /api/admin/bridge/join", s.handleBridgeJoinStart)
+	s.mux.HandleFunc("GET /api/admin/bridge/join", s.handleBridgeJoinList)
 	s.mux.HandleFunc("POST /api/admin/takeover", s.handleTakeover)
 	s.mux.HandleFunc("POST /api/admin/takeover/release", s.handleReleaseTakeover)
 	s.mux.HandleFunc("GET /api/takeover", s.handleListTakeover)

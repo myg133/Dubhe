@@ -58,6 +58,7 @@ func TestBridgeConfigDefaultsAndValidation(t *testing.T) {
 			x.Bridge.Peers = append(x.Bridge.Peers, x.Bridge.Peers[0])
 		}, "duplicate peer_id"},
 		{"bad pubkey", func(x *Config) { x.Bridge.Peers[0].PublicKey = "not-a-key" }, "public_key"},
+		{"missing ca file", func(x *Config) { x.Bridge.Peers[0].CAFile = "var/test-bridge/does-not-exist-ca.pem" }, "ca_file"},
 		{"empty allowed depts", func(x *Config) { x.Bridge.Peers[0].AllowedDepts = nil }, "allowed_depts"},
 		{"bad peer sensitivity", func(x *Config) { x.Bridge.Peers[0].MaxSensitivity = "S9" }, "max_sensitivity"},
 		{"delegate without dept", func(x *Config) { x.Bridge.DelegateDept = "" }, "delegate_dept"},

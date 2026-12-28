@@ -59,32 +59,32 @@ func (b *Bridge) authenticateInbound(r *http.Request) (*peerRuntime, *TokenClaim
 		return nil, nil, http.StatusUnauthorized, ErrAuth, "invalid bridge token"
 	}
 	pr := b.findPeerByID(claims.Issuer)
-	if pr == nil || !pr.cfg.IsEnabled() {
+	if pr == nil || !pr.config().IsEnabled() {
 		b.audit("bridge_auth_rejected", "reason=unknown_peer")
 		return nil, nil, http.StatusUnauthorized, ErrPeerUnknown, "unknown bridge peer"
 	}
-	if !VerifyTokenSignature(pr.pub, payloadPart, sig) {
-		b.auditPeer("bridge_auth_rejected", pr.cfg.PeerID, "reason=bad_signature")
+	if !VerifyTokenSignature(pr.publicKey(), payloadPart, sig) {
+		b.auditPeer("bridge_auth_rejected", pr.config().PeerID, "reason=bad_signature")
 		return nil, nil, http.StatusUnauthorized, ErrAuth, "bridge token signature invalid"
 	}
 	if claims.Audience != b.bc.BridgeID {
-		b.auditPeer("bridge_auth_rejected", pr.cfg.PeerID, "reason=audience_mismatch")
+		b.auditPeer("bridge_auth_rejected", pr.config().PeerID, "reason=audience_mismatch")
 		return nil, nil, http.StatusUnauthorized, ErrAuth, "bridge token audience mismatch"
 	}
-	if claims.Subject == "" || claims.Subject != pr.cfg.CoreID {
-		b.auditPeer("bridge_auth_rejected", pr.cfg.PeerID, "reason=subject_mismatch")
+	if claims.Subject == "" || claims.Subject != pr.config().CoreID {
+		b.auditPeer("bridge_auth_rejected", pr.config().PeerID, "reason=subject_mismatch")
 		return nil, nil, http.StatusUnauthorized, ErrAuth, "bridge token subject mismatch"
 	}
 	nowMs := b.nowMs()
 	if claims.ExpiresAtMs <= nowMs || claims.IssuedAtMs > nowMs+tokenSkewMs {
-		b.auditPeer("bridge_auth_rejected", pr.cfg.PeerID, "reason=time_window")
+		b.auditPeer("bridge_auth_rejected", pr.config().PeerID, "reason=time_window")
 		return nil, nil, http.StatusUnauthorized, ErrAuth, "bridge token expired or issued in the future"
 	}
 	if pr.state == PeerStateQuarantined {
 		pr.mu.Lock()
 		pr.stats.LastRejectedInbound = nowMs
 		pr.mu.Unlock()
-		b.auditPeer("bridge_rejected_quarantined", pr.cfg.PeerID, "reason=peer_quarantined")
+		b.auditPeer("bridge_rejected_quarantined", pr.config().PeerID, "reason=peer_quarantined")
 		return nil, nil, http.StatusForbidden, ErrQuarantined, "bridge peer quarantined"
 	}
 	b.mu.Lock()
@@ -95,7 +95,7 @@ func (b *Bridge) authenticateInbound(r *http.Request) (*peerRuntime, *TokenClaim
 	}
 	if exp, seen := b.replay[claims.JTI]; seen && exp > nowMs {
 		b.mu.Unlock()
-		b.auditPeer("bridge_auth_rejected", pr.cfg.PeerID, "reason=replay")
+		b.auditPeer("bridge_auth_rejected", pr.config().PeerID, "reason=replay")
 		return nil, nil, http.StatusUnauthorized, ErrAuth, "bridge token replay"
 	}
 	b.replay[claims.JTI] = claims.ExpiresAtMs
@@ -112,6 +112,10 @@ func (b *Bridge) Handler() http.Handler {
 		}
 		sub := strings.TrimPrefix(path, "/hub/v1/bridge/")
 		switch {
+		case sub == "join/request" && r.Method == http.MethodPost:
+			b.handleJoinRequest(w, r)
+		case sub == "join/status" && r.Method == http.MethodPost:
+			b.handleJoinStatus(w, r)
 		case sub == "hello" && r.Method == http.MethodPost:
 			b.handleHello(w, r)
 		case sub == "heartbeat" && r.Method == http.MethodPost:
@@ -185,7 +189,7 @@ func (b *Bridge) handleHello(w http.ResponseWriter, r *http.Request) {
 	pr.catalogVersion = cp.CatalogVersion
 	pr.lastHeartbeatMs = b.nowMs()
 	pr.mu.Unlock()
-	b.persistCatalog(pr.cfg.PeerID, &cp)
+	b.persistCatalog(pr.config().PeerID, &cp)
 	b.setPeerState(pr, PeerStateConnected, "")
 	writeBridgeJSON(w, http.StatusOK, HelloResponse{
 		Accepted: true, ProtocolVersion: ProtocolVersion, BridgeID: b.bc.BridgeID, CoreID: b.cfg.CoreID,
@@ -303,7 +307,7 @@ func (b *Bridge) handleDelegationCreate(w http.ResponseWriter, r *http.Request) 
 	req.MaxSensitivity = normalizeSensitivity(req.MaxSensitivity)
 	rawReq, _ := json.Marshal(req)
 	digest, _ := sign.DigestJSON(rawReq)
-	key := "bridge:deleg_in:" + pr.cfg.PeerID + ":" + req.DelegationID
+	key := "bridge:deleg_in:" + pr.config().PeerID + ":" + req.DelegationID
 	if raw, found := b.kvGet(key); found {
 		var existing delegInRecord
 		if json.Unmarshal([]byte(raw), &existing) == nil {
@@ -322,7 +326,7 @@ func (b *Bridge) handleDelegationCreate(w http.ResponseWriter, r *http.Request) 
 		pr.mu.Lock()
 		pr.stats.DelegationsRejected++
 		pr.mu.Unlock()
-		b.auditPeer("bridge_delegation_rejected", pr.cfg.PeerID, "delegation_id="+req.DelegationID+" skill="+req.TargetSkill+" reason="+reason)
+		b.auditPeer("bridge_delegation_rejected", pr.config().PeerID, "delegation_id="+req.DelegationID+" skill="+req.TargetSkill+" reason="+reason)
 		writeBridgeError(w, status, code, reason)
 	}
 	if !b.delegateSkillAllowed(req.TargetSkill) {
@@ -346,9 +350,9 @@ func (b *Bridge) handleDelegationCreate(w http.ResponseWriter, r *http.Request) 
 		maxSens = b.bc.DelegateMaxSensitivity
 	}
 	ident := hub.Identity{
-		Subject: "bridge:" + pr.cfg.PeerID, DeptID: b.bc.DelegateDept, Roles: []string{"requester"},
+		Subject: "bridge:" + pr.config().PeerID, DeptID: b.bc.DelegateDept, Roles: []string{"requester"},
 		Scope: append([]string(nil), b.bc.DelegateScope...), MaxSensitivity: maxSens,
-		ActChain: []string{req.RequesterSubject, "bridge:" + pr.cfg.PeerID, "agentos-core"},
+		ActChain: []string{req.RequesterSubject, "bridge:" + pr.config().PeerID, "agentos-core"},
 	}
 	b.mu.Lock()
 	submit := b.submitIntent
@@ -362,7 +366,7 @@ func (b *Bridge) handleDelegationCreate(w http.ResponseWriter, r *http.Request) 
 		hint.ModelTier = b.bc.DelegateModelTier
 	}
 	res, herr := submit(context.Background(), ident, hub.IntentRequest{
-		Text: req.Intent, IdempotencyKey: "bridge:" + pr.cfg.PeerID + ":" + req.DelegationID, TaskHint: hint, TraceID: req.TraceID,
+		Text: req.Intent, IdempotencyKey: "bridge:" + pr.config().PeerID + ":" + req.DelegationID, TaskHint: hint, TraceID: req.TraceID,
 	})
 	if herr != nil {
 		code := ErrInternal
@@ -379,7 +383,7 @@ func (b *Bridge) handleDelegationCreate(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	rec := delegInRecord{
-		DelegationID: req.DelegationID, PeerID: pr.cfg.PeerID, TaskID: res.TaskID, Digest: digest,
+		DelegationID: req.DelegationID, PeerID: pr.config().PeerID, TaskID: res.TaskID, Digest: digest,
 		Skill: req.TargetSkill, Intent: truncate(req.Intent, 256), Requester: req.RequesterSubject, CreatedAtMs: b.nowMs(),
 	}
 	if err := b.kvPutJSON(key, rec); err != nil {
@@ -389,7 +393,7 @@ func (b *Bridge) handleDelegationCreate(w http.ResponseWriter, r *http.Request) 
 	pr.mu.Lock()
 	pr.stats.DelegationsIn++
 	pr.mu.Unlock()
-	b.auditPeer("bridge_delegation_accepted", pr.cfg.PeerID, "delegation_id="+req.DelegationID+" task_id="+res.TaskID+" skill="+req.TargetSkill+" trace_id="+truncate(req.TraceID, 64))
+	b.auditPeer("bridge_delegation_accepted", pr.config().PeerID, "delegation_id="+req.DelegationID+" task_id="+res.TaskID+" skill="+req.TargetSkill+" trace_id="+truncate(req.TraceID, 64))
 	status := res.Status
 	if status == "" {
 		status = b.taskStatusString(res.TaskID)
@@ -467,7 +471,7 @@ func (b *Bridge) handleDelegationStatus(w http.ResponseWriter, r *http.Request, 
 		writeBridgeError(w, http.StatusBadRequest, ErrBadRequest, "invalid delegation_id")
 		return
 	}
-	key := "bridge:deleg_in:" + pr.cfg.PeerID + ":" + delegationID
+	key := "bridge:deleg_in:" + pr.config().PeerID + ":" + delegationID
 	raw, found := b.kvGet(key)
 	if !found {
 		writeBridgeError(w, http.StatusNotFound, ErrPeerUnknown, "delegation not found")
@@ -498,9 +502,9 @@ func (b *Bridge) handleEvents(w http.ResponseWriter, r *http.Request) {
 		writeBridgeError(w, http.StatusBadRequest, ErrBadRequest, "batch too large")
 		return
 	}
-	maxRank := sensitivityRank(pr.cfg.MaxSensitivity)
+	maxRank := sensitivityRank(pr.config().MaxSensitivity)
 	allowedDepts := map[string]bool{}
-	for _, d := range pr.cfg.AllowedDepts {
+	for _, d := range pr.config().AllowedDepts {
 		allowedDepts[strings.TrimSpace(d)] = true
 	}
 	resp := CrossBatchResponse{AckSeq: req.ToSeq}
@@ -521,13 +525,13 @@ func (b *Bridge) handleEvents(w http.ResponseWriter, r *http.Request) {
 			blockedDept++
 			continue
 		}
-		key := fmt.Sprintf("bridge:inbox:%s:%020d", pr.cfg.PeerID, ev.Seq)
+		key := fmt.Sprintf("bridge:inbox:%s:%020d", pr.config().PeerID, ev.Seq)
 		if _, exists := b.kvGet(key); exists {
 			duplicates++
 			continue
 		}
 		rec := map[string]any{
-			"peer_id": pr.cfg.PeerID, "origin_core_id": req.OriginCoreID, "seq": ev.Seq,
+			"peer_id": pr.config().PeerID, "origin_core_id": req.OriginCoreID, "seq": ev.Seq,
 			"received_at_ms": nowMs, "event": ev,
 		}
 		if err := b.kvPutJSON(key, rec); err != nil {

@@ -63,13 +63,14 @@ type Server struct {
 	upMu    sync.Mutex
 	uploads map[string]UploadRecord
 
-	extMu      sync.RWMutex
-	imWebhook  http.Handler
-	a2a        http.Handler
-	bridge     http.Handler
-	testPage   http.Handler
-	console    http.Handler
-	onboarding http.Handler
+	extMu       sync.RWMutex
+	imWebhook   http.Handler
+	a2a         http.Handler
+	bridge      http.Handler
+	bridgeAdmin BridgeAdmin
+	testPage    http.Handler
+	console     http.Handler
+	onboarding  http.Handler
 
 	ctx     context.Context
 	cancel  context.CancelFunc
@@ -149,6 +150,12 @@ func (s *Server) SetA2A(h http.Handler) {
 func (s *Server) SetBridge(h http.Handler) {
 	s.extMu.Lock()
 	s.bridge = h
+	s.extMu.Unlock()
+}
+
+func (s *Server) SetBridgeAdmin(admin BridgeAdmin) {
+	s.extMu.Lock()
+	s.bridgeAdmin = admin
 	s.extMu.Unlock()
 }
 
@@ -518,6 +525,9 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.writeHubError(w, hub.NewError(hub.CodeNotFound, "onboarding docs are not enabled"))
+		return
+	case strings.HasPrefix(path, "/hub/v1/bridge-admin/"):
+		s.handleBridgeAdminREST(w, r)
 		return
 	case strings.HasPrefix(path, "/hub/v1/bridge/"):
 		s.extMu.RLock()
