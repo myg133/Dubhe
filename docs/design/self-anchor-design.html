@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Agent OS 自锚设计草案（Self-Anchor）</title>
+<style>
+:root{--bg:#f3f5f8;--panel:#fff;--ink:#1f2937;--ink-strong:#0f172a;--muted:#64748b;--line:#e2e8f0;--line-strong:#cfd8e3;--soft:#f8fafc;--accent:#1d4ed8;--accent-soft:#eff6ff;--th:#f1f5f9;--code-bg:#0f172a;--code-ink:#e2e8f0;--inline-bg:#eef2f7}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:18px}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC","Source Han Sans SC",sans-serif;font-size:15.5px;line-height:1.78;-webkit-font-smoothing:antialiased}
+a{color:var(--accent);text-decoration:none}
+a:hover{text-decoration:underline}
+.layout{display:grid;grid-template-columns:310px minmax(0,1fr);align-items:start;min-height:100vh}
+.sidebar{position:sticky;top:0;height:100vh;overflow-y:auto;background:var(--panel);border-right:1px solid var(--line);padding:20px 12px 46px}
+.sidebar::-webkit-scrollbar{width:8px}
+.sidebar::-webkit-scrollbar-thumb{background:#dbe2ea;border-radius:8px}
+.side-brand{padding:0 10px 12px;border-bottom:1px solid #eef2f7;margin-bottom:10px}
+.brand-title{display:block;font-size:15px;font-weight:700;color:var(--ink-strong);line-height:1.45}
+.brand-title:hover{text-decoration:none;color:var(--accent)}
+.brand-sub{font-size:12px;color:var(--muted);margin-top:4px}
+.pagenav{display:flex;gap:6px;padding:0 8px 10px;flex-wrap:wrap}
+.pagenav a{font-size:12.5px;padding:4px 10px;border:1px solid #dbe2ea;border-radius:999px;color:#475569;background:#fff}
+.pagenav a.active{background:#0f172a;color:#fff;border-color:#0f172a}
+.pagenav a:hover{text-decoration:none;border-color:#94a3b8}
+.toc{font-size:12.8px}
+.toc ul{list-style:none;margin:0;padding:0}
+.toc li{margin:0}
+.toc a{display:block;padding:4px 9px;color:#475569;border-left:2px solid transparent;border-radius:5px;line-height:1.5;word-break:break-word}
+.toc a:hover{background:#f1f5f9;color:var(--ink-strong);text-decoration:none}
+.toc .toc-h2 > a{font-weight:650;color:var(--ink-strong);font-size:13.1px;margin-top:6px}
+.toc .toc-h3 > a{padding-left:16px;font-size:12.4px}
+.toc a.active{background:var(--accent-soft);color:var(--accent);border-left-color:#2563eb;font-weight:600}
+.content-col{padding:24px 34px 80px;min-width:0}
+.topbar{max-width:1040px;margin:0 auto 14px;display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:12.5px;color:#475569;line-height:1.6}
+.chip{background:#fff;border:1px solid #dbe2ea;border-radius:999px;padding:3px 10px;white-space:nowrap}
+.chip.primary{background:#0f172a;color:#fff;border-color:#0f172a}
+.quick{margin-left:auto;color:var(--muted)}
+.page{max-width:1040px;margin:0 auto;background:var(--panel);border:1px solid var(--line);border-radius:14px;box-shadow:0 10px 32px rgba(15,23,42,.06);padding:44px 58px 56px}
+article{min-width:0}
+h1,h2,h3,h4{color:var(--ink-strong);line-height:1.42;font-weight:700}
+h1{font-size:29px;margin:0 0 16px;letter-spacing:.2px;padding-bottom:16px;border-bottom:1px solid var(--line)}
+h2{position:relative;font-size:22px;margin:40px 0 14px;padding-top:18px;border-top:2px solid var(--line);scroll-margin-top:14px}
+h3{position:relative;font-size:18px;margin:26px 0 10px;scroll-margin-top:14px}
+h4{position:relative;font-size:15.6px;margin:20px 0 8px;color:#172554;scroll-margin-top:14px}
+h2:first-of-type{margin-top:24px}
+.anchor{position:absolute;left:-1.05em;top:0;color:#94a3b8;font-weight:400;opacity:0;transition:opacity .15s;text-decoration:none}
+h2:hover .anchor,h3:hover .anchor,h4:hover .anchor{opacity:1}
+.anchor:hover{text-decoration:none;color:var(--accent)}
+p{margin:9px 0}
+strong{color:var(--ink-strong);font-weight:680}
+article ul,article ol{margin:8px 0 12px;padding-left:1.55em}
+article li{margin:5px 0}
+article li>ul,article li>ol{margin:4px 0 6px}
+article ul{list-style:disc}
+article ul ul{list-style:circle}
+article hr{border:0;border-top:1px solid var(--line);margin:32px 0}
+article blockquote{margin:14px 0 18px;padding:12px 18px;background:var(--soft);border-left:4px solid #64748b;border-radius:0 8px 8px 0;color:#334155}
+article blockquote p{margin:3px 0;font-size:14px;line-height:1.7}
+article blockquote:first-of-type{background:#f1f5f9;border-left-color:#334155}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono","Courier New",monospace;font-size:.88em;background:var(--inline-bg);color:#0f172a;padding:1px 5px;border-radius:4px;border:1px solid #e2e8f0;word-break:break-word}
+pre{margin:14px 0 18px;padding:15px 18px;background:var(--code-bg);color:var(--code-ink);border-radius:9px;overflow-x:auto;line-height:1.58;font-size:13px}
+pre code{background:transparent;border:none;color:inherit;padding:0;font-size:13px;white-space:pre}
+.table-wrap{margin:12px 0 18px;overflow-x:auto;border:1px solid var(--line-strong);border-radius:9px;background:#fff}
+table{border-collapse:collapse;width:100%;margin:0;font-size:13.2px;line-height:1.62}
+thead th{background:var(--th);color:var(--ink-strong);font-weight:700;text-align:left;padding:9px 11px;border-bottom:2px solid var(--line-strong);border-right:1px solid var(--line);vertical-align:top}
+thead th:last-child{border-right:none}
+tbody td{padding:8px 11px;border-top:1px solid var(--line);border-right:1px solid var(--line);vertical-align:top;word-break:break-word}
+tbody td:last-child{border-right:none}
+tbody tr:nth-child(even){background:#fafcfe}
+tbody tr:hover{background:#f5f9ff}
+tbody td:first-child{color:var(--ink-strong)}
+.diagram{margin:16px 0 20px;padding:12px;border:1px solid var(--line);border-radius:12px;background:linear-gradient(180deg,#fbfdff,#f8fafc)}
+.svg-wrap{overflow-x:auto}
+.diagram svg{display:block;width:100%;min-width:760px;height:auto;font-family:inherit}
+.diagram figcaption{font-size:12.5px;color:var(--muted);text-align:center;margin-top:8px}
+.footer-note{max-width:1040px;margin:16px auto 0;text-align:center;color:#7b8a9c;font-size:12px;line-height:1.7}
+.back-top{position:fixed;right:22px;bottom:22px;border:1px solid #cbd5e1;background:#0f172a;color:#fff;font-size:12.5px;padding:8px 12px;border-radius:999px;cursor:pointer;opacity:0;pointer-events:none;transition:opacity .2s;box-shadow:0 6px 18px rgba(15,23,42,.22)}
+.back-top.show{opacity:.92;pointer-events:auto}
+.back-top:hover{opacity:1}
+@media (max-width:1080px){
+  .layout{display:block}
+  .sidebar{position:static;height:auto;max-height:380px;border-right:none;border-bottom:1px solid var(--line);padding:16px 14px 18px}
+  .content-col{padding:18px 12px 64px}
+  .page{padding:26px 18px 36px;border-radius:10px}
+  .topbar{padding:0 4px}
+  .quick{margin-left:0;width:100%}
+  h1{font-size:24px}
+  h2{font-size:20px}
+  h3{font-size:16.8px}
+  .anchor{display:none}
+  table{font-size:12.6px}
+  thead th,tbody td{padding:7px 8px}
+}
+@media print{
+  @page{margin:14mm 12mm}
+  body{background:#fff;font-size:10.5pt;line-height:1.62;color:#000}
+  .layout{display:block}
+  .sidebar,.topbar,.back-top,.footer-note{display:none!important}
+  .content-col{padding:0}
+  .page{max-width:none;border:none;border-radius:0;box-shadow:none;padding:0;margin:0}
+  h1{font-size:20pt;border-bottom:1pt solid #999;padding-bottom:8pt}
+  h2{font-size:15pt;margin:20pt 0 8pt;padding-top:10pt;border-top:1pt solid #bbb}
+  h3{font-size:12.5pt;margin:14pt 0 6pt}
+  h4{font-size:11pt;margin:10pt 0 4pt}
+  h2,h3,h4{break-after:avoid;page-break-after:avoid}
+  .anchor{display:none!important}
+  a{color:#000;text-decoration:none}
+  code{background:#f2f2f2;border:.5pt solid #ccc}
+  pre{background:#f5f5f5;color:#000;border:.5pt solid #ccc;white-space:pre-wrap;word-break:break-word}
+  pre code{color:#000}
+  .table-wrap{overflow:visible;border:.75pt solid #666;border-radius:0}
+  table{font-size:8.8pt;line-height:1.45}
+  thead{display:table-header-group}
+  thead th{background:#eee!important;border-bottom:1pt solid #666;padding:4pt 5pt;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+  tbody td{padding:3.5pt 5pt;border-top:.5pt solid #999}
+  .diagram{break-inside:avoid;border:.5pt solid #999}
+}
+</style>
+</head>
+<body>
+<div class="layout">
+<aside class="sidebar">
+  <div class="side-brand">
+    <a class="brand-title" href="self-anchor-design.html">Agent OS 自锚设计草案</a>
+    <div class="brand-sub">内建自锚 · 星核自身运行时足印 · 设计草案（未实现）</div>
+  </div>
+  <nav class="pagenav"><a href="self-anchor-design.html" class="active">自锚设计草案</a></nav>
+  <nav class="toc" aria-label="目录"><ul>
+<li class="toc-h2"><a href="#h-1">0. 结论速览</a></li>
+<li class="toc-h2"><a href="#h-2">1. 定位</a></li>
+<li class="toc-h3"><a href="#h-3">1.1 是什么</a></li>
+<li class="toc-h3"><a href="#h-4">1.2 管理对象（Agent OS 自身运行时足印）</a></li>
+<li class="toc-h3"><a href="#h-5">1.3 与 OS 锚的分界（cabin1 示例）</a></li>
+<li class="toc-h2"><a href="#h-6">2. 事件源设计</a></li>
+<li class="toc-h3"><a href="#h-7">2.1 沿用现有事件模型</a></li>
+<li class="toc-h3"><a href="#h-8">2.2 事件源清单</a></li>
+<li class="toc-h3"><a href="#h-9">2.3 事件 schema 草案</a></li>
+<li class="toc-h3"><a href="#h-10">2.4 采集与上报</a></li>
+<li class="toc-h2"><a href="#h-11">3. 工具集设计（self-ops）</a></li>
+<li class="toc-h3"><a href="#h-12">3.1 工具清单</a></li>
+<li class="toc-h3"><a href="#h-13">3.2 PEP 白名单与治理</a></li>
+<li class="toc-h3"><a href="#h-14">3.3 受控自重启的整条收敛链</a></li>
+<li class="toc-h3"><a href="#h-15">3.4 配置清单（草案，未实现）</a></li>
+<li class="toc-h2"><a href="#h-16">4. 实现范围估算（不实现）</a></li>
+<li class="toc-h2"><a href="#h-17">5. 边界（诚实）</a></li>
+<li class="toc-h3"><a href="#h-18">5.1 脑死亡场景：自锚无能为力</a></li>
+<li class="toc-h3"><a href="#h-19">5.2 多实例部署</a></li>
+<li class="toc-h3"><a href="#h-20">5.3 不做清单</a></li>
+<li class="toc-h3"><a href="#h-21">5.4 待定项（留待用户复核或实现时定）</a></li>
+<li class="toc-h2"><a href="#h-22">6. 与 roadmap 的关系</a></li>
+  </ul></nav>
+</aside>
+<div class="content-col">
+  <div class="topbar">
+    <span class="chip primary">离线阅读版</span>
+    <span class="chip">自包含 · 无外网资源</span>
+    <span class="chip">配套：系统设计 / 开发规范 / 路线图 / 自锚设计草案</span>
+    <span class="quick"><a href="#top">返回顶部 ↑</a></span>
+  </div>
+  <div class="page" id="top">
+  <article>
+<h1>Agent OS 自锚设计草案（Self-Anchor）</h1>
+<blockquote><p>状态：设计草案 · 2026-12-28 · 只做概念与设计，不写实现代码，不承诺实现排期</p><p>依据：用户 2026-12-28 12:34/12:39 决定——星锚细分四类；<strong>自锚做进系统本身，锚 Agent OS 自身运行时，与宿主操作系统无关</strong></p><p>关联：<code>docs/architecture-v7.md</code> §0.1 / §5.2 / §5.6 / §13 D51；<code>docs/design/system-design.md</code> §3.2.11 / §10 DEC-132；<code>docs/design/roadmap.md</code> §1.4 R-18（候选，不排期）</p><p>口径：概念保留不等于实现承诺。现行实现只有外挂星锚（cabin1-vm 的 OS 运维）；自锚尚未实现，本文是其实现前设计草案，供用户复核。</p><p>纪律：零产品代码改动；未执行 git；未触碰 VM；不含任何密钥、令牌或私钥值。</p></blockquote>
+<h2 id="h-1"><a class="anchor" href="#h-1">#</a>0. 结论速览</h2>
+<div class="table-wrap"><table><thead><tr><th>维度</th><th>草案结论</th></tr></thead><tbody><tr><td>定位</td><td>随产品内置的第一等内建星锚（接入形态轴「内置锚」）；管理对象是 <strong>Agent OS 自身运行时足印</strong>，不是宿主操作系统；宿主 OS 归 OS 锚舱段</td></tr><tr><td>管理对象</td><td>agentd 进程/服务、Temporal、存储库（bbolt/PG）、证书、日志、var/ 磁盘水位、南向/北向端口健康（只读统计，不碰业务数据与密钥）</td></tr><tr><td>事件源</td><td>6 类：进程存活、端口探活、磁盘水位、日志增长率、证书（复用 <code>security.cert_monitor</code> 事件）、存储库大小；沿用 CTR-S-04 <code>Event</code> 模型与现有 schema 模式</td></tr><tr><td>工具集（self-ops）</td><td>最小只读 4 个：<code>selfops.status</code> / <code>selfops.processes</code> / <code>selfops.disk</code> / <code>selfops.log_tail</code>；受控写 1 个：<code>selfops.restart_runtime</code>（受控自重启）</td></tr><tr><td>自重启收敛链</td><td>审批 → 下发 → PEP 幂等 → 写前落盘 → 重启 → 启动恢复补全幂等表与签名回执 → 重试同键重放 / 对账 / 启动扫描收敛 → 仍不明进 <code>unknown</code> 人工判定；不自动重试写操作</td></tr><tr><td>PEP 白名单</td><td>工具清单、权限、重启目标、审批要求由平台定死；系统方配置与 skill 包不能增删改</td></tr><tr><td>边界</td><td><strong>脑死亡场景（agentd 死透）自锚无能为力</strong>：触点无大脑，兜底是 OS 级看门狗（Windows 服务恢复策略 / systemd <code>Restart=always</code>）；自锚只覆盖星核活着时的自身足印管理</td></tr><tr><td>多实例</td><td>每实例一个自锚还是中心一个，列为待定（草案默认每实例一个，各管本实例足印）</td></tr><tr><td>实现范围</td><td>粗估 19–29 人日（含测试与文档，不含环境与生产服务托管）；列为 roadmap §1.4 候选增量 <strong>R-18</strong>，<strong>不排期</strong></td></tr></tbody></table></div>
+<h2 id="h-2"><a class="anchor" href="#h-2">#</a>1. 定位</h2>
+<h3 id="h-3"><a class="anchor" href="#h-3">#</a>1.1 是什么</h3>
+<p><strong>自锚（Self Anchor）</strong> 是星锚按锚定对象细分的一类（v7 §5.2，DEC-132）：与 <strong>OS 锚</strong>（锚操作系统）、<strong>中间件锚</strong>（锚 Redis/PGSQL 等 infra 层）、<strong>业务锚</strong>（锚 ERP/OA 等应用层）并列。它是<strong>随产品内置的第一等内建锚</strong>（接入形态轴「内置锚」），锚定对象是 <strong>Agent OS 自身运行时足印</strong>，不是宿主操作系统。</p>
+<ol><li><strong>内建</strong>：随产品交付、随星核运行时同生命周期，不单独部署、不由系统方配置 skill 包；但保留星锚一等语义——能力清单登记、治理关口、PEP、幂等键、签名回执、对账与审计，<strong>不是绕过治理的后门</strong>。</li><li><strong>锚自身运行时</strong>：只管 Agent OS 自己跑起来所需的进程、存储、证书、日志、磁盘与端口（见 §1.2）；不持有业务系统操作知识，不调用业务工具。</li><li><strong>与宿主 OS 解耦</strong>：宿主操作系统的单元、服务、journal、主机资源归 <strong>OS 锚</strong>（例如 cabin1-vm 上的 <code>osops</code> 5 工具与 <code>os-systemd</code>/<code>os-journal</code> 事件源）；自锚不重复 OS 锚的职责，换宿主 OS 不改变自锚的管理对象定义（实现层允许用小型平台适配器查询服务状态，概念与契约不绑定具体 OS）。</li><li><strong>与星核同生共死</strong>：自锚不是外部看门狗；agentd 死透时自锚也失能，兜底在 OS 级看门狗（§5.1）。</li><li><strong>尚未实现</strong>：目前只有本设计草案；实现登记为 roadmap §1.4 候选 R-18，<strong>不排期</strong>。</li></ol>
+<h3 id="h-4"><a class="anchor" href="#h-4">#</a>1.2 管理对象（Agent OS 自身运行时足印）</h3>
+<div class="table-wrap"><table><thead><tr><th>对象</th><th>具体内容</th><th>观测渠道（设计）</th><th>不在自锚范围</th></tr></thead><tbody><tr><td>agentd 进程/服务</td><td>星核运行时主进程、版本、启动时间、运行状态</td><td>自锚活体自检 + 服务状态查询（平台适配）；自身死透不可自报（§5.1）</td><td>宿主 OS 其他服务（OS 锚）</td></tr><tr><td>Temporal</td><td>Temporal 服务可达性、端口健康、worker/任务队列健康（只读）</td><td>端口探活 + 配置的进程/健康检查</td><td>Temporal 内部数据修复、宿主机调度</td></tr><tr><td>存储库</td><td>bbolt <code>core.db</code> 文件大小/桶条目数/审计链状态；PostgreSQL 连接可达、库大小、关键表计数（只读统计）</td><td>复用 <code>GET /api/admin/storage/stats</code>（CTR-H-33）同源只读统计或存储驱动只读接口</td><td>备份/恢复/迁移、SQL 调优（运维流程）</td></tr><tr><td>证书</td><td>CA、南向、北向、触点客户端证书的到期/可读状态</td><td><strong>复用 <code>security.cert_monitor</code></strong>（<code>governance.cert_expiry</code>、漏斗计数 <code>cert_expiry_warning</code>/<code>cert_expiry_critical</code>）</td><td>证书签发与自动续签（<code>scripts/cert-rotate</code> 人工 runbook）</td></tr><tr><td>日志</td><td>配置日志文件的大小与增长率（bytes/min），不含日志正文</td><td>文件 stat 差分</td><td>日志正文分析、SIEM 归集</td></tr><tr><td>var/ 磁盘水位</td><td>承载 <code>var/</code>（数据目录）卷的总量/已用/可用/使用率与目录占用</td><td>文件系统统计（Go 标准库/平台适配）</td><td>宿主 OS 根盘与其他挂载点（OS 锚）</td></tr><tr><td>南向/北向端口健康</td><td>配置的 <code>core.listen</code>（南向 gRPC/mTLS，默认 7443）、<code>northbound.listen</code>（默认 7545）、控制面回环端口（默认 7544，可选）</td><td>本地 TCP/TLS 探活（超时与连续失败阈值；不发业务请求、不带凭证）</td><td>防火墙/路由配置（OS/网络运维）</td></tr></tbody></table></div>
+<p>共同约束：只做只读统计；不采集业务数据；不读取日志正文（仅 <code>selfops.log_tail</code> 经治理按需读有限行）；不读取或输出密钥、私钥、DSN、令牌。</p>
+<h3 id="h-5"><a class="anchor" href="#h-5">#</a>1.3 与 OS 锚的分界（cabin1 示例）</h3>
+<ul><li>cabin1-vm 现有 <code>osops</code>（5 工具、<code>os-systemd</code>/<code>os-journal</code> 事件源）是 <strong>OS 锚、外挂形态</strong>：管宿主 VM 的 systemd 单元、journal 与主机资源。</li><li>自锚若在 cabin1 落地：管 <code>agentd</code>/Temporal/<code>var/cabin1</code>/<code>core.db</code>/证书/7443/7545；OS 锚负责宿主级看门狗把死掉的进程拉起来，自锚负责「星核活着时的自身足印管理」。</li><li>同一卷盘被两边同时观测不冲突：OS 锚报宿主根盘，自锚报承载 <code>var/</code> 的数据目录卷；职责与处置流程分开。</li></ul>
+<h2 id="h-6"><a class="anchor" href="#h-6">#</a>2. 事件源设计</h2>
+<h3 id="h-7"><a class="anchor" href="#h-7">#</a>2.1 沿用现有事件模型</h3>
+<ul><li>自锚是星锚一类，事件走<strong>同一条</strong>南向上行 <code>Event</code>（CTR-S-04）：<code>event_id, touchpoint_id, source, schema_id, schema_version, cursor, dedup_key, priority, sensitivity, occurred_at_ms, payload, trace_id, replay, entity_id, event_type</code>；每 <code>(touchpoint_id, source)</code> 游标严格递增，经 L0 去重、事件日志、漏斗/L1/触发器，不新增第二套事件通道或传输。</li><li>事件源在能力清单 <code>events[]</code> 登记（<code>source, schema_id, schema_version, priority_default, sensitivity_default, estimated_events_per_min, local_processing</code>），沿用现有配置字段模式：<code>kind</code>、<code>interval_ms</code>、<code>schema_id</code>、<code>schema_version</code>、<code>priority_default</code>、<code>sensitivity_default</code>、<code>quota_per_min</code>、<code>local_processing</code>（阈值另列在自锚配置 §3.4）。</li><li>生成原则：<strong>状态迁移才发事件</strong>（进入异常/严重/恢复），加可选周期重发（<code>reemit_interval_ms</code>，默认 15 分钟）让长期未恢复的异常保持可见；同一状态不按每次轮询刷屏。<code>dedup_key</code> 由 <code>source + entity_id + state + 周期桶</code> 生成（草案：<code>sha256(source|entity_id|state|floor(occurred_at_ms/reemit_interval_ms))</code>），最终契约在实现时登记 SD §8.2/§8.6。</li><li>敏感度：默认 <code>S1</code>（运维遥测，不含业务数据与密钥；与现有 <code>os.*</code> 事件一致），所有事件显式标注；缺省仍按 DEC-11 最严 <code>S3</code> fail-closed。payload 不含日志正文、密钥、私钥、DSN、令牌。</li></ul>
+<h3 id="h-8"><a class="anchor" href="#h-8">#</a>2.2 事件源清单</h3>
+<div class="table-wrap"><table><thead><tr><th>事件源（source）</th><th>kind（草案）</th><th>默认间隔</th><th>schema_id（v1）</th><th>触发条件</th><th>默认优先级</th><th>entity_id</th></tr></thead><tbody><tr><td><code>self-process</code> 进程存活</td><td><code>self-process-poll</code></td><td>10s</td><td><code>self.process.unavailable</code> / <code>self.process.recovered</code></td><td>配置的运行时进程连续 3 次缺失/探活失败；恢复时发 recovered</td><td>HIGH</td><td><code>&lt;role&gt;:&lt;name&gt;</code>，如 <code>temporal:temporal</code></td></tr><tr><td><code>self-port</code> 端口探活</td><td><code>self-port-probe</code></td><td>15s</td><td><code>self.port.unhealthy</code> / <code>self.port.recovered</code></td><td>连续 3 次探活失败（单次超时 2s）；恢复时发 recovered</td><td>HIGH</td><td><code>port:&lt;name&gt;</code>，如 <code>port:south</code></td></tr><tr><td><code>self-disk</code> 磁盘水位</td><td><code>self-disk-poll</code></td><td>60s</td><td><code>self.disk.watermark</code> / <code>self.disk.recovered</code></td><td>数据目录所在卷使用率 ≥ <code>warn_pct</code>（80）→ warn；≥ <code>critical_pct</code>（90）→ critical；回落到 warn 以下 → recovered</td><td>NORMAL（warn）/ HIGH（critical）</td><td><code>disk:&lt;volume&gt;</code>，如 <code>disk:data_dir</code></td></tr><tr><td><code>self-log</code> 日志增长率</td><td><code>self-log-growth-poll</code></td><td>60s</td><td><code>self.log.growth_anomaly</code> / <code>self.log.growth_recovered</code></td><td>配置日志文件增长率 ≥ <code>growth_bytes_per_min</code>（默认 1 MiB/min）持续 2 个窗口，或单文件 ≥ <code>max_file_bytes</code>（默认 512 MiB）；恢复时发 recovered</td><td>NORMAL</td><td><code>log:&lt;name&gt;</code></td></tr><tr><td><code>self-cert</code> 证书</td><td><code>self-cert-bridge</code>（复用 <code>security.cert_monitor</code>）</td><td>随 <code>security.cert_monitor.check_interval_ms</code>（默认 6h）</td><td><code>self.cert.expiring</code> / <code>self.cert.recovered</code></td><td>复用 <code>security.cert_monitor</code> 的 <code>governance.cert_expiry</code> 结果：warning/critical/expired/unreadable 产生事件，恢复产生 recovered</td><td>HIGH / CRITICAL</td><td><code>cert:&lt;name&gt;</code></td></tr><tr><td><code>self-store</code> 存储库大小</td><td><code>self-store-poll</code></td><td>300s</td><td><code>self.store.pressure</code> / <code>self.store.unavailable</code> / <code>self.store.recovered</code></td><td>存储库不可达 → unavailable；大小或小时增长率越阈值 → pressure；恢复 → recovered</td><td>HIGH / NORMAL</td><td><code>store:&lt;name&gt;</code>，如 <code>store:core</code></td></tr></tbody></table></div>
+<p>说明：</p>
+<ul><li><strong>进程存活</strong>只监视 Agent OS 运行时进程（Temporal、配置的配套进程）与自身活体自检；<strong>agentd 自身死透无法自报</strong>（§5.1），由 OS 级看门狗负责；不枚举宿主全部进程。</li><li><strong>端口探活</strong>只探配置的自身监听端口与 Temporal 端口；纯 TCP/TLS 连接，不调用需鉴权接口、不发送令牌。</li><li><strong>证书</strong>不另起扫描器：复用 <code>security.cert_monitor</code> 的配置、巡检结果、治理告警、审计与漏斗计数；自锚仅把结果桥接为自锚事件（携带证书名、角色、到期时间、剩余天数、状态）；若 <code>security.cert_monitor</code> 未启用，本事件源同步不可用（不另起扫描器，配置校验提示）。</li><li><strong>存储库大小</strong>复用 CTR-H-33 同源只读统计（bbolt 文件字节/桶条目数/审计链；PostgreSQL 库大小/连接可达），不查业务明细、不输出 DSN/凭据。</li><li><strong>日志增长率</strong>只做文件 stat 差分，不读、不上传日志正文；正文只经 <code>selfops.log_tail</code> 受控读取。</li></ul>
+<h3 id="h-9"><a class="anchor" href="#h-9">#</a>2.3 事件 schema 草案</h3>
+<p>沿用 CTR-S-04 信封；<code>schema_id</code> 与 <code>event_type</code> 同名，<code>schema_version=&quot;1&quot;</code>。事件示例（草案；<code>touchpoint_id</code> 建议预留 <code>self</code>，最终命名待定）：</p>
+<pre><code>{&quot;event_id&quot;:&quot;evt-6f2c9d41-a8b0&quot;,&quot;touchpoint_id&quot;:&quot;self&quot;,&quot;source&quot;:&quot;self-disk&quot;,&quot;cursor&quot;:7,&quot;schema_id&quot;:&quot;self.disk.watermark&quot;,&quot;schema_version&quot;:&quot;1&quot;,&quot;event_type&quot;:&quot;self.disk.watermark&quot;,&quot;entity_id&quot;:&quot;disk:data_dir&quot;,&quot;dedup_key&quot;:&quot;sha256:5b1d…&quot;,&quot;priority&quot;:&quot;HIGH&quot;,&quot;sensitivity&quot;:&quot;S1&quot;,&quot;occurred_at_ms&quot;:1798464000000,&quot;trace_id&quot;:&quot;9c2a…&quot;,&quot;replay&quot;:false,&quot;payload&quot;:{&quot;type&quot;:&quot;self.disk.watermark&quot;,&quot;volume&quot;:&quot;data_dir&quot;,&quot;path_alias&quot;:&quot;var&quot;,&quot;total_bytes&quot;:107374182400,&quot;used_bytes&quot;:98200000000,&quot;free_bytes&quot;:9174182400,&quot;used_pct&quot;:91.5,&quot;level&quot;:&quot;critical&quot;,&quot;warn_pct&quot;:80,&quot;critical_pct&quot;:90}}</code></pre>
+<p>各事件 payload 必填字段（草案）：</p>
+<div class="table-wrap"><table><thead><tr><th>schema_id</th><th>必填 payload 字段</th><th>备注</th></tr></thead><tbody><tr><td><code>self.process.unavailable</code> / <code>self.process.recovered</code></td><td><code>type, name, role, state(unavailable|recovered), last_seen_ms, consecutive_failures</code>；可选 <code>pid, reason</code></td><td>只含运行时进程角色与状态</td></tr><tr><td><code>self.port.unhealthy</code> / <code>self.port.recovered</code></td><td><code>type, name, address, protocol(tcp|tls), ok, latency_ms, consecutive_failures, error_class</code></td><td><code>error_class</code> 枚举如 <code>connect_refused</code>/<code>timeout</code>/<code>tls_failed</code>/<code>other</code>；不含证书内容</td></tr><tr><td><code>self.disk.watermark</code> / <code>self.disk.recovered</code></td><td><code>type, volume, path_alias, total_bytes, used_bytes, free_bytes, used_pct, level(warn|critical|recovered), warn_pct, critical_pct</code></td><td><code>path_alias</code> 为配置别名，不暴露敏感绝对路径</td></tr><tr><td><code>self.log.growth_anomaly</code> / <code>self.log.growth_recovered</code></td><td><code>type, name, size_bytes, growth_bytes_per_min, window_ms, threshold_bytes_per_min, exceeded_windows</code></td><td>只含大小与速率，不含日志行</td></tr><tr><td><code>self.cert.expiring</code> / <code>self.cert.recovered</code></td><td><code>type, name, role, state(warning|critical|expired|unreadable|recovered), days_left, warn_days, not_after_ms</code></td><td>复用 <code>security.cert_monitor</code> 结果；不含私钥/密钥路径内容</td></tr><tr><td><code>self.store.pressure</code> / <code>self.store.unavailable</code> / <code>self.store.recovered</code></td><td><code>type, name, driver(bbolt|postgres), reachable, db_bytes, growth_bytes_per_hour, level(warn|critical|recovered)</code>；可选 <code>audit_chain_valid, bucket_count</code></td><td>只读统计，不含 key/正文/DSN</td></tr></tbody></table></div>
+<h3 id="h-10"><a class="anchor" href="#h-10">#</a>2.4 采集与上报</h3>
+<ul><li>采集在自锚进程内按源独立 goroutine 运行，单源超时互不阻塞；每源有界队列，沿用星锚游标/去重/信用背压语义。</li><li>断线重连按既有 <code>Welcome.acked_cursors</code> 续传；自锚游标、未确认队列、幂等表与回执持久化在平台存储的独立命名空间（与星核同库分区或独立库，实现时定），重启不丢。</li><li>事件只在状态迁移与重发周期产生，避免把轮询噪声灌进漏斗；治理阈值告警路径（<code>security.cert_monitor</code>、存储等）继续复用现有治理告警、漏斗计数与审计，不另造一套。</li></ul>
+<h2 id="h-11"><a class="anchor" href="#h-11">#</a>3. 工具集设计（self-ops）</h2>
+<p><code>self-ops</code> 是 <code>osops</code> 的自锚版：工具名、契约、白名单由平台定义，不随系统方配置；所有调用走既有星核治理关口（<code>PrepareStep</code>/<code>AuthorizeCommand</code>）与自锚本地 PEP。</p>
+<h3 id="h-12"><a class="anchor" href="#h-12">#</a>3.1 工具清单</h3>
+<div class="table-wrap"><table><thead><tr><th>工具</th><th>类别</th><th>副作用 / 审批</th><th>权限 scope</th><th>敏感度</th><th>幂等</th><th>输入（草案）</th><th>输出要点</th></tr></thead><tbody><tr><td><code>selfops.status</code></td><td>只读</td><td><code>READ_ONLY</code>；无审批</td><td><code>selfops.read</code></td><td>S1</td><td>是</td><td><code>{}</code></td><td>版本、启动时间/uptime、各组件健康摘要（agentd/Temporal/存储/证书/端口/事件源）；不含密钥、DSN、令牌</td></tr><tr><td><code>selfops.processes</code></td><td>只读</td><td><code>READ_ONLY</code>；无审批</td><td><code>selfops.read</code></td><td>S1</td><td>是</td><td><code>{}</code></td><td>仅配置的 Agent OS 运行时进程：<code>name/role/pid/state/started_at_ms</code>；不返回任意宿主进程</td></tr><tr><td><code>selfops.disk</code></td><td>只读</td><td><code>READ_ONLY</code>；无审批</td><td><code>selfops.read</code></td><td>S1</td><td>是</td><td><code>{}</code></td><td>数据目录卷与 <code>var/</code> 占用、日志目录大小、存储库文件大小、水位状态</td></tr><tr><td><code>selfops.log_tail</code></td><td>只读</td><td><code>READ_ONLY</code>；无审批</td><td><code>selfops.read</code></td><td>S2</td><td>是</td><td><code>{name(白名单日志名), lines(默认 50, 上限 200), max_bytes(上限 65536)}</code></td><td>从平台配置的日志白名单读尾部 N 行；截断超长行/字节；拒绝任意路径与符号链接；不返回密钥字段</td></tr><tr><td><code>selfops.restart_runtime</code></td><td>受控写</td><td><code>REVERSIBLE_WRITE</code>；写默认审批（1 名非请求人审批人），审批不可关闭；幂等</td><td><code>selfops.restart</code></td><td>S1</td><td>是</td><td><code>{target(平台固定枚举，草案仅 &quot;agentd&quot;), reason?(≤200 字符)}</code></td><td>写前落盘幂等记录后调用平台重启原语；目标白名单固定；结果回执/对账见 §3.3</td></tr></tbody></table></div>
+<ul><li>只读四件套是「自身状态 / 进程列表 / 磁盘 / 日志尾部」，不提供任意文件读、任意命令执行、任意 PID 信号。</li><li><code>selfops.restart_runtime</code> 只接受平台固定目标白名单（草案 <code>agentd</code>；是否纳入 Temporal 等运行时组件见 §5.4），不接受任意服务名、路径、参数或命令行；不提供 shell。</li><li><code>selfops.log_tail</code> 仅在日志白名单内读取尾部有限行；返回内容按 S2 敏感度治理与审批可见性裁剪；日志写入侧继续遵守「不落密钥/令牌」的既有约束。</li></ul>
+<h3 id="h-13"><a class="anchor" href="#h-13">#</a>3.2 PEP 白名单与治理</h3>
+<ol><li><strong>平台定死</strong>：自锚能力清单（工具清单、副作用、权限、敏感度、幂等、回滚声明、重启目标枚举、审批要求、每小时重启次数上限）由平台代码常量生成；配置与 skill 包不能新增/修改/删除工具，不能放宽审批或改目标枚举。系统方配置只允许观测参数（间隔、阈值、日志文件别名等，见 §3.4）。</li><li><strong>本地 PEP 顺序</strong>（同 SD §3.2.6 第 5 步，fail-closed）：① <code>RequesterToken</code> 验签、受众=自锚、<code>act=agentos-core</code>、未过期、<code>issued_at</code> 不超前 5 分钟；② 工具在固定清单中，读命令不得指向写工具；③ <code>scope</code> 覆盖工具权限；④ 敏感度不超令牌上限；⑤ <code>args_digest=DigestJSON(params)</code>；⑥ 写操作必须带 <code>idempotency_key</code>：同键同摘要 → 返回原已签名回执（幂等命中，不重复执行）、同键不同摘要 → <code>denied/idempotency_key_conflict</code>、在途同键不同 <code>command_id</code> → <code>allowed/outcome=unknown/reason=in_progress</code>；⑦ 写操作必须有审批凭证（签名、工具、<code>args_digest</code>、<code>idempotency_key</code>、task/run/step、过期、审批人数；无凭证 → 上行 <code>ApprovalRequest</code> 并回 <code>needs_approval/approval_required</code>，不执行、不写幂等表）；⑧ <code>deadline_ms</code> 未过；⑨ 执行工具。</li><li><strong>审批与急停/接管</strong>：<code>selfops.restart_runtime</code> 为可逆写，按 DEC-10 需 1 名非请求人审批人，审批凭证与 <code>args_digest</code>/<code>idempotency_key</code> 绑定，审批摘要写明「自重启将短暂中断星核运行时，在途任务由 Temporal 恢复，未闭环步骤按 MS-02 对账」；急停/手动接管经既有治理关口阻断下发（<code>estop_active</code>/<code>takeover_active</code>）。</li><li><strong>权限归属</strong>：<code>selfops.read</code>、<code>selfops.restart</code> 只授予平台运维类请求人/触发器（具体角色映射实现时按 <code>security.control.roles</code> 与 <code>approvers</code> 落 SD 配置契约，草案不新增角色名）。</li></ol>
+<h3 id="h-14"><a class="anchor" href="#h-14">#</a>3.3 受控自重启的整条收敛链</h3>
+<p>自重启的特殊性：执行者是星核运行时自身，执行动作会终止当前进程、断开南向连接并丢掉内存态。收敛依赖三件事——<strong>写前持久化的幂等记录</strong>、<strong>外置状态（Temporal/存储）</strong>、<strong>MS-02 的重试/对账/unknown 机制</strong>（SD §3.2.6、§3.6、§6.5；DEC-24..32）。</p>
+<p><strong>幂等记录（草案 <code>SelfIdemRecord</code>）</strong>：<code>idempotency_key, args_digest, command_id, task_id, run_id, step_id, target, state(in_progress|restart_issued|executed|failed), boot_id_before, boot_id_after?, requested_at_ms, finished_at_ms?, result_json?, receipt_id?, receipt_json?</code>；<code>boot_id</code> 为进程启动标识（启动随机 nonce + pid/启动时间，草案）。记录在触发重启<strong>之前</strong> fsync 落盘。</p>
+<p><strong>收敛链（按顺序）</strong>：</p>
+<div class="table-wrap"><table><thead><tr><th>步骤</th><th>星核侧</th><th>自锚侧</th><th>结果/证据</th></tr></thead><tbody><tr><td>1 治理与审批</td><td><code>AuthorizeCommand</code> 复检急停/接管/权限 <code>selfops.restart</code>/敏感度/预算/<code>args_digest</code>；<code>approval.mode=precheck</code> 默认创建审批并挂起；合格审批人（非请求人）批准后发凭证；<code>pep</code> 模式由触点 PEP 发起 <code>ApprovalRequest</code></td><td>无凭证写命令回 <code>needs_approval</code>，不执行、不写幂等表</td><td>审批记录 pending → approved；审计 <code>approval</code>；<code>args_digest</code> 绑定</td></tr><tr><td>2 下发</td><td>构造 <code>Command{action:&quot;write&quot;, tool_name:&quot;selfops.restart_runtime&quot;, params:{target,reason}, idempotency_key=sha256(&quot;idem|task|run|step&quot;)}</code>；步骤落 <code>dispatched</code></td><td>按 <code>command_seq_window</code> 收令并上行 <code>Ack</code>（收到）</td><td>步骤 <code>dispatched → acked</code>；同一 Activity 重试复用同一幂等键</td></tr><tr><td>3 PEP 与幂等查表</td><td>等待回执</td><td>按 §3.2 校验；查幂等表：未命中→继续；<code>executed</code>/<code>failed</code>→返回原签名回执（幂等重放，不再执行）；<code>in_progress</code>/<code>restart_issued</code>→<code>allowed/outcome=unknown/reason=in_progress</code>（不并发重复执行）；同键不同摘要→<code>denied/idempotency_key_conflict</code></td><td>幂等命中不产生第二次副作用</td></tr><tr><td>4 写前落盘与触发</td><td>连接可能在此后断开</td><td>先写 <code>in_progress</code> 记录并 fsync；调用平台固定重启原语（Windows 服务恢复/受管服务或 systemd <code>Restart=always</code> 触发重启），受理后更新 <code>restart_issued</code> 并 fsync；随后优雅退出（停收新命令、落盘、关连接）。若原语被拒且进程仍在：置 <code>failed</code>，回签名回执 <code>outcome=failed</code>（无副作用）</td><td>记录先于副作用存在：<strong>有记录才可能有重启；无记录就不可能已重启</strong></td></tr><tr><td>5 重启后启动恢复</td><td>连接断开（心跳超时/流关闭），步骤仍 <code>dispatched</code>/<code>acked</code>；Temporal 工作流与状态在外置存储</td><td>进程由看门狗拉起；自锚启动读未终态记录：当前 <code>boot_id != boot_id_before</code> 且启动稳定（通过就绪宽限期）→ 置 <code>executed</code>，写 <code>boot_id_after</code>/新 pid/完成时间，生成并持久化签名回执（同 <code>idempotency_key</code>/<code>args_digest</code>，<code>outcome=succeeded</code>，<code>result_json</code> 标 <code>restarted=true</code>）；<code>boot_id</code> 未变→保持 <code>in_progress</code> 交对账/人工</td><td>启动恢复补全幂等表与回执；状态不丢</td></tr><tr><td>6a 重放收敛（同键重试）</td><td>Activity 重试（<code>command.max_attempts</code> 默认 3，同幂等键）到达后，自锚 PEP 命中 <code>executed</code> → 返回原签名回执（不再次重启）；星核验签、绑定核对后步骤 <code>succeeded</code></td><td>返回原回执 <code>idempotent_replay</code></td><td>常见路径：重连后同键重试即收敛</td></tr><tr><td>6b 对账收敛（Receipt 缺失/超时）</td><td>重试耗尽 → <code>ReconcileStep</code> 下发 <code>Command{action:&quot;reconcile&quot;, params:{idempotency_key}}</code>；<code>in_progress</code> 在 <code>reconcile.in_progress_max_wait_ms</code>（默认 30000）内按 <code>reconcile.poll_interval_ms</code>（默认 200）轮询；<code>executed</code> 取原回执推进终态；<code>not_executed</code> 按失败处理；不自动重试写操作</td><td>查在途表/幂等表：在途→<code>in_progress</code>；已落幂等表→<code>reconcile_status=executed</code> + 原回执；未命中→<code>not_executed</code></td><td>回执丢失或进程重启在途均可对账收敛</td></tr><tr><td>6c 启动扫描收敛</td><td>星核自身重启后启动扫描未闭环步骤（<code>dispatched</code>/<code>acked</code>/<code>reconciling</code>）自动发起对账（<code>startup_reconcile</code> 审计）；成功推进终态、失败进入 unknown</td><td>同 6b 回答对账</td><td>覆盖「执行者=星核自身」的启动恢复路径</td></tr><tr><td>7 结果不明 → unknown 人工判定</td><td>对账轮询超时仍 <code>in_progress</code>（例如记录存在但无法证明新启动：<code>boot_id</code> 未变且迟迟未重启），或回执/对账均无法判定 → 步骤/任务 <code>unknown</code>，<code>unknown_queue</code> 状态 <code>pending_manual_reconciliation</code>，任务 <code>failed/manual_reconciliation_required</code>；<strong>不自动重试写操作、不二次重启</strong>；经 <code>POST /hub/v1/unknown/resolve</code>（<code>executed</code>/<code>not_executed</code>）人工判定并写审计</td><td>保持记录原状态，不猜测；等待人工判定或下次对账</td><td>控制台展示「结果待确认 / 待人工判定」（DEC-131 术语）；判定后按既有 unknown 流程收尾</td></tr></tbody></table></div>
+<p>补充分支：</p>
+<ul><li><strong>重启原语前置检查（fail-closed）</strong>：工具执行前确认自身运行在可被拉起的受管形态（服务管理器/编排）或其重启原语可用；若不存在（例如脚本启动、退出后无人拉起），直接拒绝 <code>restart_unavailable</code>，<strong>不杀进程、不写副作用</strong>——避免「自杀了却没人拉起」。</li><li><strong>命令未达自锚</strong>（下发前连接断）：无幂等记录 → 重启后同键重试时按未命中执行一次；因记录先于副作用落盘，不存在「已重启但无记录」导致重复重启的窗口。</li><li><strong>回执已签但传输丢失</strong>：同键重试或对账只返回原回执，不重复执行。</li><li><strong>触发被拒/执行失败</strong>：置 <code>failed</code> 并回失败回执（失败终态也写幂等表，同键重放原失败回执，不自动重试写）。</li><li><strong>重启风暴防护</strong>：平台固定上限（草案每小时最多 3 次自重启/冷却窗），超限直接拒绝并在审计记录，防止故障循环中反复重启。</li><li><strong>审计</strong>：沿用既有 <code>command</code>/<code>reconcile</code>/<code>approval</code> 审计与哈希链，自锚重启记录（请求/触发/完成/失败）写入审计 detail，不新增哈希链字段；不输出密钥或令牌。</li></ul>
+<h3 id="h-15"><a class="anchor" href="#h-15">#</a>3.4 配置清单（草案，未实现）</h3>
+<div class="table-wrap"><table><thead><tr><th>配置项（草案）</th><th>默认（草案）</th><th>说明</th><th>是否平台固定</th></tr></thead><tbody><tr><td><code>self_anchor.enabled</code></td><td><code>false</code></td><td>功能开关；R-18 实现前不生效、不注册</td><td>平台</td></tr><tr><td><code>self_anchor.touchpoint_id</code></td><td>预留（草案 <code>self</code>）</td><td>内置星锚身份，不得与外部星锚冲突</td><td>平台</td></tr><tr><td><code>self_anchor.sources.process.{enabled,interval_ms,processes[]}</code></td><td><code>true / 10000 / [temporal]</code></td><td>仅 Agent OS 运行时进程名单</td><td>部分平台</td></tr><tr><td><code>self_anchor.sources.port.{enabled,interval_ms,timeout_ms,probes[]}</code></td><td><code>true / 15000 / 2000 / 取自自身监听配置</code></td><td>默认探自身监听端口与 Temporal，不写死端口</td><td>观测参数可配</td></tr><tr><td><code>self_anchor.sources.disk.{enabled,interval_ms,warn_pct,critical_pct}</code></td><td><code>true / 60000 / 80 / 90</code></td><td>只统计承载 <code>var/</code> 的数据目录卷</td><td>观测参数可配</td></tr><tr><td><code>self_anchor.sources.log.{enabled,interval_ms,growth_bytes_per_min,max_file_bytes,log_files[]}</code></td><td><code>true / 60000 / 1048576 / 536870912 / 配置日志别名</code></td><td>仅 stat 文件大小，不读正文</td><td>观测参数可配</td></tr><tr><td><code>self_anchor.sources.cert</code></td><td>复用 <code>security.cert_monitor</code></td><td>不新增扫描器与配置段</td><td>复用现有</td></tr><tr><td><code>self_anchor.sources.store.{enabled,interval_ms,warn_bytes,critical_bytes,growth_bytes_per_hour}</code></td><td><code>true / 300000 / 1 GiB / 4 GiB / …</code>（草案，待实测定）</td><td>只读统计，复用 CTR-H-33 同源数据</td><td>观测参数可配</td></tr><tr><td><code>self_anchor.tools.whitelist / permissions / approval / restart_targets[] / restart_rate_limit</code></td><td>平台常量（草案目标 <code>agentd</code>，3 次/小时）</td><td><strong>系统方配置与 skill 包不可增删改</strong></td><td>平台固定</td></tr></tbody></table></div>
+<h2 id="h-16"><a class="anchor" href="#h-16">#</a>4. 实现范围估算（不实现）</h2>
+<div class="table-wrap"><table><thead><tr><th>工作项</th><th>内容</th><th>粗估（人日）</th></tr></thead><tbody><tr><td>内置锚骨架与契约登记</td><td>预留 <code>touchpoint_id</code>、能力清单固定生成、内置通道/回环接入、PEP 固定白名单、独立命名空间幂等/回执/游标表、配置 schema 与校验、SD 契约主表补录</td><td>4–6</td></tr><tr><td>事件源六类</td><td>进程存活、端口探活、磁盘水位、日志增长率、证书桥接（复用 <code>security.cert_monitor</code>）、存储库大小；状态迁移/重发/去重/敏感度/单测</td><td>4–6</td></tr><tr><td>self-ops 工具集</td><td>4 只读 + 1 受控写：输入校验、边界截断、日志白名单、只读统计、工具契约声明、审计接入</td><td>3–5</td></tr><tr><td>受控自重启收敛链</td><td>审批/凭证接入、幂等记录写前落盘、平台重启原语（Windows 服务恢复 / systemd <code>Restart=always</code> 适配）、启动恢复补全、同键重放/对账/启动扫描/unknown 集成、重启上限与 E2E（含 kill/断线注入）</td><td>5–8</td></tr><tr><td>测试、验收与文档</td><td>单测、故障注入 E2E、配置校验、验收记录、SD/roadmap/设计 HTML 同步</td><td>3–4</td></tr><tr><td><strong>合计</strong></td><td>粗估，含测试与文档，不含等待用户时间、不含生产环境托管与多实例中心视图</td><td><strong>19–29 人日</strong></td></tr></tbody></table></div>
+<p>实现前置条件（待满足后再谈排期）：① 目标部署形态具备 OS 级看门狗（Windows 服务恢复策略 / systemd <code>Restart=always</code> / 生产编排 liveness）；② 多实例自锚形态有结论；③ SD 契约主表登记新 touchpoint、事件 schema、工具契约、配置与错误码；④ 用户确认排期。</p>
+<p><strong>Roadmap 登记</strong>：<code>docs/design/roadmap.md</code> §1.4 候选增量 <strong>R-18（自锚实现）</strong>，状态「候选，不排期」；触发条件建议：首舱段稳定运行后出现 Agent OS 自身运行时足印治理需求，且 OS 级看门狗与多实例形态已明确。</p>
+<h2 id="h-17"><a class="anchor" href="#h-17">#</a>5. 边界（诚实）</h2>
+<h3 id="h-18"><a class="anchor" href="#h-18">#</a>5.1 脑死亡场景：自锚无能为力</h3>
+<p><strong>agentd 死透（进程不存在、启动即崩、僵死不可调度、宿主机断电）时，自锚随星核同生共死——触点无大脑，无法自检、无法上报事件、无法回应对账，也无法自己把自己拉起来。</strong> 兜底必须是 <strong>OS 级看门狗</strong>：</p>
+<div class="table-wrap"><table><thead><tr><th>场景</th><th>自锚能否处理</th><th>兜底</th></tr></thead><tbody><tr><td>agentd 崩溃/被 kill -9</td><td>不能（自锚同进程同死）</td><td>Windows 服务恢复策略（SCM Recovery：失败后重启服务、设置重置周期与重启次数）或 systemd <code>Restart=always</code>（配 <code>RestartSec</code>、<code>StartLimitBurst</code>）；生产容器编排 liveness/restartPolicy。拉起后状态由 Temporal + 外置存储恢复（MS-04 重启 E2E 已验）；自锚重启后按 §3.3 启动恢复收敛未终态记录与回执</td></tr><tr><td>agentd 僵死/假死（进程在但事件循环卡死）</td><td>不能保证（同进程可能无响应）</td><td>进程外健康探针（TCP/HTTP <code>/healthz</code>）配合服务管理器/编排 liveness 重启；自锚不是外部监督者</td></tr><tr><td>宿主机断电/内核故障</td><td>不能</td><td>基础设施重启 + 服务管理器自动拉起 + 外置存储恢复</td></tr><tr><td>星核活着但自身足印异常（磁盘水位、端口、日志增长、存储库大小、证书、配套进程）</td><td>能：事件上报 + 只读诊断 + 经审批的受控自重启</td><td>治理告警/审批/审计；超越阈值或审批拒绝按治理流程处置</td></tr></tbody></table></div>
+<p>诚实声明：当前 cabin1 开发形态的 <code>agentd</code> 由脚本启动（<code>var/cabin1/start-core.ps1</code>），尚未注册为受管 OS 服务；上述 Windows 服务恢复策略/systemd <code>Restart=always</code> 是部署侧兜底，需在 R-18 实现或生产部署时一并落地，不属于自锚自身能力。自锚只覆盖<strong>星核活着时</strong>的自身足印管理。</p>
+<h3 id="h-19"><a class="anchor" href="#h-19">#</a>5.2 多实例部署</h3>
+<p>多实例部署时自锚是<strong>每实例一个（各管本实例足印）还是中心一个（聚合管理）</strong>，列为待定；草案默认每实例一个（最小惊讶、不新增跨实例控制面），若需跨实例汇聚视图另行设计，不阻塞单实例首版。</p>
+<h3 id="h-20"><a class="anchor" href="#h-20">#</a>5.3 不做清单</h3>
+<ul><li>宿主 OS 单元/服务/journal/主机资源与 OS 级看门狗（OS 锚与部署侧职责）。</li><li>业务系统接入与业务操作（业务锚）；业务数据读取。</li><li>证书自动续签（复用 <code>security.cert_monitor</code> 告警 + <code>scripts/cert-rotate</code> 人工 runbook）。</li><li>日志正文采集/分析/SIEM（仅 <code>selfops.log_tail</code> 受控读取有限行）。</li><li>备份/恢复/迁移、Temporal 内部修复、数据库调优。</li><li>任意 shell、任意文件读写、任意 PID 信号、任意服务重启。</li><li>绕过治理/审批、修改平台策略或工具白名单。</li><li>多实例中心视图（待定）；模型网关/外部依赖 SLA 监控。</li></ul>
+<h3 id="h-21"><a class="anchor" href="#h-21">#</a>5.4 待定项（留待用户复核或实现时定）</h3>
+<ol><li>自锚 <code>touchpoint_id</code> 命名与保留值（草案 <code>self</code>）。</li><li>内置锚与星核的通信形态：进程内调用还是回环 gRPC/mTLS（两者都须保持星锚协议语义与审计，不新增第二套传输语义）。</li><li><code>selfops.restart_runtime</code> 重启目标白名单（仅 <code>agentd</code>，还是含 Temporal 等运行时组件）。</li><li>自重启审批严格度（草案：可逆写、1 名非请求人审批；是否提升为双人或限定平台运维角色）。</li><li>多实例自锚形态（每实例一个 / 中心一个）。</li><li>是否内置平台 <code>self-ops</code> skill 及其命名（skill 复用度归「平台内建一份」）。</li><li>阈值默认值（磁盘 80/90、日志 1 MiB/min、存储库大小阈值）与日志尾部敏感度（草案 S2）。</li><li>实现排期（当前 R-18 候选，不排期）。</li></ol>
+<h2 id="h-22"><a class="anchor" href="#h-22">#</a>6. 与 roadmap 的关系</h2>
+<p>本草案不改变任何已定决定、不新增协议字段、不改代码与标识符；仅为 R-18（自锚实现）候选做实现前设计。roadmap §1.4 已登记「R-18（候选，不排期）：自锚实现」，并登记本刀（概念落档 + 自锚设计草案）进度记录；是否排期由用户后续决定。</p>
+  </article>
+  </div>
+  <div class="footer-note">Agent OS · docs/design/self-anchor-design.html · 由 docs/design/self-anchor-design.md 生成（文本一致；图为内联 SVG）</div>
+</div>
+</div>
+<button class="back-top" type="button" aria-label="返回顶部">↑ 顶部</button>
+<script>
+(function(){
+  var links = Array.prototype.slice.call(document.querySelectorAll('.toc a'));
+  var map = {};
+  links.forEach(function(a){ map[a.getAttribute('href').slice(1)] = a; });
+  var heads = Array.prototype.slice.call(document.querySelectorAll('h2[id],h3[id]'));
+  function setActive(id){
+    links.forEach(function(a){ a.classList.remove('active'); });
+    if (map[id]) map[id].classList.add('active');
+  }
+  if ('IntersectionObserver' in window) {
+    var obs = new IntersectionObserver(function(entries){
+      var vis = entries.filter(function(e){ return e.isIntersecting; });
+      if (vis.length) setActive(vis[0].target.id);
+    }, { rootMargin: '-10% 0px -75% 0px', threshold: 0 });
+    heads.forEach(function(h){ obs.observe(h); });
+    if (heads.length) setActive(heads[0].id);
+  }
+  var btn = document.querySelector('.back-top');
+  window.addEventListener('scroll', function(){
+    if (window.scrollY > 600) btn.classList.add('show'); else btn.classList.remove('show');
+  });
+  btn.addEventListener('click', function(){ window.scrollTo({ top: 0, behavior: 'smooth' }); });
+})();
+</script>
+</body>
+</html>
