@@ -201,11 +201,30 @@ func TestMS07ConsoleUIEndToEnd(t *testing.T) {
 	}
 	env := startMS07RealEnv(t)
 	fixtures := ms07SeedUITest(t, env)
+	for k, v := range consoleV2SeedUI(t, env) {
+		fixtures[k] = v
+	}
+	mintV2 := func(subject, dept string, roles, scope []string, maxSens, jti string) string {
+		signer := identity.NewLocalSigner("agentos-local-idp", "local-idp-1", env.IDPKeys)
+		tok, serr := signer.Sign(identity.Claims{
+			Issuer: "agentos-local-idp", Subject: subject, Audience: []string{"agentos"},
+			ExpiresAt: time.Now().Add(30 * time.Minute).Unix(),
+			DeptID:    dept, Roles: roles, Scope: scope, MaxSensitivity: maxSens, JTI: jti,
+			ActChain: []string{subject, "agentos-core"},
+		})
+		if serr != nil {
+			t.Fatal(serr)
+		}
+		return tok
+	}
+	auditorTok := mintV2("auditor.li", "it-ops", []string{"auditor"}, []string{"*"}, "S3", "jti-v2-ui-auditor")
+	secTok := mintV2("sec.oncall", "it-ops", []string{"security_oncall"}, []string{"*"}, "S3", "jti-v2-ui-sec")
+	domTok := mintV2("domain.owner", "it-ops", []string{"domain_owner"}, []string{"*"}, "S3", "jti-v2-ui-dom")
 	tokenSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		signer := identity.NewLocalSigner("agentos-local-idp", "local-idp-1", env.IDPKeys)
 		tok, serr := signer.Sign(identity.Claims{
 			Issuer: "agentos-local-idp", Subject: "shortlived", Audience: []string{"agentos"},
-			ExpiresAt: time.Now().Add(-10 * time.Second).Unix(), DeptID: "it-ops", Roles: []string{"viewer"},
+			ExpiresAt: time.Now().Add(-120 * time.Second).Unix(), DeptID: "it-ops", Roles: []string{"viewer"},
 			Scope: []string{"alerting.read"}, MaxSensitivity: "S1", JTI: "jti-ms07-short",
 			ActChain: []string{"shortlived", "agentos-core"},
 		})
@@ -248,6 +267,9 @@ func TestMS07ConsoleUIEndToEnd(t *testing.T) {
 	add("MS07_TOKEN_OWNER", env.Tokens["owner"])
 	add("MS07_TOKEN_OPS", env.Tokens["ops"])
 	add("MS07_TOKEN_CAROL", env.Tokens["carol"])
+	add("MS07_TOKEN_AUDITOR", auditorTok)
+	add("MS07_TOKEN_SEC", secTok)
+	add("MS07_TOKEN_DOM", domTok)
 	add("MS07_TOKEN_URL", tokenSrv.URL)
 	add("MS07_SHOTS_DIR", shotsDir)
 	add("MS07_TPID", env.TPID)
@@ -255,16 +277,16 @@ func TestMS07ConsoleUIEndToEnd(t *testing.T) {
 		add(k, v)
 	}
 	requiredShots := []string{
-		"01-offline-file-login.png", "02-alice-events-funnel.png", "03-alice-task-detail.png",
-		"04-bob-single-approval.png", "05-bob-two-person-progress.png", "06-reject.png",
-		"07-expired.png", "08-conflict.png", "09-estop.png", "10-takeover-handoff.png",
-		"11-audit-takeover-and-chain.png", "12-receipt-detail.png", "13-unknown-resolved.png",
-		"14-session-expired.png", "15-alice-takeover-trimmed.png",
+		"01-login-offline.png", "02-map-live-wss.png", "03-todo-s2-trimmed.png",
+		"04-todo-breakglass-revealed.png", "05-timeline-seven-stages.png", "06-touchpoint-detail.png",
+		"07-audit-evidence.png", "08-manage-ops-touchpoint-access.png", "09-estop-global-confirm.png",
+		"10-estop-active-banner.png", "11-unknown-combined.png", "12-readonly-check.png",
+		"13-gate-modal.png", "14-auditor-readonly.png", "15-audit-chain.png",
 	}
 	for _, s := range requiredShots {
 		_ = os.Remove(filepath.Join(shotsDir, s))
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 210*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, nodePath, driver)
 	cmd.Env = cmdEnv

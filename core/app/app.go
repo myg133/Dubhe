@@ -466,6 +466,12 @@ func (a *App) startNorthbound() error {
 			}
 			return a.Orchestrator.NotifyEstop(ctx, scope, target, reason)
 		},
+		SendCommand: func(ctx context.Context, cmd *pb.Command) (*pb.Receipt, error) {
+			if a.Gateway == nil {
+				return nil, fmt.Errorf("gateway unavailable")
+			}
+			return a.Gateway.SendCommandAndWaitReceipt(ctx, cmd)
+		},
 		RuntimeStatus: func() map[string]any {
 			if a.Gateway == nil {
 				return map[string]any{}

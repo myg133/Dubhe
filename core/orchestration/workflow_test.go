@@ -39,8 +39,15 @@ type fakeGateway struct {
 
 	loseReceiptOnce map[string]bool
 
-	loseReceiptAlways map[string]bool
-	execCalls         map[string]int
+	loseReceiptAlways   map[string]bool
+	execCalls           map[string]int
+	reconcileInProgress bool
+}
+
+func (f *fakeGateway) setReconcileInProgress(v bool) {
+	f.mu.Lock()
+	f.reconcileInProgress = v
+	f.mu.Unlock()
 }
 
 func newFakeGateway(t *testing.T, tpKP *sign.KeyPair, corePub ed25519.PublicKey, summary *pb.SkillSummary, doc *pb.SkillDocument) *fakeGateway {
@@ -136,6 +143,13 @@ func (f *fakeGateway) reconcile(cmd *pb.Command) (*pb.Receipt, error) {
 		ReceiptId: "rcpt-rec-" + uuid.NewString()[:6], CommandId: cmd.CommandId, TaskId: cmd.TaskId, RunId: cmd.RunId, StepId: cmd.StepId,
 		IdempotencyKey: p.IdempotencyKey, Decision: "allowed", Outcome: "succeeded", PolicyVersion: "pep.test",
 		StartedAtMs: now, FinishedAtMs: now, TouchpointId: "tp-1", Kind: "reconcile", ToolName: cmd.ToolName,
+	}
+	if f.reconcileInProgress {
+		r.Outcome = "unknown"
+		r.ReconcileStatus = "in_progress"
+		r.Reason = "in_progress"
+		_ = sign.SignReceipt(f.tpKP, r)
+		return r, nil
 	}
 	if orig, ok := f.idem[p.IdempotencyKey]; ok {
 		raw, _ := json.Marshal(orig)
@@ -542,6 +556,107 @@ func TestWorkflowEstopBlocksWriteCommand(t *testing.T) {
 	task, _, _ := f.state.GetTask("task-1")
 	if task.Status != TaskCanceled {
 		t.Fatalf("task state should be canceled, got %s", task.Status)
+	}
+}
+
+func TestWorkflowTakeoverFreezesReconcile(t *testing.T) {
+	f := newWorkflowFixture(t, "")
+	f.createTask()
+	writeIdem := governance.IdempotencyKey("task-1", "run-1", "step-2")
+	f.gw.loseReceiptAlways[writeIdem] = true
+	f.gw.setReconcileInProgress(true)
+	f.cfg.Reconcile = config.ReconcileConfig{Enabled: true, InProgressMaxWaitMs: 4000, PollIntervalMs: 20}
+	input := f.input()
+	input.Opts.ReconcileTimeoutMs = 5000
+	input.Opts.ReconcileMaxAttempts = 2
+
+	var suite testsuite.WorkflowTestSuite
+	env := suite.NewTestWorkflowEnvironment()
+	env.RegisterWorkflow(TaskWorkflow)
+	env.RegisterActivity(f.acts)
+	env.RegisterDelayedCallback(func() { f.approvePending(env) }, 1*time.Second)
+	env.RegisterDelayedCallback(func() {
+		_, _ = f.state.UpdateTask("task-1", func(ts *TaskState) error {
+			ts.TakenOver = true
+			ts.TakenOverBy = "operator"
+			ts.TakenOverAtMs = time.Now().UnixMilli()
+			return nil
+		})
+		env.SignalWorkflow(SignalTakeover, TakeoverSignal{Active: true, Scope: "task", Target: "task-1", Actor: "operator", Reason: "freeze drill"})
+	}, 1800*time.Millisecond)
+	frozenChecked := false
+	env.RegisterDelayedCallback(func() {
+		task, ok, _ := f.state.GetTask("task-1")
+		if !ok || task == nil {
+			t.Errorf("task missing during takeover freeze check")
+			return
+		}
+		if task.IsTerminal() {
+			t.Errorf("task must not become terminal while takeover freezes reconcile: %+v", task)
+			return
+		}
+		if !task.TakeoverPaused {
+			t.Errorf("takeover pause should be marked during freeze: %+v", task)
+			return
+		}
+		unknowns, _ := f.state.ListUnknown()
+		if len(unknowns) != 0 {
+			t.Errorf("unknown record must not be created while takeover freezes reconcile: %+v", unknowns)
+			return
+		}
+		frozenChecked = true
+		f.gw.setReconcileInProgress(false)
+		_, _ = f.state.UpdateTask("task-1", func(ts *TaskState) error {
+			ts.TakenOver = false
+			ts.TakenOverBy = ""
+			ts.TakeoverPaused = false
+			return nil
+		})
+		env.SignalWorkflow(SignalTakeover, TakeoverSignal{Active: false, Scope: "task", Target: "task-1", Actor: "operator"})
+	}, 3000*time.Millisecond)
+	env.ExecuteWorkflow(TaskWorkflow, input)
+
+	var res TaskWorkflowResult
+	if err := env.GetWorkflowResult(&res); err != nil {
+		t.Fatalf("workflow error: %v", err)
+	}
+	if !frozenChecked {
+		t.Fatalf("freeze checkpoint did not run")
+	}
+	if res.Status != TaskSucceeded {
+		t.Fatalf("task status=%s reason=%s, want succeeded after takeover release resumes reconcile", res.Status, res.Reason)
+	}
+	task, _, _ := f.state.GetTask("task-1")
+	if task.Status != TaskSucceeded || !task.Reconciled {
+		t.Fatalf("task should be succeeded/reconciled after release: %+v", task)
+	}
+	unknowns, _ := f.state.ListUnknown()
+	if len(unknowns) != 0 {
+		t.Fatalf("unknown queue must stay empty after takeover freeze: %+v", unknowns)
+	}
+	recs, _ := f.audit.List(0)
+	seen := map[string]bool{}
+	reconciles := 0
+	for _, r := range recs {
+		if r.EventType == audit.TypeReconcile {
+			seen[r.Decision] = true
+		}
+		if r.EventType == audit.TypeTakeover {
+			seen[r.Decision] = true
+		}
+	}
+	for _, c := range f.gw.commands {
+		if c.Action == "reconcile" {
+			reconciles++
+		}
+	}
+	if reconciles < 2 {
+		t.Fatalf("expected reconcile to resume after release, commands=%d", reconciles)
+	}
+	for _, want := range []string{"takeover_frozen", "workflow_paused", "workflow_resumed"} {
+		if !seen[want] {
+			t.Fatalf("audit missing %s record: %v", want, seen)
+		}
 	}
 }
 

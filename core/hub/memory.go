@@ -156,6 +156,9 @@ func (s *Service) QueryMemories(ctx context.Context, ident Identity, q MemoryQue
 }
 
 func (s *Service) AddSemanticMemory(ctx context.Context, ident Identity, req SemanticMemoryRequest) (map[string]any, *HubError) {
+	if herr := s.denyAuditorWrite(ident); herr != nil {
+		return nil, herr
+	}
 	if s.d.Memory == nil {
 		return nil, NewError(CodeNotFound, "memory service unavailable")
 	}
@@ -173,6 +176,9 @@ func (s *Service) AddSemanticMemory(ctx context.Context, ident Identity, req Sem
 }
 
 func (s *Service) AddProceduralMemory(ctx context.Context, ident Identity, req ProceduralMemoryRequest) (map[string]any, *HubError) {
+	if herr := s.denyAuditorWrite(ident); herr != nil {
+		return nil, herr
+	}
 	if s.d.Memory == nil {
 		return nil, NewError(CodeNotFound, "memory service unavailable")
 	}
@@ -189,6 +195,9 @@ func (s *Service) AddProceduralMemory(ctx context.Context, ident Identity, req P
 }
 
 func (s *Service) ReviewMemory(ctx context.Context, ident Identity, req MemoryReviewRequest) (map[string]any, *HubError) {
+	if herr := s.denyAuditorWrite(ident); herr != nil {
+		return nil, herr
+	}
 	if s.d.Memory == nil {
 		return nil, NewError(CodeNotFound, "memory service unavailable")
 	}
@@ -202,6 +211,9 @@ func (s *Service) ReviewMemory(ctx context.Context, ident Identity, req MemoryRe
 }
 
 func (s *Service) CorrectMemory(ctx context.Context, ident Identity, req MemoryCorrectRequest) (map[string]any, *HubError) {
+	if herr := s.denyAuditorWrite(ident); herr != nil {
+		return nil, herr
+	}
 	if s.d.Memory == nil {
 		return nil, NewError(CodeNotFound, "memory service unavailable")
 	}
@@ -217,6 +229,9 @@ func (s *Service) CorrectMemory(ctx context.Context, ident Identity, req MemoryC
 }
 
 func (s *Service) RegisterFlowPackage(ctx context.Context, ident Identity, req FlowPackageRequest) (map[string]any, *HubError) {
+	if herr := s.denyAuditorWrite(ident); herr != nil {
+		return nil, herr
+	}
 	if s.d.Memory == nil {
 		return nil, NewError(CodeNotFound, "memory service unavailable")
 	}
@@ -241,6 +256,9 @@ func (s *Service) RegisterFlowPackage(ctx context.Context, ident Identity, req F
 }
 
 func (s *Service) CorrectSituation(ctx context.Context, ident Identity, in situation.CorrectionInput) (map[string]any, *HubError) {
+	if herr := s.denyAuditorWrite(ident); herr != nil {
+		return nil, herr
+	}
 	if s.d.Situation == nil {
 		return nil, NewError(CodeNotFound, "situation service unavailable")
 	}

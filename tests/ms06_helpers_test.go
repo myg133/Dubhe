@@ -520,7 +520,11 @@ func (s *stubBackend) EngageEstop(ctx context.Context, ident hub.Identity, scope
 	if scope != "global" && strings.TrimSpace(target) == "" {
 		return hub.EstopResult{}, hub.NewError(hub.CodeUnsupportedType, "target is required")
 	}
-	if !s.estopRoleOK(scope, ident.Roles) {
+	allowed := s.estopRoleOK(scope, ident.Roles)
+	if scope == "global" && strings.TrimSpace(ident.Subject) != "" && !hasRoleIn(ident.Roles, []string{"auditor"}) {
+		allowed = true
+	}
+	if !allowed {
 		return hub.EstopResult{}, hub.NewError(hub.CodeForbidden, "principal lacks estop role")
 	}
 	key := scope

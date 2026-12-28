@@ -2262,7 +2262,7 @@ window.PROTO = {
             "outcome": "succeeded",
             "reason": "",
             "attempts": 1,
-            "idempotent_replay": false,
+            "idempotent_replay": true,
             "started_at_ms": 1798275854800,
             "finished_at_ms": 1798275855100
           },
@@ -2724,7 +2724,7 @@ window.PROTO = {
                 "outcome": "succeeded",
                 "reason": "",
                 "attempts": 1,
-                "idempotent_replay": false,
+                "idempotent_replay": true,
                 "started_at_ms": 1798275854800,
                 "finished_at_ms": 1798275855100
               },
@@ -3233,7 +3233,7 @@ window.PROTO = {
       "side_effect_desc": "read only",
       "reconcile_status": "",
       "idempotent_replay": false,
-      "idempotency_hit": false,
+      "idempotency_hit": true,
       "signature_valid": true,
       "signature_status": "verified",
       "touchpoint_id": "tp-alerting-prod-01",
@@ -4661,7 +4661,7 @@ window.PROTO = {
       "decision": "rejected",
       "kind": "budget",
       "target": "budgets.candidate · max_tokens=0",
-      "report_id": "eval-report:minimal-v1@1.0.0#ef84678eeef5267e",
+      "report_id": "eval-report:minimal-v1@1.0.4#a6b5c4d3e2f1a0b9",
       "candidate_digest": "sha256:0d1c2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d",
       "cases": 11,
       "passed": 9,
@@ -5699,7 +5699,7 @@ window.PROTO = {
         "type": "takeover · taken_over",
         "from": "值班 shen.qi（oncall）",
         "to": "星核 · 任务 task-c4d9… / 对账",
-        "status": "已接管 · paused=false",
+        "status": "已接管 · takeover_paused=false",
         "tone": "info",
         "routes": [
           "rcpt-alerting",
@@ -5739,7 +5739,7 @@ window.PROTO = {
         "type": "command · reconcile",
         "from": "星核 · 命令",
         "to": "tp-alerting → 告警与工单系统",
-        "status": "已 ack · 等回执",
+        "status": "已下发 · 等回执",
         "tone": "info",
         "routes": [
           "out-alerting"
@@ -7037,7 +7037,7 @@ window.PROTO = {
         },
         {
           "k": "覆盖类型",
-          "v": "12 类",
+          "v": "11 类",
           "s": "event · intent · assembly · approval · command · receipt · reconcile · takeover · situation · memory · admin"
         }
       ],
@@ -7532,7 +7532,7 @@ window.PROTO = {
       "kind": "budget",
       "target": "budgets.default · 8 / 60s / 16384 / $1.00 / 60",
       "candidate_digest": "sha256:7b2e5d9a1c3f6048b2d4f6a8c0e2b4d6f8a0c2e4b6d8f0a2c4e6b8d0f2a4c6e8",
-      "report_id": "eval-report:minimal-v1@1.0.0#ef84678eeef5267e",
+      "report_id": "eval-report:minimal-v1@1.0.3#7c9d1e2f3a4b5c6d",
       "cases": 11,
       "passed": 11,
       "zero_tolerance_failed": 0,

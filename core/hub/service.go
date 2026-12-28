@@ -50,6 +50,7 @@ type Deps struct {
 	SignalInput     func(ctx context.Context, taskID, text, actor string) error
 	SignalTakeover  func(ctx context.Context, taskID string, sig orchestration.TakeoverSignal) error
 	NotifyEstop     func(ctx context.Context, scope, target, reason string) int
+	SendCommand     func(ctx context.Context, cmd *pb.Command) (*pb.Receipt, error)
 	RuntimeStatus   func() map[string]any
 	ResolveUnknown  func(ctx context.Context, in orchestration.ResolveUnknownInput) (*orchestration.UnknownRecord, error)
 	Now             func() time.Time
@@ -251,7 +252,45 @@ func (s *Service) isOps(ident Identity) bool {
 }
 
 func (s *Service) privilegeRoles() []string {
+	if s.d.Cfg == nil {
+		return []string{"platform_ops", "oncall", "security_oncall", "domain_owner"}
+	}
 	return append([]string{"platform_ops", "oncall", "security_oncall", "domain_owner"}, s.d.Cfg.Security.Control.Roles.Ops...)
+}
+
+func (s *Service) auditorRoles() []string {
+	if s.d.Cfg != nil && len(s.d.Cfg.Security.Control.Roles.Auditor) > 0 {
+		return s.d.Cfg.Security.Control.Roles.Auditor
+	}
+	return []string{"auditor"}
+}
+
+func (s *Service) isAuditor(ident Identity) bool {
+	return hasAnyRole(ident.Roles, s.auditorRoles())
+}
+
+func (s *Service) readRoles() []string {
+	roles := s.privilegeRoles()
+	for _, r := range s.auditorRoles() {
+		if !containsString(roles, r) {
+			roles = append(roles, r)
+		}
+	}
+	return roles
+}
+
+func (s *Service) canEngageGlobalEstop(ident Identity) bool {
+	if strings.TrimSpace(ident.Subject) == "" || s.isAuditor(ident) {
+		return false
+	}
+	return true
+}
+
+func (s *Service) denyAuditorWrite(ident Identity) *HubError {
+	if s.isAuditor(ident) {
+		return Errorf(CodeForbidden, "principal %q has read-only auditor role", ident.Subject)
+	}
+	return nil
 }
 
 func (s *Service) canSeeTask(ident Identity, t *orchestration.TaskState) bool {
@@ -264,7 +303,7 @@ func (s *Service) canSeeTask(ident Identity, t *orchestration.TaskState) bool {
 	if t.DeptID != "" && t.DeptID == ident.DeptID {
 		return true
 	}
-	return hasAnyRole(ident.Roles, s.privilegeRoles())
+	return hasAnyRole(ident.Roles, s.readRoles())
 }
 
 func (s *Service) skillFor(ident Identity, hint *TaskHint) (ownerTP string, skillID, version string, herr *HubError) {
@@ -326,6 +365,9 @@ type indexedSkill struct {
 }
 
 func (s *Service) SubmitIntent(ctx context.Context, ident Identity, req IntentRequest) (IntentResult, *HubError) {
+	if herr := s.denyAuditorWrite(ident); herr != nil {
+		return IntentResult{}, herr
+	}
 	text := strings.TrimSpace(req.Text)
 	if text == "" {
 		return IntentResult{}, NewError(CodeUnsupportedType, "intent text is required")
@@ -510,6 +552,9 @@ func (s *Service) SubmitIntent(ctx context.Context, ident Identity, req IntentRe
 }
 
 func (s *Service) SensoryInput(ctx context.Context, ident Identity, req SensoryInputRequest) (SensoryInputResult, *HubError) {
+	if herr := s.denyAuditorWrite(ident); herr != nil {
+		return SensoryInputResult{}, herr
+	}
 	if strings.TrimSpace(req.Ref) == "" {
 		return SensoryInputResult{}, NewError(CodeUnsupportedType, "sensory.input ref is required")
 	}
@@ -579,6 +624,125 @@ func approvalToView(rec *governance.ApprovalRecord, sens string, nowMs int64) Ap
 	}
 }
 
+func (s *Service) approvalViewFor(ident Identity, rec *governance.ApprovalRecord) ApprovalView {
+	sens := s.approvalSensitivity(rec)
+	v := approvalToView(rec, sens, s.nowMs())
+	if !sensitivityAllowed(ident.MaxSensitivity, sens) {
+		v.RequestSummary = ""
+		v.Impact = ""
+		v.Rollback = ""
+		v.ArgsDigest = ""
+		v.IdempotencyKey = ""
+		v.Actions = []map[string]any{}
+		v.Trimmed = true
+	}
+	return v
+}
+
+type BreakGlassStep struct {
+	StepID         string `json:"step_id"`
+	ToolName       string `json:"tool_name"`
+	Status         string `json:"status"`
+	Params         any    `json:"params,omitempty"`
+	PlanReason     string `json:"plan_reason,omitempty"`
+	ExpectedImpact string `json:"expected_impact,omitempty"`
+}
+
+type BreakGlassView struct {
+	ApprovalID     string           `json:"approval_id"`
+	TaskID         string           `json:"task_id"`
+	RunID          string           `json:"run_id"`
+	StepID         string           `json:"step_id"`
+	ToolName       string           `json:"tool_name"`
+	RequestSummary string           `json:"request_summary"`
+	Impact         string           `json:"impact"`
+	Rollback       string           `json:"rollback"`
+	Risk           string           `json:"risk"`
+	SideEffect     string           `json:"side_effect"`
+	Sensitivity    string           `json:"sensitivity"`
+	ArgsDigest     string           `json:"args_digest"`
+	IdempotencyKey string           `json:"idempotency_key"`
+	ManifestID     string           `json:"manifest_id,omitempty"`
+	ManifestHash   string           `json:"manifest_hash,omitempty"`
+	IntentSummary  string           `json:"intent_summary,omitempty"`
+	Steps          []BreakGlassStep `json:"steps"`
+	GrantedAtMs    int64            `json:"granted_at_ms"`
+	ExpiresAtMs    int64            `json:"expires_at_ms"`
+	AuditID        string           `json:"audit_id"`
+	AuditSeq       uint64           `json:"audit_seq"`
+}
+
+func (s *Service) BreakGlassApproval(ctx context.Context, ident Identity, approvalID, reason string) (map[string]any, *HubError) {
+	if herr := s.denyAuditorWrite(ident); herr != nil {
+		return nil, herr
+	}
+	if strings.TrimSpace(reason) == "" {
+		return nil, NewError(CodeUnsupportedType, "break-glass reason is required")
+	}
+	if err := config.ValidateCredential(reason); err != nil {
+		return nil, NewError(CodeUnsupportedType, "break-glass reason rejected by content policy: "+err.Error())
+	}
+	rec, ok, err := s.d.Gov.GetApproval(approvalID)
+	if err != nil {
+		return nil, NewError(CodeInternal, err.Error())
+	}
+	if !ok {
+		return nil, Errorf(CodeNotFound, "approval %s not found", approvalID)
+	}
+	if !s.ApproverEligible(ident) {
+		return nil, Errorf(CodeApprovalForbidden, "principal %q is not an eligible approver for break-glass reveal", ident.Subject)
+	}
+	if rec.Status != governance.ApprovalPending || (rec.ExpiresAtMs > 0 && s.nowMs() > rec.ExpiresAtMs) {
+		return nil, Errorf(CodeApprovalNotPending, "approval %s is not pending", approvalID)
+	}
+	sens := s.approvalSensitivity(rec)
+	if sensitivityAllowed(ident.MaxSensitivity, sens) {
+		return nil, NewError(CodeUnsupportedType, "approval is already within caller sensitivity ceiling")
+	}
+	now := s.nowMs()
+	expires := now + 60000
+	auditRec, err := s.d.Audit.Append(audit.Record{
+		EventType: audit.TypeApproval, DeptID: rec.DeptID, RequesterID: ident.Subject,
+		Principal: &audit.Principal{UserID: ident.Subject, ClientID: ident.ClientID, AgentID: "northbound"},
+		TokenID:   ident.JTI, ActChain: append([]string(nil), ident.ActChain...),
+		TaskID: rec.TaskID, RunID: rec.RunID, StepID: rec.StepID,
+		TouchpointID: rec.TouchpointID, ApprovalTicketID: rec.ApprovalID,
+		PolicyIDVersion: rec.PolicyVersion, Decision: "break_glass_revealed",
+		ArgsDigest: rec.ArgsDigest, IdempotencyKey: rec.IdempotencyKey,
+		TraceID: obs.TraceIDFromContext(ctx),
+		Detail: fmt.Sprintf("approval_id=%s sensitivity=%s reason=%s expires_at_ms=%d fields=summary,impact,args_digest,steps,manifest",
+			rec.ApprovalID, sens, reason, expires),
+	})
+	if err != nil {
+		return nil, NewError(CodeInternal, "break-glass audit write failed: "+err.Error())
+	}
+	view := BreakGlassView{
+		ApprovalID: rec.ApprovalID, TaskID: rec.TaskID, RunID: rec.RunID, StepID: rec.StepID,
+		ToolName: rec.ToolName, RequestSummary: rec.RequestSummary,
+		Impact:   approvalToView(rec, sens, now).Impact,
+		Rollback: rec.Rollback, Risk: rec.Risk, SideEffect: rec.SideEffect, Sensitivity: sens,
+		ArgsDigest: rec.ArgsDigest, IdempotencyKey: rec.IdempotencyKey, Steps: []BreakGlassStep{},
+		GrantedAtMs: now, ExpiresAtMs: expires, AuditID: auditRec.AuditID, AuditSeq: auditRec.Seq,
+	}
+	if t, ok, gerr := s.d.State.GetTask(rec.TaskID); gerr == nil && ok && t != nil {
+		view.IntentSummary = t.IntentSummary
+		if t.Manifest != nil {
+			view.ManifestID = t.Manifest.ManifestID
+			view.ManifestHash = t.Manifest.ManifestHash
+		}
+		for _, st := range t.Steps {
+			view.Steps = append(view.Steps, BreakGlassStep{
+				StepID: st.StepID, ToolName: st.ToolName, Status: st.Status,
+				Params: jsonToAny(st.Params), PlanReason: st.PlanReason, ExpectedImpact: st.ExpectedImpact,
+			})
+		}
+	}
+	raw, _ := json.Marshal(view)
+	out := map[string]any{}
+	_ = json.Unmarshal(raw, &out)
+	return out, nil
+}
+
 func (s *Service) approvalSensitivity(rec *governance.ApprovalRecord) string {
 	if s.d.Reg != nil && rec.TouchpointID != "" {
 		if _, tool, ok := s.d.Reg.FindToolOn(rec.TouchpointID, rec.ToolName); ok && tool != nil && tool.Sensitivity != "" {
@@ -602,6 +766,9 @@ func (s *Service) approverIdent(ident Identity) governance.ApproverIdentity {
 }
 
 func (s *Service) DecideApproval(ctx context.Context, ident Identity, req ApprovalDecisionRequest) (ApprovalDecisionResult, *HubError) {
+	if herr := s.denyAuditorWrite(ident); herr != nil {
+		return ApprovalDecisionResult{}, herr
+	}
 	if strings.TrimSpace(req.ApprovalID) == "" {
 		return ApprovalDecisionResult{}, NewError(CodeUnsupportedType, "approval_id is required")
 	}
@@ -685,6 +852,9 @@ func (s *Service) DecideApproval(ctx context.Context, ident Identity, req Approv
 }
 
 func (s *Service) DecideApprovalBatch(ctx context.Context, ident Identity, req ApprovalBatchRequest) (ApprovalBatchResult, *HubError) {
+	if herr := s.denyAuditorWrite(ident); herr != nil {
+		return ApprovalBatchResult{}, herr
+	}
 	res := ApprovalBatchResult{
 		Total:   len(req.Items),
 		Results: make([]ApprovalBatchItemResult, 0, len(req.Items)),
@@ -849,10 +1019,10 @@ func (s *Service) GetApproval(ctx context.Context, ident Identity, approvalID st
 	if !ok {
 		return ApprovalView{}, Errorf(CodeNotFound, "approval %s not found", approvalID)
 	}
-	if rec.Requester != ident.Subject && rec.DeptID != ident.DeptID && !s.ApproverEligible(ident) && !hasAnyRole(ident.Roles, s.privilegeRoles()) {
+	if rec.Requester != ident.Subject && rec.DeptID != ident.DeptID && !s.ApproverEligible(ident) && !hasAnyRole(ident.Roles, s.readRoles()) {
 		return ApprovalView{}, Errorf(CodeNotFound, "approval %s not found", approvalID)
 	}
-	return approvalToView(rec, s.approvalSensitivity(rec), s.nowMs()), nil
+	return s.approvalViewFor(ident, rec), nil
 }
 
 func (s *Service) ListApprovals(ctx context.Context, ident Identity, status string) ([]ApprovalView, *HubError) {
@@ -860,22 +1030,25 @@ func (s *Service) ListApprovals(ctx context.Context, ident Identity, status stri
 	if err != nil {
 		return nil, NewError(CodeInternal, err.Error())
 	}
-	eligible := s.ApproverEligible(ident)
-	priv := hasAnyRole(ident.Roles, s.privilegeRoles())
+	eligible := s.ApproverEligible(ident) && !s.isAuditor(ident)
+	priv := hasAnyRole(ident.Roles, s.readRoles())
 	out := []ApprovalView{}
 	for _, rec := range all {
 		if !(rec.Requester == ident.Subject || rec.DeptID == ident.DeptID || eligible || priv) {
 			continue
 		}
-		if !sensitivityAllowed(ident.MaxSensitivity, s.approvalSensitivity(rec)) {
+		if !sensitivityAllowed(ident.MaxSensitivity, s.approvalSensitivity(rec)) && !eligible {
 			continue
 		}
-		out = append(out, approvalToView(rec, s.approvalSensitivity(rec), s.nowMs()))
+		out = append(out, s.approvalViewFor(ident, rec))
 	}
 	return out, nil
 }
 
 func (s *Service) CancelTask(ctx context.Context, ident Identity, taskID, reason string) (CancelResult, *HubError) {
+	if herr := s.denyAuditorWrite(ident); herr != nil {
+		return CancelResult{}, herr
+	}
 	t, ok, err := s.d.State.GetTask(taskID)
 	if err != nil {
 		return CancelResult{}, NewError(CodeInternal, err.Error())
@@ -912,6 +1085,9 @@ func (s *Service) CancelTask(ctx context.Context, ident Identity, taskID, reason
 }
 
 func (s *Service) RequestTakeover(ctx context.Context, ident Identity, scope, target, reason string) (TakeoverResult, *HubError) {
+	if herr := s.denyAuditorWrite(ident); herr != nil {
+		return TakeoverResult{}, herr
+	}
 	if !hasAnyRole(ident.Roles, s.d.Cfg.Security.Control.Roles.Takeover) {
 		return TakeoverResult{}, Errorf(CodeTakeoverForbidden, "principal %q lacks takeover role", ident.Subject)
 	}
@@ -926,7 +1102,7 @@ func (s *Service) RequestTakeover(ctx context.Context, ident Identity, scope, ta
 		if !ok {
 			return TakeoverResult{}, NewError(CodeTaskNotFound, "task not found: "+target)
 		}
-		if t.IsTerminal() {
+		if t.IsTerminal() && !s.taskHasPendingUnknown(t.TaskID) {
 			return TakeoverResult{}, Errorf(CodeConflict, "task %s is already %s and cannot be taken over", target, t.Status)
 		}
 	}
@@ -983,7 +1159,26 @@ func (s *Service) RequestTakeover(ctx context.Context, ident Identity, scope, ta
 	return TakeoverResult{Scope: scope, Target: target, Actor: ident.Subject, Reason: reason, Active: true, AtMs: now, Handoff: handoff}, nil
 }
 
+func (s *Service) taskHasPendingUnknown(taskID string) bool {
+	if strings.TrimSpace(taskID) == "" || s.d.State == nil {
+		return false
+	}
+	recs, err := s.d.State.ListUnknown()
+	if err != nil {
+		return false
+	}
+	for _, u := range recs {
+		if u != nil && u.TaskID == taskID && u.Status == "pending_manual_reconciliation" {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Service) ReleaseTakeover(ctx context.Context, ident Identity, scope, target string) (TakeoverResult, *HubError) {
+	if herr := s.denyAuditorWrite(ident); herr != nil {
+		return TakeoverResult{}, herr
+	}
 	if !hasAnyRole(ident.Roles, s.d.Cfg.Security.Control.Roles.Takeover) {
 		return TakeoverResult{}, Errorf(CodeTakeoverForbidden, "principal %q lacks takeover role", ident.Subject)
 	}
@@ -1088,7 +1283,17 @@ func (s *Service) EngageEstop(ctx context.Context, ident Identity, scope, target
 	if scope != "global" && strings.TrimSpace(target) == "" {
 		return EstopResult{}, Errorf(CodeUnsupportedType, "estop scope %s requires target", scope)
 	}
-	if !hasAnyRole(ident.Roles, s.estopRoles(scope)) {
+	if s.isAuditor(ident) {
+		return EstopResult{}, Errorf(CodeForbidden, "principal %q has read-only auditor role", ident.Subject)
+	}
+	fallback := false
+	roleMatched := hasAnyRole(ident.Roles, s.estopRoles(scope))
+	if scope == "global" {
+		if !s.canEngageGlobalEstop(ident) {
+			return EstopResult{}, Errorf(CodeForbidden, "principal %q cannot engage global estop", ident.Subject)
+		}
+		fallback = !roleMatched
+	} else if !roleMatched {
 		return EstopResult{}, Errorf(CodeForbidden, "principal %q lacks estop role for scope %s", ident.Subject, scope)
 	}
 	if err := config.ValidateCredential(reason); err != nil {
@@ -1096,6 +1301,13 @@ func (s *Service) EngageEstop(ctx context.Context, ident Identity, scope, target
 	}
 	if err := s.d.Gov.EngageEstop(scope, target, ident.Subject, reason); err != nil {
 		return EstopResult{}, NewError(CodeUnsupportedType, err.Error())
+	}
+	if fallback {
+		s.auditRecord(ident, audit.Record{
+			EventType: audit.TypeEstop, Decision: "global_fallback",
+			TraceID: obs.TraceIDFromContext(ctx),
+			Detail:  "scope=global reason=" + reason + " safety_first=true roles=" + strings.Join(ident.Roles, ","),
+		})
 	}
 	signaled := 0
 	if s.d.NotifyEstop != nil {
@@ -1176,6 +1388,9 @@ func (s *Service) ReleaseEstop(ctx context.Context, ident Identity, scope, targe
 	}
 	if scope != "global" && strings.TrimSpace(target) == "" {
 		return EstopResult{}, Errorf(CodeUnsupportedType, "estop scope %s requires target", scope)
+	}
+	if s.isAuditor(ident) {
+		return EstopResult{}, Errorf(CodeForbidden, "principal %q has read-only auditor role", ident.Subject)
 	}
 	if !hasAnyRole(ident.Roles, s.estopRoles(scope)) {
 		return EstopResult{}, Errorf(CodeForbidden, "principal %q lacks estop role for scope %s", ident.Subject, scope)
@@ -1425,7 +1640,7 @@ func (s *Service) QueryRegistry(ctx context.Context, ident Identity) (map[string
 			"tools": tools, "skills": skills, "event_sources": sources,
 		})
 	}
-	return map[string]any{"touchpoints": tps}, nil
+	return map[string]any{"touchpoints": tps, "touchpoint_access": s.touchpointAccess()}, nil
 }
 
 func capabilitySkills(info *registry.TouchpointInfo) []*pb.SkillIndex {
@@ -1560,7 +1775,7 @@ func (s *Service) QueryCapabilities(ctx context.Context, ident Identity, filter 
 		return nil, Errorf(CodeUnsupportedType, "invalid capabilities type %q", filter.Type)
 	}
 	q := strings.ToLower(strings.TrimSpace(filter.Query))
-	priv := hasAnyRole(ident.Roles, s.privilegeRoles())
+	priv := hasAnyRole(ident.Roles, s.readRoles())
 	infos := s.d.Reg.All()
 	sort.SliceStable(infos, func(i, j int) bool {
 		if infos[i] == nil || infos[j] == nil {
@@ -1826,7 +2041,7 @@ func (s *Service) QueryAudit(ctx context.Context, ident Identity, limit int) (ma
 	if err != nil {
 		return nil, NewError(CodeInternal, err.Error())
 	}
-	priv := hasAnyRole(ident.Roles, s.privilegeRoles())
+	priv := hasAnyRole(ident.Roles, s.readRoles())
 	out := []audit.Record{}
 	for _, r := range recs {
 		if priv {
@@ -1850,7 +2065,7 @@ func (s *Service) QueryUnknown(ctx context.Context, ident Identity) ([]map[strin
 	if err != nil {
 		return nil, NewError(CodeInternal, err.Error())
 	}
-	priv := hasAnyRole(ident.Roles, s.privilegeRoles())
+	priv := hasAnyRole(ident.Roles, s.readRoles())
 	out := []map[string]any{}
 	for _, u := range recs {
 		if !priv && u.TaskID != "" {
@@ -1867,6 +2082,9 @@ func (s *Service) QueryUnknown(ctx context.Context, ident Identity) ([]map[strin
 }
 
 func (s *Service) ResolveUnknown(ctx context.Context, ident Identity, req ResolveUnknownRequest) (map[string]any, *HubError) {
+	if herr := s.denyAuditorWrite(ident); herr != nil {
+		return nil, herr
+	}
 	if !s.isOps(ident) {
 		return nil, Errorf(CodeForbidden, "principal %q lacks ops role for unknown resolution", ident.Subject)
 	}

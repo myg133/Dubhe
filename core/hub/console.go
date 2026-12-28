@@ -22,6 +22,8 @@ type ActionPermissions struct {
 	Replay      bool `json:"replay"`
 	Ops         bool `json:"ops"`
 	Approver    bool `json:"approver"`
+	Auditor     bool `json:"auditor"`
+	ReadOnly    bool `json:"read_only"`
 }
 
 type HandoffStep struct {
@@ -62,13 +64,16 @@ type ConsoleBackend interface {
 
 func (s *Service) Permissions(ident Identity) ActionPermissions {
 	rp := s.d.Cfg.Security.Control.Roles
+	auditor := s.isAuditor(ident)
 	return ActionPermissions{
-		EstopGlobal: hasAnyRole(ident.Roles, rp.EstopGlobal),
-		EstopLocal:  hasAnyRole(ident.Roles, rp.EstopLocal),
-		Takeover:    hasAnyRole(ident.Roles, rp.Takeover),
-		Replay:      hasAnyRole(ident.Roles, rp.Replay),
-		Ops:         hasAnyRole(ident.Roles, rp.Ops),
-		Approver:    s.ApproverEligible(ident),
+		EstopGlobal: s.canEngageGlobalEstop(ident),
+		EstopLocal:  !auditor && hasAnyRole(ident.Roles, rp.EstopLocal),
+		Takeover:    !auditor && hasAnyRole(ident.Roles, rp.Takeover),
+		Replay:      !auditor && hasAnyRole(ident.Roles, rp.Replay),
+		Ops:         !auditor && hasAnyRole(ident.Roles, rp.Ops),
+		Approver:    !auditor && s.ApproverEligible(ident),
+		Auditor:     auditor,
+		ReadOnly:    auditor,
 	}
 }
 
@@ -320,7 +325,7 @@ func taskSensitivity(t *orchestration.TaskState) string {
 }
 
 func (s *Service) approvalVisibility(ident Identity, rec *governance.ApprovalRecord) bool {
-	if rec.Requester == ident.Subject || rec.DeptID == ident.DeptID || s.ApproverEligible(ident) || hasAnyRole(ident.Roles, s.privilegeRoles()) {
+	if rec.Requester == ident.Subject || rec.DeptID == ident.DeptID || s.ApproverEligible(ident) || hasAnyRole(ident.Roles, s.readRoles()) {
 		return true
 	}
 	return false
@@ -371,7 +376,7 @@ func (s *Service) canSeeTakeover(ident Identity, rec TakeoverRecord) bool {
 	if rec.Actor != "" && rec.Actor == ident.Subject {
 		return true
 	}
-	if hasAnyRole(ident.Roles, s.privilegeRoles()) {
+	if hasAnyRole(ident.Roles, s.readRoles()) {
 		return true
 	}
 	switch rec.Scope {

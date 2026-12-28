@@ -421,8 +421,11 @@ func TestMS06ProtocolConformance(t *testing.T) {
 		if _, herr := ops.EngageEstop(ctx, "global", "", "again"); herr != nil {
 			t.Fatalf("estop engage repeat failed: %v", herr)
 		}
-		if _, herr := alice.EngageEstop(ctx, "global", "", "no role"); herr == nil || herr.Code != hub.CodeForbidden || herr.Status != 403 {
-			t.Fatalf("estop without role must fail 403, got %v", herr)
+		if fallback, herr := alice.EngageEstop(ctx, "global", "", "safety fallback"); herr != nil || !fallback.Active {
+			t.Fatalf("non-role authenticated principal must be able to engage global estop, got %+v %v", fallback, herr)
+		}
+		if _, herr := alice.EngageEstop(ctx, "task", task3, "local needs role"); herr == nil || herr.Code != hub.CodeForbidden || herr.Status != 403 {
+			t.Fatalf("local estop without role must fail 403, got %v", herr)
 		}
 		if _, herr := ops.EngageEstop(ctx, "nonsense", "", "bad"); herr == nil || herr.Code != hub.CodeUnsupportedType {
 			t.Fatalf("estop invalid scope must fail 400, got %v", herr)

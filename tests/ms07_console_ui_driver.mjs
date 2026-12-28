@@ -18,24 +18,29 @@ const TPID = ENV.MS07_TPID;
 const TOKENS = {
   alice: ENV.MS07_TOKEN_ALICE,
   bob: ENV.MS07_TOKEN_BOB,
-  dave: ENV.MS07_TOKEN_DAVE,
-  owner: ENV.MS07_TOKEN_OWNER,
   ops: ENV.MS07_TOKEN_OPS,
-  carol: ENV.MS07_TOKEN_CAROL,
+  owner: ENV.MS07_TOKEN_OWNER,
+  auditor: ENV.MS07_TOKEN_AUDITOR,
+  sec: ENV.MS07_TOKEN_SEC,
+  dom: ENV.MS07_TOKEN_DOM,
 };
 const FIX = {
   taskS2: ENV.MS07_TASK_S2,
   secretParam: ENV.MS07_SECRET_PARAM,
   secretPlan: ENV.MS07_SECRET_PLAN,
   secretImpact: ENV.MS07_SECRET_IMPACT,
-  s2SituationKey: ENV.MS07_SIT_S2_KEY,
   eventSecret: ENV.MS07_EVENT_SECRET,
   situationSecret: ENV.MS07_SITUATION_SECRET,
   taskUnknown: ENV.MS07_TASK_UNKNOWN,
   expiredApproval: ENV.MS07_EXPIRED_APPROVAL,
   conflictApproval: ENV.MS07_CONFLICT_APPROVAL,
-  conflictTask: ENV.MS07_CONFLICT_TASK,
-  conflictDigest: ENV.MS07_CONFLICT_DIGEST,
+  s2Approval: ENV.CONSOLE_V2_S2_APPROVAL,
+  s2Task: ENV.CONSOLE_V2_S2_TASK,
+  v2Param: ENV.CONSOLE_V2_SECRET_PARAM,
+  v2Sum: ENV.CONSOLE_V2_SECRET_SUM,
+  v2Plan: ENV.CONSOLE_V2_SECRET_PLAN,
+  v2Impact: ENV.CONSOLE_V2_SECRET_IMP,
+  v2Digest: ENV.CONSOLE_V2_SECRET_DIG,
 };
 mkdirSync(SHOTS, { recursive: true });
 
@@ -51,7 +56,7 @@ const browserProc = spawn(BROWSER, [
   "--disable-extensions",
   "--disable-background-networking",
   "--hide-scrollbars",
-  "--window-size=1440,1000",
+  "--window-size=1440,1020",
   "--remote-debugging-port=" + CDP_PORT,
   "--user-data-dir=" + USER_DATA_DIR,
   "about:blank",
@@ -72,7 +77,7 @@ function killBrowser() {
   }
 }
 
-const WATCHDOG_MS = 150000;
+const WATCHDOG_MS = 190000;
 setTimeout(() => {
   console.error("[ui-e2e] FAILED: driver watchdog timeout after " + WATCHDOG_MS + "ms");
   killBrowser();
@@ -103,9 +108,7 @@ async function waitHttpJson(url, timeoutMs) {
   while (Date.now() < deadline) {
     try {
       const resp = await fetchWithTimeout(url, {}, 5000);
-      if (resp.ok) {
-        return await resp.json();
-      }
+      if (resp.ok) return await resp.json();
       lastErr = new Error("http " + resp.status);
     } catch (err) {
       lastErr = err;
@@ -150,9 +153,7 @@ function send(method, params) {
 async function connectCDP() {
   const list = await waitHttpJson("http://127.0.0.1:" + CDP_PORT + "/json/list", 15000);
   const page = Array.isArray(list) ? list.find((t) => t.type === "page") : null;
-  if (!page || !page.webSocketDebuggerUrl) {
-    throw new Error("no page target in CDP list");
-  }
+  if (!page || !page.webSocketDebuggerUrl) throw new Error("no page target in CDP list");
   ws = new WebSocket(page.webSocketDebuggerUrl);
   await new Promise((resolve, reject) => {
     ws.onopen = () => resolve();
@@ -167,22 +168,15 @@ async function connectCDP() {
     }
     if (msg.id) {
       const p = pending.get(msg.id);
-      if (!p) {
-        return;
-      }
+      if (!p) return;
       pending.delete(msg.id);
-      if (msg.error) {
-        p.reject(new Error(p.method + ": " + JSON.stringify(msg.error)));
-      } else {
-        p.resolve(msg.result || {});
-      }
+      if (msg.error) p.reject(new Error(p.method + ": " + JSON.stringify(msg.error)));
+      else p.resolve(msg.result || {});
       return;
     }
     if (msg.method === "Network.requestWillBeSent") {
       const u = msg.params && msg.params.request ? msg.params.request.url : "";
-      if (u) {
-        requests.push({ url: u, type: msg.params.type || "" });
-      }
+      if (u) requests.push({ url: u, type: msg.params.type || "" });
     }
     if (msg.method === "Runtime.exceptionThrown") {
       const d = msg.params && msg.params.exceptionDetails;
@@ -191,18 +185,14 @@ async function connectCDP() {
     if (msg.method === "Runtime.consoleAPICalled") {
       const p = msg.params || {};
       const text = (p.args || []).map((a) => a.value !== undefined ? String(a.value) : (a.description || "")).join(" ");
-      if (p.type === "error") {
-        pageErrors.push(text);
-      }
-      if (text.includes("Content Security Policy") || text.includes("Refused to")) {
-        cspViolations.push(text);
-      }
+      if (p.type === "error") pageErrors.push(text);
+      if (text.includes("Content Security Policy") || text.includes("Refused to")) cspViolations.push(text);
     }
   };
   await send("Page.enable");
   await send("Runtime.enable");
   await send("Network.enable");
-  await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
+  await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 1020, deviceScaleFactor: 1, mobile: false });
 }
 
 async function evaluate(expression, awaitPromise) {
@@ -222,9 +212,7 @@ async function waitFor(expression, timeoutMs, desc) {
   const deadline = Date.now() + (timeoutMs || 20000);
   while (Date.now() < deadline) {
     try {
-      if (await evaluate("!!(" + expression + ")")) {
-        return;
-      }
+      if (await evaluate("!!(" + expression + ")")) return;
     } catch (err) {
       void err;
     }
@@ -232,7 +220,7 @@ async function waitFor(expression, timeoutMs, desc) {
   }
   let body = "";
   try {
-    body = await evaluate("document.body ? document.body.innerText.slice(0, 2500) : ''");
+    body = await evaluate("document.body ? document.body.innerText.slice(0, 3000) : ''");
   } catch (err) {
     body = String(err);
   }
@@ -245,9 +233,7 @@ async function waitApi(fn, timeoutMs, desc) {
   while (Date.now() < deadline) {
     try {
       const v = await fn();
-      if (v) {
-        return v;
-      }
+      if (v) return v;
     } catch (err) {
       last = err;
     }
@@ -258,14 +244,6 @@ async function waitApi(fn, timeoutMs, desc) {
 
 async function click(selector) {
   await evaluate("(() => { const el = document.querySelector(" + JSON.stringify(selector) + "); if (!el) throw new Error('missing ' + " + JSON.stringify(selector) + "); if (el.disabled) throw new Error('disabled ' + " + JSON.stringify(selector) + "); el.scrollIntoView({block:'center'}); el.click(); return true; })()");
-}
-
-async function clickText(text, selector) {
-  const sel = selector || "button";
-  const ok = await evaluate("(() => { const els = Array.from(document.querySelectorAll(" + JSON.stringify(sel) + ")); const el = els.find((x) => x.textContent.trim() === " + JSON.stringify(text) + " && !x.disabled && x.offsetParent !== null); if (!el) return false; el.scrollIntoView({block:'center'}); el.click(); return true; })()");
-  if (!ok) {
-    throw new Error("button not found or disabled: " + text);
-  }
 }
 
 async function isDisabled(selector) {
@@ -288,7 +266,7 @@ async function pageText(selector) {
 async function goto(url) {
   await send("Page.navigate", { url });
   await waitFor("document.readyState === 'complete'", 15000, "load " + url);
-  await sleep(200);
+  await sleep(250);
 }
 
 async function shot(name, selector) {
@@ -299,20 +277,6 @@ async function shot(name, selector) {
   const res = await send("Page.captureScreenshot", { format: "png" });
   writeFileSync(join(SHOTS, name), Buffer.from(res.data, "base64"));
   log("screenshot " + name);
-}
-
-async function shotFull(name) {
-  const metrics = await send("Page.getLayoutMetrics");
-  const size = metrics.cssContentSize || metrics.contentSize;
-  const width = Math.max(320, Math.ceil(size.width));
-  const height = Math.max(320, Math.ceil(size.height));
-  const res = await send("Page.captureScreenshot", {
-    format: "png",
-    captureBeyondViewport: true,
-    clip: { x: 0, y: 0, width, height, scale: 1 },
-  });
-  writeFileSync(join(SHOTS, name), Buffer.from(res.data, "base64"));
-  log("screenshot " + name + " full " + width + "x" + height);
 }
 
 async function ensureAutoRefresh(on) {
@@ -329,8 +293,9 @@ async function login(token, subject) {
   await fill("#login-token", token);
   await click("#login-btn");
   await waitFor("document.getElementById('app-view') && !document.getElementById('app-view').hidden && document.getElementById('identity-chip').innerText.includes(" + JSON.stringify(subject) + ")", 15000, "login as " + subject);
+  await waitFor("document.querySelector('#ws-status.connected')", 10000, "ws connected");
   await ensureAutoRefresh(true);
-  await sleep(300);
+  await sleep(350);
 }
 
 async function logout() {
@@ -338,16 +303,20 @@ async function logout() {
   await waitFor("!document.getElementById('login-view').hidden && document.getElementById('app-view').hidden", 10000, "logged out");
 }
 
-async function nav(view) {
-  await click(".nav-item[data-view='" + view + "']");
-  await sleep(250);
+async function clickRoute(view, param) {
+  const sel = ".nav-link[data-route='" + view + "']" + (param ? "[data-param='" + param + "']" : "");
+  await evaluate("(() => { const all = Array.from(document.querySelectorAll(" + JSON.stringify(sel) + ")); const el = all.find((x) => x.offsetParent !== null); if (!el) throw new Error('missing nav route ' + " + JSON.stringify(view + ":" + (param || "")) + "); el.scrollIntoView({block:'center'}); el.click(); return true; })()");
+  await sleep(300);
+}
+
+async function goHash(hash) {
+  await evaluate("location.hash = " + JSON.stringify(hash));
+  await sleep(350);
 }
 
 async function api(token, method, path, body) {
   const headers = { Authorization: "Bearer " + token };
-  if (body !== undefined) {
-    headers["Content-Type"] = "application/json";
-  }
+  if (body !== undefined) headers["Content-Type"] = "application/json";
   const resp = await fetchWithTimeout(HUB_BASE + path, {
     method,
     headers,
@@ -392,32 +361,28 @@ async function waitTaskForAlert(alertId, status) {
   }, 25000, "task for alert " + alertId + " status=" + status);
 }
 
-async function waitTaskStatus(taskId, status) {
-  return await waitApi(async () => {
-    const r = await api(TOKENS.owner, "GET", "/hub/v1/tasks/" + encodeURIComponent(taskId));
-    if (r.status === 200 && r.data && r.data.status === status) {
-      return r.data;
-    }
-    return null;
-  }, 25000, "task " + taskId + " status=" + status);
-}
-
-async function findApproval(taskId, status) {
+async function findApproval(approvalId) {
   const r = await api(TOKENS.owner, "GET", "/hub/v1/approvals");
   assert.equal(r.status, 200);
-  return (r.data.approvals || []).find((a) => a.task_id === taskId && (!status || a.status === status)) || null;
+  return (r.data.approvals || []).find((a) => a.approval_id === approvalId) || null;
 }
 
-async function waitApproval(taskId, status) {
-  return await waitApi(async () => await findApproval(taskId, status), 20000, "approval for " + taskId + " " + status);
+async function forbiddenWriteActionCount() {
+  const items = ["approve", "reject", "break-glass", "takeover-resolve", "takeover-task", "takeover-touchpoint", "release-takeover", "readonly-check", "cancel-task", "open-gate", "engage-estop", "release-estop", "open-estop", "open-estop-touchpoint"];
+  let count = 0;
+  for (const a of items) {
+    count += await evaluate("document.querySelectorAll('[data-action=\"" + a + "\"]').length");
+  }
+  return count;
 }
 
-async function waitCardStatus(approvalId, status) {
-  await waitFor("(() => { const el = document.querySelector('[data-approval-id=\"" + approvalId + "\"]'); return el && el.dataset.status === " + JSON.stringify(status) + "; })()", 15000, "approval card " + approvalId + " status " + status);
-}
-
-async function cardText(approvalId) {
-  return await pageText('[data-approval-id="' + approvalId + '"]');
+async function auditHas(pred, desc, timeoutMs) {
+  return await waitApi(async () => {
+    const r = await api(TOKENS.owner, "GET", "/hub/v1/audit?limit=300");
+    if (r.status !== 200) return null;
+    const recs = r.data.records || [];
+    return recs.some(pred) ? true : null;
+  }, timeoutMs || 12000, desc);
 }
 
 async function run() {
@@ -428,366 +393,266 @@ async function run() {
   await waitFor("!document.getElementById('login-view').hidden", 10000, "offline login view");
   const radius = await evaluate("getComputedStyle(document.querySelector('.login-card')).borderRadius");
   assert.ok(radius && radius !== "0px", "offline css must load");
+  assert.ok((await pageText("#login-view")).includes("总图"), "login view mentions three-layer console");
   await click("#login-btn");
   await waitFor("!document.getElementById('login-error').hidden", 5000, "offline login validation");
-  const offlineRequests = requests.slice();
-  for (const req of offlineRequests) {
+  for (const req of requests.slice()) {
     assert.ok(req.url.startsWith("file://") || req.url.startsWith("data:"), "offline file page must not request external url: " + req.url);
   }
-  await shot("01-offline-file-login.png");
-  log("offline file console ok");
-
+  await shot("01-login-offline.png");
+  log("offline file login ok");
   await goto(CONSOLE_URL);
+  await waitFor("!document.getElementById('login-view').hidden", 10000, "console origin login view");
+
   await login(TOKENS.alice, "alice");
-  await waitFor("document.getElementById('panel-overview').innerText.includes('alice')", 10000, "overview identity");
-
-  await nav("estop");
-  await waitFor("document.getElementById('estop-engage-btn')", 10000, "estop form");
-  assert.equal(await isDisabled("#estop-engage-btn"), true, "alice must not trigger global estop");
-  await fill("#takeover-target", "task-s2-ui");
-  assert.equal(await isDisabled("#takeover-engage-btn"), true, "alice must not take over tasks");
-  const denyEstop = await api(TOKENS.alice, "POST", "/hub/v1/estop", { scope: "global", reason: "ui deny" });
-  assert.equal(denyEstop.status, 403);
-  const denyTakeover = await api(TOKENS.alice, "POST", "/hub/v1/takeover", { scope: "task", target: FIX.taskS2, reason: "ui deny" });
-  assert.equal(denyTakeover.status, 403);
-  const denyUnknown = await api(TOKENS.alice, "POST", "/hub/v1/unknown/resolve", { task_id: FIX.taskUnknown, run_id: "run-1", step_id: "step-1", resolution: "executed" });
-  assert.equal(denyUnknown.status, 403);
-
-  await nav("unknown");
-  await waitFor("document.getElementById('panel-unknown').innerText.includes(" + JSON.stringify(FIX.taskUnknown) + ")", 12000, "unknown fixture visible");
-  assert.equal(await isDisabled("[data-unknown-resolve]"), true, "alice must not resolve unknown");
-  assert.ok((await pageText("#panel-unknown")).includes("无 ops 角色"));
-
-  await nav("situation");
-  await waitFor("document.getElementById('panel-situation').innerText.includes('已摘要化')", 12000, "situation trimmed");
-  let sitText = await pageText("#panel-situation");
-  assert.ok(sitText.includes("超出敏感度上限"));
-  assert.ok(!sitText.includes(FIX.situationSecret), "situation secret must not leak to alice");
-
-  await nav("events");
-  await waitFor("document.getElementById('panel-events').innerText.includes('已按敏感度摘要裁剪')", 12000, "events trimmed");
-  let evText = await pageText("#panel-events");
-  assert.ok(!evText.includes(FIX.eventSecret), "S2 event secret must not leak to alice");
-  assert.ok(evText.includes("重放"));
-
-  await nav("tasks");
-  await waitFor("document.querySelector('tr[data-task-id=\"" + FIX.taskS2 + "\"]')", 12000, "S2 task row");
-  await click("tr[data-task-id='" + FIX.taskS2 + "']");
-  await waitFor("document.getElementById('panel-tasks').innerText.includes('敏感度裁剪')", 10000, "S2 task trimmed detail");
-  let taskPanelText = await pageText("#panel-tasks");
-  assert.ok(!taskPanelText.includes(FIX.secretParam), "trimmed task must not leak params");
-  assert.ok(!taskPanelText.includes("man-s2-ui"), "trimmed task must not leak manifest");
-
-  const alert1 = await createAlert("console e2e single approval");
-  const task1 = await waitTaskForAlert(alert1.alert.id, "waiting_approval");
-  await waitFor("document.getElementById('panel-tasks').innerText.includes(" + JSON.stringify(alert1.alert.id) + ")", 25000, "new demo task visible in console");
-  await nav("tasks");
-  await waitFor("document.querySelector('tr[data-task-id=\"" + task1.task_id + "\"]')", 12000, "task1 row");
-  await click("tr[data-task-id='" + task1.task_id + "']");
-  await waitFor("document.getElementById('panel-tasks').innerText.includes('step-3')", 12000, "task1 steps detail");
-  const cancelDisabled = await evaluate("(() => { const b = Array.from(document.querySelectorAll('#panel-tasks button')).find((x) => x.textContent.includes('取消任务')); return b ? b.disabled : null; })()");
-  assert.equal(cancelDisabled, true, "alice cannot cancel requester-owned trigger task");
-  await shot("03-alice-task-detail.png");
-
-  await nav("events");
-  await waitFor("document.getElementById('panel-events').innerText.includes(" + JSON.stringify(alert1.alert.id) + ")", 12000, "demo event visible");
-  evText = await pageText("#panel-events");
-  assert.ok(evText.includes("alerting"), "event source should be alerting");
-  assert.ok(evText.includes("l1_entered") && evText.includes("l1_passed") && evText.includes("triggered") && evText.includes("consumer_funnel"));
-  await shot("02-alice-events-funnel.png");
-  log("alice views and trimming ok");
-
+  await waitFor("document.querySelector('.map-screen')", 12000, "alice map screen");
+  let mapTxt = await pageText("#view-root");
+  assert.ok(mapTxt.includes("L1 · 总图大屏") && mapTxt.includes("运行时事件流"), "map L1 header");
+  assert.ok(mapTxt.includes(TPID), "map must include registered touchpoint: " + mapTxt.slice(0, 800));
+  await clickRoute("module", "events-funnel");
+  await waitFor("document.getElementById('view-root').innerText.includes('已按敏感度摘要裁剪')", 15000, "alice S2 event trimmed notice");
+  let txt = await pageText("#view-root");
+  assert.ok(!txt.includes(FIX.eventSecret), "alice must not see S2 event secret");
+  assert.ok(txt.includes("事件与漏斗") && txt.includes("L1 入口"), "events module content");
+  await clickRoute("module", "orchestration");
+  await waitFor("document.getElementById('view-root').innerText.includes('敏感度裁剪')", 15000, "alice S2 task trimmed row");
+  await goHash("#/timeline/" + encodeURIComponent(FIX.taskS2));
+  await waitFor("document.getElementById('view-root').innerText.includes('已裁剪')", 15000, "alice S2 timeline trimmed");
+  txt = await pageText("#view-root");
+  assert.ok(!txt.includes(FIX.secretParam) && !txt.includes("man-s2-ui"), "trimmed timeline must not leak secret params or manifest");
+  assert.equal(await isDisabled("[data-action='readonly-check']"), true, "alice readonly check button must be disabled");
+  await clickRoute("module", "situation-memory");
+  await waitFor("document.getElementById('view-root').innerText.includes('敏感度裁剪')", 15000, "alice situation trimmed");
+  txt = await pageText("#view-root");
+  assert.ok(!txt.includes(FIX.situationSecret) && !txt.includes(FIX.eventSecret), "alice must not see S2 situation/event secrets");
+  log("alice trimming and three-layer reads ok");
   await logout();
+
   await login(TOKENS.bob, "bob");
-  const appr1 = await waitApproval(task1.task_id, "pending");
-  await nav("approvals");
-  await waitFor("document.querySelector('[data-approval-id=\"" + appr1.approval_id + "\"]')", 12000, "approval card for task1");
-  const card1 = await cardText(appr1.approval_id);
-  assert.ok(card1.includes("alerting.ack_ticket"));
-  assert.ok(card1.includes("可逆写 · 单人"));
-  assert.ok(card1.includes("所需人数"));
-  assert.ok(card1.includes("0/1"));
-  assert.ok(card1.includes("args_digest"));
-  assert.ok(card1.includes(appr1.args_digest));
-  assert.ok(card1.includes("摘要：") && card1.includes("影响：") && card1.includes("回滚："));
-  assert.ok(card1.includes("剩余时间"));
-  await shot("04-bob-single-approval.png");
-  await click('[data-approval-id="' + appr1.approval_id + '"] [data-action="approve"]');
-  await waitApi(async () => {
-    const a = await findApproval(task1.task_id, "approved");
-    return a;
-  }, 15000, "approval1 approved");
-  await waitTaskStatus(task1.task_id, "succeeded");
-  await waitApi(async () => {
-    const tk = await getTicket(alert1.ticket.id);
-    return tk.status === "acknowledged" && (tk.actions || []).length === 1;
-  }, 15000, "ticket1 acknowledged once");
-  await nav("tasks");
-  await waitFor("(() => { const tr = document.querySelector('tr[data-task-id=\"" + task1.task_id + "\"]'); return tr && tr.innerText.includes('succeeded'); })()", 12000, "task1 succeeded in UI");
-  log("single approval ok");
+  await waitFor("document.querySelector('.map-screen')", 12000, "bob map screen");
+  const alert1 = await createAlert("v2-ui live event");
+  const liveTask = await waitTaskForAlert(alert1.alert.id, "waiting_approval");
+  await waitFor("(() => { const el = document.querySelector('#map-ws-count'); return el && !el.innerText.includes('推送 0 条'); })()", 25000, "WSS push count");
+  await waitFor("!!document.querySelector('#map-feed-body tr[data-feed-source=\"ws\"]')", 12000, "WSS live feed row");
+  await waitFor("document.getElementById('view-root').innerText.includes('WSS 实时')", 12000, "map live label");
+  await shot("02-map-live-wss.png");
+  log("map WSS live feed ok");
 
-  const alert2 = await createAlert("console e2e irreversible");
-  const intentResp = await api(TOKENS.alice, "POST", "/hub/v1/intents", {
-    text: "关闭工单 " + alert2.ticket.id,
-    idempotency_key: "ui-close-" + Date.now(),
-    task_hint: {
-      skill_id: "ticket-close",
-      skill_version: "1.0.0",
-      touchpoint_id: TPID,
-      context: { alert_id: alert2.alert.id, ticket_id: alert2.ticket.id },
-    },
-  });
-  assert.equal(intentResp.status, 200, JSON.stringify(intentResp.data));
-  const task2id = intentResp.data.task_id;
-  assert.ok(task2id);
-  await waitTaskStatus(task2id, "waiting_approval");
-  const appr2 = await waitApproval(task2id, "pending");
-  assert.equal(appr2.required_approvals, 2);
-  await nav("approvals");
-  await waitFor("document.querySelector('[data-approval-id=\"" + appr2.approval_id + "\"]')", 12000, "irreversible approval card");
-  const card2 = await cardText(appr2.approval_id);
-  assert.ok(card2.includes("不可逆写 · 双人"));
-  assert.ok(card2.includes("2 人（已批准 0/2）"));
-  await click('[data-approval-id="' + appr2.approval_id + '"] [data-action="approve"]');
-  await waitFor("document.querySelector('[data-approval-id=\"" + appr2.approval_id + "\"]')?.innerText.includes('已批准 1/2')", 12000, "two person progress 1/2");
-  await shot("05-bob-two-person-progress.png");
-  const stillOpen = await getTicket(alert2.ticket.id);
-  assert.equal(stillOpen.status, "open");
-  await logout();
-  await login(TOKENS.dave, "dave");
-  await nav("approvals");
-  await waitFor("document.querySelector('[data-approval-id=\"" + appr2.approval_id + "\"]')?.innerText.includes('已批准 1/2')", 12000, "dave sees progress 1/2");
-  await click('[data-approval-id="' + appr2.approval_id + '"] [data-action="approve"]');
-  await waitApi(async () => await findApproval(task2id, "approved"), 15000, "irreversible approval final approved");
-  await waitTaskStatus(task2id, "succeeded");
-  await waitApi(async () => {
-    const tk = await getTicket(alert2.ticket.id);
-    return tk.status === "closed" && (tk.actions || []).length === 1;
-  }, 15000, "ticket2 closed once");
-  log("irreversible double approval ok");
-
-  const alert3 = await createAlert("console e2e reject");
-  const task3 = await waitTaskForAlert(alert3.alert.id, "waiting_approval");
-  const appr3 = await waitApproval(task3.task_id, "pending");
-  await logout();
-  await login(TOKENS.bob, "bob");
-  await nav("approvals");
-  await waitFor("document.querySelector('[data-approval-id=\"" + appr3.approval_id + "\"]')", 12000, "reject approval card");
-  assert.equal(await evaluate("document.querySelector('[data-approval-id=\"" + appr3.approval_id + "\"] [data-action=\"reject\"]').disabled"), true, "reject must require reason");
-  await fill('[data-approval-id="' + appr3.approval_id + '"] input.comment', "risk not accepted by oncall");
-  assert.equal(await evaluate("document.querySelector('[data-approval-id=\"" + appr3.approval_id + "\"] [data-action=\"reject\"]').disabled"), false, "reject enabled after reason");
-  await click('[data-approval-id="' + appr3.approval_id + '"] [data-action="reject"]');
-  await waitApi(async () => await findApproval(task3.task_id, "rejected"), 15000, "approval rejected");
-  const failedTask = await waitTaskStatus(task3.task_id, "failed");
-  assert.equal(failedTask.reason, "approval_rejected");
-  const ticket3 = await getTicket(alert3.ticket.id);
-  assert.equal(ticket3.status, "open");
-  await nav("approvals");
-  await selectValue("#approval-filter", "all");
-  await waitFor("document.querySelector('[data-approval-id=\"" + appr3.approval_id + "\"]')?.dataset.status === 'rejected'", 12000, "rejected card visible");
-  await shot("06-reject.png", '[data-approval-id="' + appr3.approval_id + '"]');
-  log("reject ok");
-
-  await waitFor("document.querySelector('[data-approval-id=\"" + FIX.expiredApproval + "\"]')?.dataset.status === 'expired'", 12000, "expired approval card");
-  const expCard = await pageText('[data-approval-id="' + FIX.expiredApproval + '"]');
-  assert.ok(expCard.includes("已过期"));
-  assert.equal(await isDisabled('[data-approval-id="' + FIX.expiredApproval + '"] [data-action="approve"]'), true);
-  assert.equal(await isDisabled('[data-approval-id="' + FIX.expiredApproval + '"] [data-action="reject"]'), true);
-  await shot("07-expired.png", '[data-approval-id="' + FIX.expiredApproval + '"]');
-  log("expired approval display ok");
-
-  await selectValue("#approval-filter", "pending");
-  await waitFor("document.querySelector('[data-approval-id=\"" + FIX.conflictApproval + "\"]')?.dataset.status === 'pending'", 12000, "conflict approval card");
-  await ensureAutoRefresh(false);
-  await sleep(600);
-  const extApprove = await api(TOKENS.bob, "POST", "/hub/v1/approvals/" + FIX.conflictApproval + "/decision", {
-    approval_id: FIX.conflictApproval,
-    args_digest: FIX.conflictDigest,
-    decision: "approved",
-    comment: "approved externally",
-  });
-  assert.equal(extApprove.status, 200, JSON.stringify(extApprove.data));
-  await sleep(250);
-  const staleStatus = await evaluate("document.querySelector('[data-approval-id=\"" + FIX.conflictApproval + "\"]')?.dataset.status");
-  assert.equal(staleStatus, "pending", "auto refresh pause must keep stale card");
-  await click('[data-approval-id="' + FIX.conflictApproval + '"] [data-action="approve"]');
-  await waitFor("document.querySelector('[data-approval-id=\"" + FIX.conflictApproval + "\"]')?.innerText.includes('审批状态冲突')", 15000, "conflict banner");
-  await waitCardStatus(FIX.conflictApproval, "approved");
-  await shot("08-conflict.png");
-  await ensureAutoRefresh(true);
-  log("conflict display ok");
-
-  const alert4 = await createAlert("console e2e estop inflight");
-  const task4 = await waitTaskForAlert(alert4.alert.id, "waiting_approval");
-  const appr4 = await waitApproval(task4.task_id, "pending");
-  await logout();
-  await login(TOKENS.owner, "owner");
-  await nav("estop");
-  await selectValue("#estop-scope", "global");
-  await fill("#estop-reason", "ui global drill");
-  await click("#estop-engage-btn");
-  await waitFor("!document.getElementById('estop-banner').hidden && document.getElementById('estop-banner').innerText.includes('急停生效中')", 12000, "estop banner");
-  await waitFor("document.getElementById('panel-estop').innerText.includes('ui global drill')", 12000, "active estop listed");
-  await waitTaskStatus(task4.task_id, "canceled");
-  await waitApi(async () => {
-    const r = await api(TOKENS.owner, "GET", "/hub/v1/approvals/" + appr4.approval_id);
-    return r.status === 200 && r.data.status === "canceled";
-  }, 15000, "in-flight approval canceled");
-  const alert5 = await createAlert("console e2e estop blocked");
-  await sleep(1800);
-  const afterEstopTasks = await listTasks();
-  assert.ok(!afterEstopTasks.some((t) => String(t.intent_summary || "").includes(alert5.alert.id)), "global estop must block new task");
-  const pipeBlocked = await api(TOKENS.owner, "GET", "/hub/v1/pipeline");
-  assert.ok(pipeBlocked.data.funnel.estop_blocked >= 1, "estop_blocked funnel count must increment");
-  await shot("09-estop.png");
-  await clickText("解除");
-  await waitFor("document.getElementById('estop-banner').hidden", 12000, "estop banner hidden after release");
-  await waitFor("!document.getElementById('panel-estop').innerText.includes('ui global drill')", 12000, "active estop removed");
-  const alert6 = await createAlert("console e2e resumed after estop");
-  const task6 = await waitTaskForAlert(alert6.alert.id, "waiting_approval");
-  assert.ok(task6.task_id);
-  await nav("tasks");
-  await waitFor("document.getElementById('panel-tasks').innerText.includes(" + JSON.stringify(alert6.alert.id) + ")", 20000, "task visible after estop release");
-  log("global estop ok");
-
-  const alert7 = await createAlert("console e2e takeover");
-  const task7 = await waitTaskForAlert(alert7.alert.id, "waiting_approval");
-  const appr7 = await waitApproval(task7.task_id, "pending");
-  await nav("estop");
-  await selectValue("#takeover-scope", "task");
-  await fill("#takeover-target", task7.task_id);
-  await fill("#takeover-reason", "ui takeover drill");
-  await click("#takeover-engage-btn");
-  await waitFor("document.getElementById('panel-estop').innerText.includes('ui takeover drill')", 12000, "takeover listed");
-  await waitFor("document.getElementById('panel-estop').innerText.includes('当前态势') && document.getElementById('panel-estop').innerText.includes('未闭环 Step') && document.getElementById('panel-estop').innerText.includes('待审批项')", 12000, "takeover handoff sections");
-  const handoffText = await pageText("#panel-estop");
-  assert.ok(handoffText.includes(task7.task_id));
-  assert.ok(handoffText.includes(appr7.approval_id), "handoff must contain pending approval");
-  assert.ok(handoffText.includes("操作单") && handoffText.includes("建议"));
-  await waitFor("!document.getElementById('estop-banner').hidden && document.getElementById('estop-banner').innerText.includes('手动接管生效中')", 8000, "takeover banner");
-  await shotFull("10-takeover-handoff.png");
-  const approveWhileTakeover = await api(TOKENS.bob, "POST", "/hub/v1/approvals/" + appr7.approval_id + "/decision", {
-    approval_id: appr7.approval_id,
-    args_digest: appr7.args_digest,
-    decision: "approved",
-    comment: "approved during takeover",
-  });
-  assert.equal(approveWhileTakeover.status, 200);
-  await sleep(1600);
-  const ticket7 = await getTicket(alert7.ticket.id);
-  assert.equal(ticket7.status, "open", "taken over task must not auto execute");
-  const task7Now = await api(TOKENS.owner, "GET", "/hub/v1/tasks/" + task7.task_id);
-  assert.notEqual(task7Now.data.status, "succeeded");
-  assert.equal(task7Now.data.takeover_active, true);
-  await clickText("交还");
-  await waitFor("!document.getElementById('panel-estop').innerText.includes('ui takeover drill')", 12000, "takeover released");
-  await waitTaskStatus(task7.task_id, "succeeded");
-  await waitApi(async () => {
-    const tk = await getTicket(alert7.ticket.id);
-    return tk.status === "acknowledged" && (tk.actions || []).length === 1;
-  }, 15000, "ticket7 acknowledged after takeover release");
-  log("manual takeover ok");
-
-  const lowTakeover = await api(TOKENS.owner, "POST", "/hub/v1/takeover", { scope: "task", target: FIX.taskS2, reason: "low privilege handoff check" });
-  assert.equal(lowTakeover.status, 200, JSON.stringify(lowTakeover.data));
-  assert.equal(lowTakeover.data.active, true);
-  await logout();
-  await login(TOKENS.alice, "alice");
-  const aliceTakeoverList = await api(TOKENS.alice, "GET", "/hub/v1/takeover");
-  assert.equal(aliceTakeoverList.status, 200);
-  const aliceTk = (aliceTakeoverList.data.takeovers || []).find((r) => r.scope === "task" && r.target === FIX.taskS2);
-  assert.ok(aliceTk && aliceTk.handoff, "same-dept low-priv user must receive a trimmed takeover handoff");
-  const aliceRaw = JSON.stringify(aliceTakeoverList.data);
-  for (const secret of [FIX.secretParam, FIX.secretPlan, FIX.secretImpact, FIX.situationSecret, FIX.eventSecret]) {
-    assert.ok(!aliceRaw.includes(secret), "alice takeover API leaked secret " + secret);
+  await goHash("#/todo/" + encodeURIComponent("approval:" + FIX.s2Approval));
+  await waitFor("document.querySelector('[data-approval-id=\"" + FIX.s2Approval + "\"]')", 15000, "S2 approval brief");
+  let cardTxt = await pageText('[data-approval-id="' + FIX.s2Approval + '"]');
+  assert.ok(cardTxt.includes("已裁剪") || cardTxt.includes("break-glass"), "S2 approval must be shown trimmed");
+  for (const secret of [FIX.v2Sum, FIX.v2Param, FIX.v2Digest]) {
+    assert.ok(!cardTxt.includes(secret), "trimmed approval leaked " + secret);
   }
-  const aliceHO = aliceTk.handoff;
-  assert.ok(Array.isArray(aliceHO.unclosed_steps) && aliceHO.unclosed_steps.length >= 1, "trimmed handoff must keep unclosed step rows");
-  assert.equal(aliceHO.unclosed_steps[0].trimmed, true, "low-priv step must be trimmed");
-  assert.equal(aliceHO.unclosed_steps[0].params, undefined, "low-priv step must not expose params");
-  assert.equal(aliceHO.unclosed_steps[0].plan_reason, undefined, "low-priv step must not expose plan reason");
-  assert.equal(aliceHO.unclosed_steps[0].expected_impact, undefined, "low-priv step must not expose expected impact");
-  const aliceSit = aliceHO.situation && aliceHO.situation.situation ? aliceHO.situation.situation[FIX.s2SituationKey] : null;
-  assert.ok(aliceSit, "trimmed handoff must include situation summary row");
-  assert.equal(aliceSit.trimmed, true, "S2 situation must be summarized for S1 caller");
-  assert.equal(aliceSit.detail_secret, undefined, "trimmed situation must not expose detail secret");
-  const carolTakeoverList = await api(TOKENS.carol, "GET", "/hub/v1/takeover");
-  assert.equal(carolTakeoverList.status, 200);
-  assert.ok(!(carolTakeoverList.data.takeovers || []).some((r) => r.scope === "task" && r.target === FIX.taskS2), "cross-dept user must not see takeover record");
-  await nav("estop");
-  await waitFor("document.getElementById('panel-estop').innerText.includes(" + JSON.stringify(FIX.taskS2) + ") && document.getElementById('panel-estop').innerText.includes('当前态势') && document.getElementById('panel-estop').innerText.includes('未闭环 Step') && document.getElementById('panel-estop').innerText.includes('待审批项') && document.getElementById('panel-estop').innerText.includes('已裁剪')", 12000, "alice trimmed takeover handoff panel");
-  const alicePanel = await pageText("#panel-estop");
-  for (const secret of [FIX.secretParam, FIX.secretPlan, FIX.secretImpact, FIX.situationSecret, FIX.eventSecret]) {
-    assert.ok(!alicePanel.includes(secret), "alice console takeover handoff leaked secret " + secret);
+  assert.equal(await evaluate("document.querySelector('[data-approval-id=\"" + FIX.s2Approval + "\"] [data-action=\"approve\"]') === null"), true, "trimmed approval must not expose approve before break-glass");
+  await shot("03-todo-s2-trimmed.png");
+  assert.equal(await isDisabled("#break-glass-btn"), true, "break-glass requires reason");
+  await fill("#break-glass-reason", "核对敏感工单参数与影响");
+  assert.equal(await isDisabled("#break-glass-btn"), false, "break-glass enabled with reason");
+  await click("#break-glass-btn");
+  await waitFor("document.getElementById('view-root').innerText.includes(" + JSON.stringify(FIX.v2Sum) + ")", 12000, "break-glass reveal summary");
+  let revealTxt = await pageText("#view-root");
+  assert.ok(revealTxt.includes(FIX.v2Digest) && revealTxt.includes(FIX.v2Param) && revealTxt.includes("审计记录"), "break-glass reveal must include digest, params, audit id");
+  await shot("04-todo-breakglass-revealed.png");
+  await click('[data-approval-id="' + FIX.s2Approval + '"] [data-action="approve"]');
+  await waitApi(async () => {
+    const a = await findApproval(FIX.s2Approval);
+    return a && a.status === "approved";
+  }, 15000, "S2 approval approved after break-glass");
+  await auditHas((r) => r.event_type === "approval" && r.decision === "break_glass_revealed" && String(r.detail || "").includes(FIX.s2Approval), "break-glass audit record");
+  log("S2 approval break-glass reveal and approve ok");
+
+  await goHash("#/todo/" + encodeURIComponent("approval:" + FIX.conflictApproval));
+  await waitFor("document.querySelector('[data-approval-id=\"" + FIX.conflictApproval + "\"]')", 15000, "conflict approval brief");
+  assert.equal(await isDisabled('[data-approval-id="' + FIX.conflictApproval + '"] [data-action="reject"]'), true, "reject must require reason");
+  await fill("#approval-comment", "risk not accepted by oncall");
+  assert.equal(await isDisabled('[data-approval-id="' + FIX.conflictApproval + '"] [data-action="reject"]'), false, "reject enabled after reason");
+  await click('[data-approval-id="' + FIX.conflictApproval + '"] [data-action="reject"]');
+  await waitApi(async () => {
+    const a = await findApproval(FIX.conflictApproval);
+    return a && a.status === "rejected";
+  }, 15000, "approval rejected with reason");
+  log("approval reject reason validation ok");
+
+  await clickRoute("module", "approval");
+  await waitFor("document.getElementById('view-root').innerText.includes(" + JSON.stringify(FIX.expiredApproval) + ")", 15000, "expired approval listed");
+  txt = await pageText("#view-root");
+  assert.ok(txt.includes("expired"), "expired approval status must be visible");
+
+  await goHash("#/timeline/" + encodeURIComponent(liveTask.task_id));
+  await waitFor("document.querySelectorAll('.chain-rail .rail-node').length === 7", 15000, "timeline 7 stages");
+  txt = await pageText("#view-root");
+  for (const stage of ["事件", "漏斗", "任务", "审批", "命令", "回执", "对账"]) assert.ok(txt.includes(stage), "timeline missing stage " + stage);
+  await shot("05-timeline-seven-stages.png");
+
+  await clickRoute("touchpoint", TPID);
+  await waitFor("document.getElementById('view-root').innerText.includes('身份、连接与租约')", 15000, "touchpoint detail");
+  txt = await pageText("#view-root");
+  for (const token of [TPID, "工具契约", "Skill 清单", "急停该触点", "最近活动"]) assert.ok(txt.includes(token), "touchpoint detail missing " + token);
+  await shot("06-touchpoint-detail.png");
+
+  await clickRoute("module", "audit-evidence");
+  await waitFor("document.querySelector('[data-chain-valid=\"true\"]')", 15000, "audit chain valid");
+  await waitFor("document.getElementById('view-root').innerText.includes('break_glass_revealed')", 12000, "break-glass audit visible");
+  assert.ok((await pageText("#view-root")).includes("valid=true"), "audit page must show valid=true");
+  await shot("07-audit-evidence.png");
+  await logout();
+
+  await login(TOKENS.sec, "sec.oncall");
+  await waitFor("document.querySelector('.map-screen')", 12000, "sec map screen");
+  await clickRoute("manage", "policy");
+  await waitFor("document.getElementById('view-root').innerText.includes('管理 · 策略与触发')", 10000, "sec policy page");
+  assert.equal(await evaluate("document.querySelector('[data-action=\"open-gate\"]') === null"), true, "security_oncall must not get gate controlled entry");
+  await clickRoute("manage", "roles");
+  await waitFor("document.getElementById('view-root').innerText.includes('角色矩阵')", 10000, "sec roles page");
+  assert.ok((await pageText("#view-root")).includes("角色只读"), "roles page read-only banner");
+  await clickRoute("manage", "ops-config");
+  await waitFor("document.getElementById('view-root').innerText.includes('触点接入')", 12000, "sec ops-config touchpoint access");
+  txt = await pageText("#view-root");
+  assert.ok(txt.includes("expected_touchpoints 白名单") && txt.includes(TPID), "ops-config must show whitelist and touchpoint status");
+  assert.equal(await evaluate("document.querySelector('[data-action=\"open-gate\"]') === null"), true, "security_oncall must stay read-only on ops-config");
+  await shot("08-manage-ops-touchpoint-access.png");
+  for (const page of ["model", "budget", "assets"]) {
+    await clickRoute("manage", page);
+    await waitFor("document.getElementById('view-root').innerText.includes('管理 ·')", 8000, "sec manage " + page);
   }
-  assert.ok(alicePanel.includes("S2/S3 摘要化"), "alice console must show summarized situation badge");
-  await shotFull("15-alice-takeover-trimmed.png");
+  log("security_oncall read-only L3 and touchpoint access ok");
   await logout();
-  await login(TOKENS.owner, "owner");
-  const relLow = await api(TOKENS.owner, "POST", "/hub/v1/takeover/release", { scope: "task", target: FIX.taskS2 });
-  assert.equal(relLow.status, 200, JSON.stringify(relLow.data));
-  await nav("estop");
-  await waitFor("!document.getElementById('panel-estop').innerText.includes(" + JSON.stringify(FIX.taskS2) + ")", 12000, "low-priv takeover released");
-  log("low-priv takeover handoff trimmed ok");
 
-  await nav("audit");
-  await waitFor("document.getElementById('panel-audit').innerText.includes('valid=true')", 12000, "audit chain valid");
-  const chainValid = await evaluate("document.querySelector('[data-chain-valid]')?.dataset.chainValid");
-  assert.equal(chainValid, "true");
-  await selectValue("#audit-filter-type", "takeover");
-  await waitFor("document.getElementById('audit-table-slot').innerText.includes('taken_over') && document.getElementById('audit-table-slot').innerText.includes('released')", 12000, "takeover audit filter");
-  const auditFiltered = await pageText("#audit-table-slot");
-  assert.ok(auditFiltered.includes("unclosed_steps="), "takeover audit detail should include handoff summary");
-  assert.ok(!auditFiltered.includes("degraded:"), "event_type filter must exclude other event types");
-  await fill("#audit-filter-task", task7.task_id);
-  await waitFor("document.getElementById('audit-table-slot').innerText.includes(" + JSON.stringify(task7.task_id) + ")", 8000, "audit task filter");
-  await shot("11-audit-takeover-and-chain.png");
-  await fill("#audit-filter-task", "");
-  await waitFor("document.querySelectorAll('#receipt-section-slot tbody tr').length > 0", 10000, "receipt rows");
-  await click("#receipt-section-slot tbody tr");
-  await waitFor("document.getElementById('receipt-section-slot').innerText.includes('签名验证') && document.getElementById('receipt-section-slot').innerText.includes('valid=true')", 10000, "receipt detail");
-  const receiptText = await pageText("#receipt-section-slot");
-  assert.ok(receiptText.includes("验签通过"));
-  assert.ok(receiptText.includes("args_digest") && receiptText.includes("result_digest"));
-  assert.ok(receiptText.includes("幂等命中") && receiptText.includes("对账状态"));
-  await shot("12-receipt-detail.png", "#receipt-section-slot .mt12");
-  log("audit and receipt ok");
-
-  await logout();
   await login(TOKENS.ops, "ops");
-  await nav("unknown");
-  await waitFor("document.getElementById('panel-unknown').innerText.includes(" + JSON.stringify(FIX.taskUnknown) + ")", 12000, "unknown queue ops view");
-  assert.equal(await isDisabled("[data-unknown-resolve]"), false, "ops resolve button must be enabled");
-  await fill("[data-unknown-reason]", "checked source system manually");
-  await click("[data-unknown-resolve]");
-  await waitFor("document.getElementById('panel-unknown').innerText.includes('resolved_executed')", 12000, "unknown resolved status");
-  assert.equal(await isDisabled("[data-unknown-resolve]"), true, "resolved unknown button disabled");
-  await shot("13-unknown-resolved.png", "[data-unknown-resolve]");
-  await clickText("查看处置审计");
-  await waitFor("document.getElementById('audit-table-slot').innerText.includes('resolved_executed')", 12000, "unknown resolution audit record");
-  log("unknown resolution ok");
+  await waitFor("document.querySelector('.map-screen')", 12000, "ops map screen");
+  await goHash("#/timeline/" + encodeURIComponent(liveTask.task_id));
+  await waitFor("document.querySelector('[data-action=\"readonly-check\"][data-task-id=\"" + liveTask.task_id + "\"]')", 15000, "readonly check button");
+  await click('[data-action="readonly-check"][data-task-id="' + liveTask.task_id + '"]');
+  await waitFor("document.getElementById('view-root').innerText.includes('只读核对完成')", 15000, "readonly check result");
+  txt = await pageText("#view-root");
+  assert.ok(txt.includes("memory_written") && txt.includes("false") && txt.includes(alert1.ticket.id), "readonly check result must show ticket and memory_written=false");
+  const tkBefore = await getTicket(alert1.ticket.id);
+  assert.ok(tkBefore.status === "open" && (!tkBefore.actions || tkBefore.actions.length === 0), "readonly check must not modify ticket");
+  await shot("12-readonly-check.png");
+  log("readonly get_ticket check ok");
 
+  await clickRoute("todo", "");
+  await waitFor("document.querySelector('[data-route=\"todo\"][data-param^=\"unknown:\"]')", 15000, "unknown queue item");
+  await evaluate("(() => { const el = document.querySelector('[data-route=\"todo\"][data-param^=\"unknown:\"]'); el.scrollIntoView({block:'center'}); el.click(); return true; })()");
+  await waitFor("document.querySelector('[data-action=\"takeover-resolve\"]')", 12000, "combined unknown action");
+  assert.equal(await isDisabled('[data-action="takeover-resolve"]'), true, "combined unknown action requires reason");
+  await fill("[data-unknown-reason]", "confirmed executed by ops");
+  assert.equal(await isDisabled('[data-action="takeover-resolve"]'), false, "combined unknown action enabled");
+  await shot("11-unknown-combined.png");
+  await click('[data-action="takeover-resolve"]');
+  await waitApi(async () => {
+    const r = await api(TOKENS.ops, "GET", "/hub/v1/unknown");
+    const rec = (r.data.unknown_queue || []).find((u) => u.task_id === FIX.taskUnknown);
+    return rec && rec.status === "resolved_executed";
+  }, 15000, "combined unknown resolved");
+  await waitApi(async () => {
+    const r = await api(TOKENS.ops, "GET", "/hub/v1/takeover");
+    return (r.data.takeovers || []).length === 0;
+  }, 12000, "combined takeover released");
+  await auditHas((r) => r.event_type === "takeover" && r.decision === "taken_over" && r.task_id === FIX.taskUnknown, "combined takeover audit");
+  await auditHas((r) => r.event_type === "reconcile" && r.decision === "resolved_executed" && r.task_id === FIX.taskUnknown, "unknown resolution audit");
+  await auditHas((r) => r.event_type === "takeover" && r.decision === "released" && r.task_id === FIX.taskUnknown, "combined release audit");
+  log("combined unknown takeover + resolution ok");
+
+  await clickRoute("map", "");
+  await waitFor("document.querySelector('.map-screen')", 10000, "ops map for estop");
+  await click("#estop-open-btn");
+  await waitFor("document.querySelector('.estop-modal')", 10000, "estop modal");
+  assert.equal(await isDisabled("#estop-engage-btn"), true, "estop button disabled initially");
+  await fill("#estop-reason", "v2-ui global drill");
+  await evaluate("document.querySelector('#estop-ack').click()");
+  await fill("#estop-confirm-phrase", "确认全局");
+  assert.equal(await isDisabled("#estop-engage-btn"), true, "global estop requires exact confirmation phrase");
+  await shot("09-estop-global-confirm.png");
+  await fill("#estop-confirm-phrase", "确认全局急停");
+  assert.equal(await isDisabled("#estop-engage-btn"), false, "global estop enabled with second confirmation");
+  await click("#estop-engage-btn");
+  await waitFor("!document.querySelector('.estop-modal')", 12000, "estop modal closed after engage");
+  await waitFor("!document.getElementById('estop-banner').hidden && document.getElementById('estop-banner').innerText.includes('急停生效中')", 12000, "estop banner");
+  await waitFor("document.getElementById('estop-banner').innerText.includes('v2-ui global drill')", 10000, "estop reason visible");
+  await shot("10-estop-active-banner.png");
+  await click("#estop-open-btn");
+  await waitFor("document.querySelector('.estop-modal')", 10000, "estop modal reopen");
+  await click('.active-estop [data-action="release-estop"][data-scope="global"]');
+  await waitFor("document.getElementById('estop-banner').hidden", 12000, "global estop released");
+  await evaluate("document.querySelector('[data-action=\"close-modal\"]')?.click()");
+  await auditHas((r) => r.event_type === "estop" && r.decision === "engaged" && String(r.detail || "").includes("v2-ui global drill"), "global estop engaged audit");
+  log("global estop strong confirm and release ok");
+
+  await clickRoute("touchpoint", TPID);
+  await waitFor("document.querySelector('[data-action=\"open-estop-touchpoint\"]')", 12000, "touchpoint estop quick entry");
+  await click('[data-action="open-estop-touchpoint"]');
+  await waitFor("document.querySelector('.estop-modal') && document.querySelector('.scope-card.selected')?.innerText.includes('触点急停')", 10000, "touchpoint estop modal preselected");
+  await fill("#estop-reason", "v2-ui touchpoint drill");
+  await evaluate("document.querySelector('#estop-ack').click()");
+  assert.equal(await isDisabled("#estop-confirm-phrase"), true, "local scope does not require global phrase");
+  assert.equal(await isDisabled("#estop-engage-btn"), false, "touchpoint estop quick confirm enabled");
+  await click("#estop-engage-btn");
+  await waitFor("!document.querySelector('.estop-modal')", 12000, "touchpoint estop engaged");
+  await waitFor("document.getElementById('estop-banner').innerText.includes('v2-ui touchpoint drill')", 12000, "touchpoint estop banner");
+  await click("#estop-open-btn");
+  await waitFor("document.querySelector('.estop-modal')", 10000, "estop modal for release");
+  await click('.active-estop [data-action="release-estop"][data-scope="touchpoint"]');
+  await waitFor("document.getElementById('estop-banner').hidden", 12000, "touchpoint estop released");
+  await evaluate("document.querySelector('[data-action=\"close-modal\"]')?.click()");
+  log("touchpoint quick estop ok");
+
+  await clickRoute("manage", "policy");
+  await waitFor("document.querySelector('[data-action=\"open-gate\"]')", 10000, "ops gate entry");
+  await click('[data-action="open-gate"]');
+  await waitFor("document.querySelector('.modal') && document.querySelector('.modal').innerText.includes('eval.Gate')", 10000, "gate modal");
+  assert.ok((await pageText(".modal")).includes("受控入口"), "gate modal controlled entry text");
+  await shot("13-gate-modal.png");
+  await evaluate("document.querySelector('.modal [data-action=\"close-modal\"]')?.click()");
+
+  await clickRoute("module", "audit-evidence");
+  await waitFor("document.querySelector('[data-chain-valid=\"true\"]')", 15000, "ops audit chain valid");
+  await waitFor("document.getElementById('audit-table-body').innerText.includes('resolved_executed')", 12000, "resolved audit visible");
+  await waitFor("document.getElementById('audit-table-body').innerText.includes('break_glass_revealed')", 12000, "break-glass audit visible");
+  await shot("15-audit-chain.png");
   await logout();
+
+  await login(TOKENS.auditor, "auditor.li");
+  await waitFor("document.querySelector('.map-screen')", 12000, "auditor map screen");
+  assert.ok((await pageText("#identity-chip")).includes("只读"), "auditor chip must show read-only");
+  assert.equal(await isDisabled("#estop-open-btn"), true, "auditor estop button must be disabled");
+  for (const route of [["map", ""], ["todo", ""], ["timeline", liveTask.task_id], ["touchpoint", TPID], ["module", "reconcile-unknown"], ["module", "audit-evidence"], ["module", "situation-memory"], ["module", "events-funnel"], ["manage", "policy"], ["manage", "roles"], ["manage", "ops-config"], ["manage", "model"], ["manage", "budget"], ["manage", "assets"]]) {
+    if (route[0] === "map" || route[0] === "todo" || route[0] === "manage" || route[0] === "module") await clickRoute(route[0], route[1]);
+    else if (route[0] === "timeline") await goHash("#/timeline/" + encodeURIComponent(route[1]));
+    else await clickRoute("touchpoint", route[1]);
+    await sleep(350);
+    const count = await forbiddenWriteActionCount();
+    assert.equal(count, 0, "auditor must not see write controls on " + route.join("/") + " count=" + count);
+    assert.ok((await pageText("#view-root")).includes("只读"), "auditor view must show read-only banner on " + route.join("/"));
+  }
+  await clickRoute("module", "audit-evidence");
+  await waitFor("document.querySelector('[data-chain-valid=\"true\"]')", 12000, "auditor audit chain valid");
+  await shot("14-auditor-readonly.png");
+  assert.equal(await evaluate("document.querySelector('.estop-modal') === null"), true, "auditor cannot open estop modal");
+  log("auditor read-only view and zero write entries ok");
+  await logout();
+
   const tokenResp = await fetchWithTimeout(TOKEN_URL, {}, 15000);
   const tokenJson = await tokenResp.json();
-  await login(tokenJson.token, "shortlived");
-  await waitFor("!document.getElementById('login-view').hidden && !document.getElementById('login-error').hidden && document.getElementById('login-error').innerText.includes('会话已失效')", 30000, "session expired redirect");
-  await shot("14-session-expired.png");
-  assert.ok((await pageText("#login-error")).includes("会话已失效"));
-  log("session expiry handling ok");
+  await fill("#login-base", HUB_BASE);
+  await fill("#login-token", tokenJson.token);
+  await click("#login-btn");
+  await waitFor("!document.getElementById('login-error').hidden && (document.getElementById('login-error').innerText.includes('认证失败') || document.getElementById('login-error').innerText.includes('会话已失效'))", 12000, "expired token login rejected");
+  log("expired token login handling ok");
 
   assert.equal(cspViolations.length, 0, "CSP violations: " + JSON.stringify(cspViolations));
   assert.equal(pageErrors.filter((e) => !String(e).includes("Failed to load resource") && !String(e).includes("favicon")).length, 0, "page errors: " + JSON.stringify(pageErrors));
   const allowedOrigin = new URL(HUB_BASE).origin;
   for (const req of requests) {
-    if (req.url.startsWith("file://") || req.url.startsWith("data:") || req.url.startsWith("about:")) {
-      continue;
-    }
+    if (req.url.startsWith("file://") || req.url.startsWith("data:") || req.url.startsWith("about:")) continue;
     const u = new URL(req.url);
     const isWs = u.protocol === "ws:" || u.protocol === "wss:";
     const origin = (isWs ? (u.protocol === "wss:" ? "https://" : "http://") + u.host : u.origin);
     assert.equal(origin, allowedOrigin, "console must only contact hub origin, saw " + req.url);
   }
+  assert.ok(CONSOLE_URL.endsWith("/console/"));
   log("no external requests, no CSP violations");
   console.log("UI E2E PASS");
 }
@@ -797,20 +662,15 @@ try {
   await run();
 } catch (err) {
   console.error("[ui-e2e] FAILED: " + (err && err.stack ? err.stack : String(err)));
+  console.error("[ui-e2e] pageErrors: " + JSON.stringify(pageErrors.slice(0, 8)));
+  console.error("[ui-e2e] cspViolations: " + JSON.stringify(cspViolations.slice(0, 8)));
+  try {
+    console.error("[ui-e2e] loginError: " + await pageText("#login-error"));
+  } catch (err2) {
+    void err2;
+  }
   exitCode = 1;
 } finally {
-  try {
-    await send("Browser.close");
-  } catch (err) {
-    void err;
-  }
-  try {
-    if (ws) {
-      ws.close();
-    }
-  } catch (err) {
-    void err;
-  }
   killBrowser();
 }
 process.exit(exitCode);

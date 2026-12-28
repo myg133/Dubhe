@@ -178,6 +178,7 @@ func (r StepExecResult) ReasonOrOutcome() string {
 type ReconcileResult struct {
 	Executed    bool   `json:"executed"`
 	NotExecuted bool   `json:"not_executed,omitempty"`
+	Takeover    bool   `json:"takeover,omitempty"`
 	Reason      string `json:"reason,omitempty"`
 }
 
@@ -787,60 +788,95 @@ func TaskWorkflow(ctx workflow.Context, in TaskWorkflowInput) (TaskWorkflowResul
 					MaximumAttempts:    in.Opts.ReconcileMaxAttempts,
 				},
 			})
-			var rec ReconcileResult
-			recFuture := workflow.ExecuteActivity(recCtx, a.ReconcileStep, ReconcileInput{
-				TaskID: in.TaskID, RunID: in.RunID, StepID: stepID,
-			})
-			var recErr error
-			recDone := false
-			for !recDone {
-				var cs CancelSignal
-				var es EstopSignal
-				got := ""
-				sel := workflow.NewSelector(ctx)
-				sel.AddFuture(recFuture, func(f workflow.Future) {
-					recErr = f.Get(ctx, &rec)
-					got = "future"
+			for {
+				var rec ReconcileResult
+				recFuture := workflow.ExecuteActivity(recCtx, a.ReconcileStep, ReconcileInput{
+					TaskID: in.TaskID, RunID: in.RunID, StepID: stepID,
 				})
-				sel.AddReceive(estopCh, func(c workflow.ReceiveChannel, more bool) {
-					c.Receive(ctx, &es)
-					got = "estop"
-				})
-				sel.AddReceive(cancelCh, func(c workflow.ReceiveChannel, more bool) {
-					c.Receive(ctx, &cs)
-					got = "cancel"
-				})
-				sel.Select(ctx)
-				switch got {
-				case "estop":
-					return fail(TaskCanceled, "estop: "+es.Reason)
-				case "cancel":
-					return cancelWorkflow(cs.Reason, cs.Actor)
-				case "future":
-					recDone = true
+				var recErr error
+				frozen := false
+				recDone := false
+				for !recDone {
+					var cs CancelSignal
+					var es EstopSignal
+					var ts TakeoverSignal
+					got := ""
+					sel := workflow.NewSelector(ctx)
+					sel.AddFuture(recFuture, func(f workflow.Future) {
+						recErr = f.Get(ctx, &rec)
+						got = "future"
+					})
+					sel.AddReceive(estopCh, func(c workflow.ReceiveChannel, more bool) {
+						c.Receive(ctx, &es)
+						got = "estop"
+					})
+					sel.AddReceive(cancelCh, func(c workflow.ReceiveChannel, more bool) {
+						c.Receive(ctx, &cs)
+						got = "cancel"
+					})
+					sel.AddReceive(takeoverCh, func(c workflow.ReceiveChannel, more bool) {
+						c.Receive(ctx, &ts)
+						got = "takeover"
+					})
+					sel.Select(ctx)
+					switch got {
+					case "estop":
+						return fail(TaskCanceled, "estop: "+es.Reason)
+					case "cancel":
+						return cancelWorkflow(cs.Reason, cs.Actor)
+					case "takeover":
+						if ts.Active {
+							frozen = true
+							recDone = true
+						}
+					case "future":
+						recDone = true
+					}
 				}
+				if frozen {
+					outcome, reason, actor := pauseForTakeover()
+					switch outcome {
+					case "released":
+						continue
+					case "cancel":
+						return cancelWorkflow(reason, actor)
+					case "estop":
+						return fail(TaskCanceled, "estop: "+reason)
+					}
+				}
+				if rec.Takeover {
+					outcome, reason, actor := pauseForTakeover()
+					switch outcome {
+					case "released":
+						continue
+					case "cancel":
+						return cancelWorkflow(reason, actor)
+					case "estop":
+						return fail(TaskCanceled, "estop: "+reason)
+					}
+				}
+				if recErr != nil {
+					markCtx := workflow.WithActivityOptions(ctx, workflow.ActivityOptions{
+						StartToCloseTimeout: 10 * time.Second,
+						RetryPolicy:         &temporal.RetryPolicy{MaximumAttempts: 5},
+					})
+					_ = workflow.ExecuteActivity(markCtx, a.MarkUnknown, MarkUnknownInput{
+						TaskID: in.TaskID, RunID: in.RunID, StepID: stepID, Reason: recErr.Error(),
+					}).Get(ctx, nil)
+					res.Status = TaskFailed
+					res.Reason = "manual_reconciliation_required"
+					return res, nil
+				}
+				if rec.Executed {
+					stepDone = true
+					break
+				}
+				reason := rec.Reason
+				if reason == "" {
+					reason = "not_executed"
+				}
+				return fail(TaskFailed, "reconcile: "+reason)
 			}
-			if recErr != nil {
-				markCtx := workflow.WithActivityOptions(ctx, workflow.ActivityOptions{
-					StartToCloseTimeout: 10 * time.Second,
-					RetryPolicy:         &temporal.RetryPolicy{MaximumAttempts: 5},
-				})
-				_ = workflow.ExecuteActivity(markCtx, a.MarkUnknown, MarkUnknownInput{
-					TaskID: in.TaskID, RunID: in.RunID, StepID: stepID, Reason: recErr.Error(),
-				}).Get(ctx, nil)
-				res.Status = TaskFailed
-				res.Reason = "manual_reconciliation_required"
-				return res, nil
-			}
-			if rec.Executed {
-				stepDone = true
-				continue
-			}
-			reason := rec.Reason
-			if reason == "" {
-				reason = "not_executed"
-			}
-			return fail(TaskFailed, "reconcile: "+reason)
 		}
 	}
 

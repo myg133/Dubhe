@@ -193,8 +193,10 @@ func TestMS07ConsoleStaticHeadersAndSession(t *testing.T) {
 	if alice.Welcome.Permissions == nil {
 		t.Fatalf("server.welcome must expose computed permissions for console")
 	}
-	if alice.Welcome.Permissions.Approver || alice.Welcome.Permissions.Takeover || alice.Welcome.Permissions.Ops || alice.Welcome.Permissions.EstopGlobal {
-		t.Fatalf("requester must not receive privileged permissions: %+v", alice.Welcome.Permissions)
+	if alice.Welcome.Permissions.Approver || alice.Welcome.Permissions.Takeover || alice.Welcome.Permissions.Ops ||
+		alice.Welcome.Permissions.EstopLocal || alice.Welcome.Permissions.Auditor || alice.Welcome.Permissions.ReadOnly ||
+		!alice.Welcome.Permissions.EstopGlobal {
+		t.Fatalf("requester must receive only the global estop safety fallback: %+v", alice.Welcome.Permissions)
 	}
 	bob := mustDialClient(t, base, nil, bobTok, fullCaps())
 	if bob.Welcome.Permissions == nil || !bob.Welcome.Permissions.Approver || bob.Welcome.Permissions.Takeover {

@@ -1503,12 +1503,52 @@ func toolFailureClass(outcome, decision, reason string, err error) string {
 	return "other"
 }
 
+func (a *Activities) reconcileTakeoverActive(task *TaskState, tpID string) bool {
+	if task == nil {
+		return false
+	}
+	if a.State != nil {
+		if fresh, ok, err := a.State.GetTask(task.TaskID); err == nil && ok && fresh.TakenOver {
+			return true
+		}
+	}
+	if a.Gov != nil {
+		if tpID != "" {
+			if blocked, _ := a.Gov.TakeoverBlocking(tpID, task.TaskID); blocked {
+				return true
+			}
+		}
+		if task.SourceTouchpoint != "" && task.SourceTouchpoint != tpID {
+			if blocked, _ := a.Gov.TakeoverBlocking(task.SourceTouchpoint, task.TaskID); blocked {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (a *Activities) auditReconcileTakeoverFreeze(task *TaskState, step *StepState, tpID, receiptID string) {
+	if a == nil || a.Audit == nil || task == nil || step == nil {
+		return
+	}
+	_, _ = a.Audit.Append(audit.Record{
+		EventType: audit.TypeReconcile, DeptID: task.DeptID, RequesterID: task.Requester,
+		Principal: &audit.Principal{UserID: task.Requester, AgentID: "star-core"},
+		TaskID:    task.TaskID, RunID: task.RunID, StepID: step.StepID, TouchpointID: tpID,
+		PolicyIDVersion: task.PolicyVersion, Decision: "takeover_frozen",
+		IdempotencyKey: step.IdempotencyKey, ArgsDigest: step.ArgsDigest, ReceiptID: receiptID,
+		TraceID: task.TraceID, Detail: "reconcile window frozen by takeover; awaiting takeover operator; no unknown transition",
+	})
+}
+
 func (a *Activities) ReconcileStep(ctx context.Context, in ReconcileInput) (out ReconcileResult, retErr error) {
 	reconcileStart := time.Now()
 	defer func() {
 		status := "unknown"
 		if retErr != nil {
 			status = "error"
+		} else if out.Takeover {
+			status = "takeover"
 		} else if out.Executed {
 			status = "executed"
 		} else if out.NotExecuted {
@@ -1552,6 +1592,10 @@ func (a *Activities) ReconcileStep(ctx context.Context, in ReconcileInput) (out 
 	var receipt *pb.Receipt
 	var cmd *pb.Command
 	for {
+		if a.reconcileTakeoverActive(task, tpID) {
+			a.auditReconcileTakeoverFreeze(task, step, tpID, "")
+			return ReconcileResult{Takeover: true, Reason: "takeover_paused"}, nil
+		}
 		params, _ := json.Marshal(map[string]any{"idempotency_key": step.IdempotencyKey})
 		nowMs := a.nowMs()
 		cmd = &pb.Command{
@@ -1571,6 +1615,10 @@ func (a *Activities) ReconcileStep(ctx context.Context, in ReconcileInput) (out 
 		receipt, err = a.GW.SendCommandAndWaitReceipt(waitCtx, cmd)
 		cancel()
 		if err != nil {
+			if a.reconcileTakeoverActive(task, tpID) {
+				a.auditReconcileTakeoverFreeze(task, step, tpID, "")
+				return ReconcileResult{Takeover: true, Reason: "takeover_paused"}, nil
+			}
 			return out, err
 		}
 		if err := sign.VerifyReceipt(pub, receipt); err != nil {
@@ -1581,6 +1629,10 @@ func (a *Activities) ReconcileStep(ctx context.Context, in ReconcileInput) (out 
 			receipt.IdempotencyKey != step.IdempotencyKey || receipt.TouchpointId != tpID {
 			return out, errors.New("reconcile receipt binding mismatch")
 		}
+		if a.reconcileTakeoverActive(task, tpID) {
+			a.auditReconcileTakeoverFreeze(task, step, tpID, receipt.ReceiptId)
+			return ReconcileResult{Takeover: true, Reason: "takeover_paused"}, nil
+		}
 		if receipt.ReconcileStatus == "in_progress" || receipt.ReconcileStatus == "unknown" {
 			_, _ = a.Audit.Append(audit.Record{
 				EventType: audit.TypeReconcile, DeptID: task.DeptID, RequesterID: task.Requester, Principal: &audit.Principal{UserID: task.Requester, AgentID: "star-core"},
@@ -1590,10 +1642,18 @@ func (a *Activities) ReconcileStep(ctx context.Context, in ReconcileInput) (out 
 				TraceID: task.TraceID, Detail: "reconcile_status=" + receipt.ReconcileStatus,
 			})
 			if a.nowMs() >= deadline {
+				if a.reconcileTakeoverActive(task, tpID) {
+					a.auditReconcileTakeoverFreeze(task, step, tpID, receipt.ReceiptId)
+					return ReconcileResult{Takeover: true, Reason: "takeover_paused"}, nil
+				}
 				return out, fmt.Errorf("reconcile_in_progress_timeout: status=%s", receipt.ReconcileStatus)
 			}
 			select {
 			case <-ctx.Done():
+				if a.reconcileTakeoverActive(task, tpID) {
+					a.auditReconcileTakeoverFreeze(task, step, tpID, receipt.ReceiptId)
+					return ReconcileResult{Takeover: true, Reason: "takeover_paused"}, nil
+				}
 				return out, ctx.Err()
 			case <-time.After(time.Duration(pollMs) * time.Millisecond):
 			}

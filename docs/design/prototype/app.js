@@ -16,12 +16,6 @@
     platform_ops: "平台运维",
     domain_owner: "域负责人"
   };
-  const ICONS = {
-    inbox: '<svg viewBox="0 0 24 24"><path d="M4 5h16v14H4z"/><path d="M4 14h5l1.5 2h3L15 14h5"/></svg>',
-    map: '<svg viewBox="0 0 24 24"><path d="M3 6l6-2 6 3 6-2v13l-6 2-6-3-6 2z"/><path d="M9 4v13M15 7v13"/></svg>',
-    layers: '<svg viewBox="0 0 24 24"><path d="M12 4l8 4-8 4-8-4z"/><path d="M4 12l8 4 8-4M4 16l8 4 8-4"/></svg>',
-    sliders: '<svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10M4 12h4M12 12h8"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/><circle cx="10" cy="12" r="2"/></svg>'
-  };
   const B_DEADLINE = Date.parse("2026-12-26T17:22:33.000+08:00");
   const A_CREATED = P.scenarios.a.approval.created_at_ms;
   const A_EXPIRES = P.scenarios.a.approval.expires_at_ms;
@@ -54,7 +48,6 @@
     cReviewed: false,
     auditFocus: "",
     lastAuditScenario: "",
-    taskFilter: "all",
     mapFrame: Math.max(0, Math.min(P.map.frames.length - 1, Number(QUERY.get("frame") || 0) || 0)),
     mapPlaying: !STILL,
     mapStill: STILL,
@@ -87,10 +80,6 @@
     const s = fmtTime(ms, withMs);
     return s.slice(11);
   }
-  function fmtHM(ms) {
-    if (!ms) return "—";
-    return fmtTime(ms).slice(11, 16);
-  }
   function shortHash(h, n = 8) {
     if (!h) return "—";
     if (h.startsWith("sha256:")) return "sha256:" + h.slice(7, 7 + n) + "…";
@@ -99,9 +88,6 @@
   function shortHex(h, n = 8) {
     if (!h) return "—";
     return h.replace(/^sha256:/, "").slice(0, n);
-  }
-  function recordHashShort(h) {
-    return shortHex(h, 8) + "…" + h.slice(-4);
   }
   function fmtCountdown(sec) {
     const s = Math.max(0, Math.floor(sec));
@@ -357,16 +343,6 @@
     }
     return { status: "pending", label: "待审批 1/2", approvers: ap.approvers, actions: ap.actions };
   }
-  function derivedB() {
-    return {
-      released: state.bReleased,
-      statusLabel: state.bReleased ? "运行中 · 已交还" : "对账中 · 已接管"
-    };
-  }
-  function derivedC() {
-    return { reviewed: state.cReviewed };
-  }
-
   function clockCard(sc) {
     if (sc === "a") {
       const d = derivedA();
@@ -894,128 +870,9 @@
     return `<div class="brief-layout">${renderQueue()}${briefMain}</div>`;
   }
 
-  function taskFilterRows() {
-    const rows = P.runtime.task_rows.map((r) => ({ ...r }));
-    const a = rows.find((r) => r.task_id === P.scenarios.a.task_id);
-    const b = rows.find((r) => r.task_id === P.scenarios.b.task_id);
-    const c = rows.find((r) => r.task_id === P.scenarios.c.task_id);
-    if (state.aApproved) { a.status_label = "待执行"; a.next = "审批 2/2 已满足 · 等待重载与下发"; a.flags = ["已批准"]; a.risk_tone = "info"; }
-    else if (state.aRejected) { a.status_label = "已拒绝"; a.next = "approval_rejected · 不下发命令"; a.flags = ["已拒绝"]; }
-    if (state.bReleased) { b.next = "已交还 · 对账等待继续"; b.flags = ["已交还"]; }
-    if (state.cReviewed) { c.flags = ["已复核"]; }
-    if (state.taskFilter === "active") return rows.filter((r) => ["waiting_approval", "running", "waiting_budget"].includes(r.status));
-    if (state.taskFilter === "failed") return rows.filter((r) => r.status === "failed");
-    if (state.taskFilter === "waiting") return rows.filter((r) => r.status === "waiting_approval" || r.status === "waiting_budget");
-    return rows;
-  }
-
   function statusTone(status) {
     const map = { waiting_approval: "warn", running: "info", waiting_budget: "warn", failed: "danger", succeeded: "ok", canceled: "neutral", rejected: "danger" };
     return map[status] || "neutral";
-  }
-
-  function renderRunning() {
-    const sum = P.runtime.tasks;
-    const kpis = [
-      { k: "在途任务", v: sum.in_flight, s: "待审批 1 · 预算暂停 1 · 运行 2", cls: "" },
-      { k: "待审批", v: sum.pending_approvals, s: "不可逆写 1/2 · 剩余 05:28", cls: "warn" },
-      { k: "对账中", v: 1, s: "reconcile in_progress · 已接管", cls: "info" },
-      { k: "预算暂停", v: 1, s: "max_tool_calls 8/8 · pause", cls: "warn" },
-      { k: "事件积压", v: P.runtime.pipeline.consumer_backlog, s: "seq 1,842 · 4/4 消费者同步", cls: "" }
-    ].map((x) => '<div class="kpi ' + x.cls + '"><div class="k">' + esc(x.k) + '</div><div class="v">' + x.v + '</div><div class="s">' + esc(x.s) + "</div></div>").join("");
-    const filterDefs = [["all", "全部 6"], ["active", "进行中 4"], ["waiting", "等待 2"], ["failed", "失败 2"]];
-    const tabs = filterDefs.map(([id, label]) =>
-      '<button type="button" class="filter-tab' + (state.taskFilter === id ? " active" : "") + '" data-action="filter-task" data-filter="' + id + '">' + label + "</button>"
-    ).join("");
-    const rows = taskFilterRows().map((r) => {
-      const sc = r.scenario;
-      const active = sc ? ' class="clickable"' : "";
-      const clickAttr = sc ? ' data-action="open-timeline" data-scenario="' + sc + '" tabindex="0"' : "";
-      const flags = (r.flags || []).filter((f) => f !== r.status_label).map((f) => chip(f, f === "待审批" ? "warn" : f === "已复核" ? "ok" : f === "预算暂停" ? "warn" : "info", "sm")).join(" ");
-      return `<tr${active}${clickAttr}>
-        <td><div class="task-id-cell"><span class="id">${esc(r.task_id)}</span><span class="sub">${esc(r.dept_id)} · run-1${sc ? " · 场景 " + esc(sc.toUpperCase()) : ""}</span></div></td>
-        <td>${chip(r.status_label, statusTone(r.status))}${flags ? '<div style="margin-top:3px" class="row wrap">' + flags + "</div>" : ""}</td>
-        <td><div class="intent">${esc(r.summary)}</div></td>
-        <td><div class="mono" style="font-size:10px">${esc(r.requester)}</div><div class="tiny muted">${esc(r.dept_id)}</div></td>
-        <td><div class="next">${esc(r.next)}</div></td>
-        <td><div class="mono tiny">${esc(fmtClock(r.updated_at_ms))}</div>${sc ? '<button type="button" class="btn sm ghost" style="padding-left:0;padding-right:0" data-action="open-todo" data-scenario="' + sc + '">决策简报 →</button>' : '<span class="tiny muted">历史</span>'}</td>
-      </tr>`;
-    }).join("");
-    const conns = P.runtime.connections.map((c) => {
-      const bars = Array.from({ length: c.credit_window }, (_, i) => '<i class="' + (i < c.credits_remaining ? "on" : "") + '"></i>').join("");
-      return `<div class="conn-row">
-        <div class="conn-top"><span class="conn-name">${esc(c.touchpoint_id)}</span>${chip("active", "ok", "sm")}</div>
-        <div class="tiny muted">${esc(c.owner_dept)} · ${esc(c.scope.join(","))} · conn <span class="mono">${esc(shortHex(c.connection_id, 8))}</span> · 心跳 ${esc(fmtClock(c.last_heartbeat_ms))}</div>
-        <div class="conn-meta">
-          <div>lag<b>${esc(c.lag_ms)} ms</b></div>
-          <div>queue_depth<b>${esc(c.queue_depth)}</b></div>
-          <div>credit<b>${esc(c.credits_remaining)}/${esc(c.credit_window)}</b></div>
-        </div>
-        <div class="credit-bar">${bars}</div>
-      </div>`;
-    }).join("");
-    const f = P.runtime.funnel;
-    const funnelCells = [
-      ["l1_entered", f.l1_entered], ["l1_passed", f.l1_passed], ["triggered", f.triggered],
-      ["estop_blocked", f.estop_blocked], ["takeover_blocked", f.takeover_blocked], ["wakeup_quota_exceeded", f.wakeup_quota_exceeded],
-      ["dropped_no_rule_match", f.dropped_no_rule_match], ["dropped_threshold_not_met", f.dropped_threshold_not_met], ["dropped_storm_suppression", f.dropped_storm_suppression]
-    ].map(([k, v]) => '<div class="funnel-cell"><div class="k">' + esc(k) + '</div><div class="v">' + Number(v).toLocaleString("en-US") + "</div></div>").join("");
-    const passPct = Math.round((f.l1_passed / f.l1_entered) * 1000) / 10;
-    return `<div class="view-head">
-      <div><h1 class="view-title">运行中</h1><div class="view-sub">以任务为单元的运行时总览 · 快照 ${esc(P.meta.snapshot_label)} · 所有动作经北向接口（静态原型不连接）</div></div>
-      <div class="view-tags">${chip("4 在途", "info")}${chip("1 待审批", "warn")}${chip("1 接管", "info")}${chip("0 unknown 待处置", "neutral")}${chip("0 活动急停", "ok")}</div>
-    </div>
-    <div class="kpi-strip">${kpis}</div>
-    <div class="grid cols-12">
-      <div class="stack span-8">
-        <div class="card">
-          <div class="panel-head">
-            <div class="panel-title">任务队列 <span class="card-sub">点击场景任务打开时间线 · 任务列表不混入事件明细</span></div>
-            <div class="filter-tabs">${tabs}</div>
-          </div>
-          <div class="table-wrap"><table class="table task-table">
-            <thead><tr><th>任务</th><th>状态</th><th>意图</th><th>请求人</th><th>下一步 / 阻断</th><th>更新</th></tr></thead>
-            <tbody>${rows}</tbody>
-          </table></div>
-          <div class="row wrap" style="margin-top:8px">
-            ${chip("待我处理 3", "accent")}${chip("接管列表 1", "info")}${chip("unknown 待处置 0 · 已处置 1", "neutral")}${chip("预算暂停 1", "warn")}
-            <span class="tiny muted">任务视图已按请求人 / 部门 / 敏感度裁剪；S2/S3 任务显示 trimmed 摘要。</span>
-          </div>
-        </div>
-      </div>
-      <div class="side-stack span-4">
-        <div class="card tight">
-          <div class="panel-head"><div class="panel-title">触点连接与信用</div>${chip("2 active", "ok", "sm")}</div>
-          <div class="conn-card">${conns}</div>
-          <div class="binding-line" style="margin-top:8px;margin-bottom:0">
-            <span>credit <b>${esc(P.runtime.pipeline.credit_action)}</b></span>
-            <span>window <b>${esc(P.runtime.pipeline.credit_window)}</b></span>
-            <span>backlog <b>${esc(P.runtime.pipeline.consumer_backlog)}</b></span>
-            <span>latest_seq <b>${esc(P.runtime.pipeline.latest_seq)}</b></span>
-          </div>
-        </div>
-        <div class="card tight">
-          <div class="panel-head"><div class="panel-title">漏斗快照</div><span class="card-sub">L1 通过率 ${passPct}%</span></div>
-          <div class="funnel-grid">${funnelCells}</div>
-          <div class="row" style="margin-top:8px;gap:8px"><div class="bar-track" style="flex:1"><div class="bar-fill" style="width:${passPct}%"></div></div><span class="tiny mono muted">${f.l1_passed}/${f.l1_entered}</span></div>
-          <div class="tiny muted" style="margin-top:5px;line-height:1.45">固定输出 l1_entered / l1_passed / triggered / estop_blocked / takeover_blocked 等核心计数；触发策略与预算按 policy_version 幂等下发。</div>
-        </div>
-      </div>
-    </div>
-    <div class="card tight" style="margin-top:11px">
-      <div class="panel-head"><div class="panel-title">值班关注 <span class="card-sub">三个场景的下一步 · 点击打开决策简报</span></div><div class="row">${chip("A 待审批", "warn", "sm")}${chip("B 对账中 · 已接管", "info", "sm")}${chip("C 失败待复核", "danger", "sm")}</div></div>
-      <div class="focus-list">
-        ${SCENARIOS.map((id) => {
-          const S = P.scenarios[id];
-          const st = scenarioStatus(id);
-          const next = id === "a" ? (state.aApproved ? "审批 2/2 已满足，等待 ReloadSkill 与命令下发" : state.aRejected ? "已拒绝，任务将 failed/approval_rejected" : "第 2/2 位审批人待决定，过期前剩余 " + fmtCountdown(remainSec(A_EXPIRES))) : id === "b" ? (state.bReleased ? "已交还控制权，对账轮询已恢复" : "接管标记已写入；在途 ReconcileStep 剩余 23s，超时进入 unknown 队列") : (state.cReviewed ? "复核结论已记录；原任务保持 failed，不自动重试" : "工具返回 ticket_not_open，回执验签通过且无副作用；待复核");
-          return '<button type="button" class="focus-item" data-action="open-todo" data-scenario="' + id + '">' +
-            '<div class="row" style="justify-content:space-between"><span class="q-title">' + esc(S.queue.title) + '</span>' + chip(st.label, st.tone, "sm") + '</div>' +
-            '<div class="q-sub">' + esc(next) + '</div>' +
-            '<div class="q-meta"><span>' + esc(S.task_id) + '</span><span class="q-time">' + esc(S.event.ticket_id) + ' →</span></div></button>';
-        }).join("")}
-      </div>
-    </div>`;
   }
 
   function graphSvg() {
@@ -2646,11 +2503,8 @@
     const s = estopScopeData(sc);
     const allowedGlobal = can(act, "estop_global");
     const allowedLocal = can(act, "estop_local");
-    const activeFor = (scope, target) => state.estops.some((e) => (scope === "global" ? "global" : scope + ":" + target) === (scope === "global" ? "global" : scope + ":" + target) && e.scope === scope && (scope === "global" || e.target === target));
     const scopeCards = P.estop.scopes.map((x) => {
       const allowed = x.scope === "global" ? allowedGlobal : allowedLocal;
-      const key = x.scope === "global" ? "global" : x.scope + ":" + state.estopTarget;
-      const hasActive = x.scope === "global" ? state.estops.some((e) => e.scope === "global") : state.estops.some((e) => e.scope === x.scope && (x.scope === "dept" || x.scope === "touchpoint" ? e.target === state.estopTarget : state.estops.some(() => true) && e.scope === x.scope));
       const isActive = x.scope === sc && state.estops.some((e) => e.scope === x.scope && (x.scope === "global" || e.target === state.estopTarget));
       return `<button type="button" class="scope-card${x.scope === sc ? " selected" : ""}${allowed ? "" : " disabled"}${isActive ? " active-estop" : ""}" data-action="select-scope" data-scope="${x.scope}"${allowed ? "" : " disabled"}>
         <div class="scope-top"><span><span class="scope-name">${esc(x.label)}</span><span class="scope-code">${esc(x.scope)}</span></span>${allowed ? (isActive ? chip("已生效", "danger", "sm") : chip("可用", "ok", "sm")) : chip("无权限", "neutral", "sm")}</div>
@@ -3015,11 +2869,6 @@
       state.auditFocus = aid;
       state.lastAuditScenario = sc;
       go("module", sc, "audit-evidence", { focus: aid });
-      return;
-    }
-    if (act === "filter-task") {
-      state.taskFilter = el.dataset.filter;
-      renderApp();
       return;
     }
     if (act === "approve-a") {

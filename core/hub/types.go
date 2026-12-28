@@ -157,6 +157,7 @@ type ApprovalView struct {
 	PolicyVersion     string           `json:"policy_version,omitempty"`
 	Sensitivity       string           `json:"sensitivity"`
 	Impact            string           `json:"impact"`
+	Trimmed           bool             `json:"trimmed,omitempty"`
 }
 
 type CancelResult struct {

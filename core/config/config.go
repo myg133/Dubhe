@@ -293,6 +293,7 @@ type RolePolicySecurity struct {
 	Takeover    []string `json:"takeover"`
 	Replay      []string `json:"replay"`
 	Ops         []string `json:"ops"`
+	Auditor     []string `json:"auditor,omitempty"`
 }
 
 func IsLoopbackAddr(addr string) bool {
@@ -1026,6 +1027,9 @@ func (c *Config) ApplyDefaults() {
 	}
 	if len(c.Security.Control.Roles.Ops) == 0 {
 		c.Security.Control.Roles.Ops = []string{"platform_ops", "oncall"}
+	}
+	if len(c.Security.Control.Roles.Auditor) == 0 {
+		c.Security.Control.Roles.Auditor = []string{"auditor"}
 	}
 	for i := range c.Triggers {
 		t := &c.Triggers[i]

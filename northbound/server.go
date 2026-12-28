@@ -537,6 +537,10 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 			s.handleTaskInputREST(w, r, parts[1])
 			return
 		}
+		if len(parts) == 3 && parts[2] == "readonly-check" && r.Method == http.MethodPost {
+			s.handleTaskReadonlyCheckREST(w, r, parts[1])
+			return
+		}
 	case "approvals":
 		if len(parts) == 2 && parts[1] == "batch" && r.Method == http.MethodPost {
 			s.handleApprovalBatchREST(w, r)
@@ -552,6 +556,10 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if len(parts) == 3 && parts[2] == "decision" && r.Method == http.MethodPost {
 			s.handleApprovalDecisionREST(w, r, parts[1])
+			return
+		}
+		if len(parts) == 3 && parts[2] == "break_glass" && r.Method == http.MethodPost {
+			s.handleApprovalBreakGlassREST(w, r, parts[1])
 			return
 		}
 	case "situation":
@@ -1046,6 +1054,34 @@ func (s *Server) handleTaskInputREST(w http.ResponseWriter, r *http.Request, id 
 	s.serveJSON(w, http.StatusOK, res)
 }
 
+func (s *Server) handleTaskReadonlyCheckREST(w http.ResponseWriter, r *http.Request, id string) {
+	ident, herr := s.authenticateHTTP(r)
+	if herr != nil {
+		s.writeHubError(w, herr)
+		return
+	}
+	var req struct {
+		ToolName string `json:"tool_name"`
+	}
+	if herr := decodeJSONBody(w, r, s.maxMsg, &req); herr != nil {
+		s.writeHubError(w, herr)
+		return
+	}
+	rb, ok := s.backend.(interface {
+		ReadonlyCheck(ctx context.Context, ident hub.Identity, taskID, toolName string) (map[string]any, *hub.HubError)
+	})
+	if !ok {
+		s.writeHubError(w, hub.NewError(hub.CodeNotFound, "readonly check unavailable"))
+		return
+	}
+	res, herr := rb.ReadonlyCheck(r.Context(), ident, id, req.ToolName)
+	if herr != nil {
+		s.writeHubError(w, herr)
+		return
+	}
+	s.serveJSON(w, http.StatusOK, res)
+}
+
 func (s *Server) handleListApprovalsREST(w http.ResponseWriter, r *http.Request) {
 	ident, herr := s.authenticateHTTP(r)
 	if herr != nil {
@@ -1138,6 +1174,34 @@ func (s *Server) handleApprovalDecisionREST(w http.ResponseWriter, r *http.Reque
 	req.ApprovalID = id
 	req.TraceID = traceIDFromRequest(r)
 	res, herr := s.backend.DecideApproval(r.Context(), ident, req)
+	if herr != nil {
+		s.writeHubError(w, herr)
+		return
+	}
+	s.serveJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleApprovalBreakGlassREST(w http.ResponseWriter, r *http.Request, id string) {
+	ident, herr := s.authenticateHTTP(r)
+	if herr != nil {
+		s.writeHubError(w, herr)
+		return
+	}
+	var req struct {
+		Reason string `json:"reason"`
+	}
+	if herr := decodeJSONBody(w, r, s.maxMsg, &req); herr != nil {
+		s.writeHubError(w, herr)
+		return
+	}
+	bb, ok := s.backend.(interface {
+		BreakGlassApproval(ctx context.Context, ident hub.Identity, approvalID, reason string) (map[string]any, *hub.HubError)
+	})
+	if !ok {
+		s.writeHubError(w, hub.NewError(hub.CodeNotFound, "approval break-glass unavailable"))
+		return
+	}
+	res, herr := bb.BreakGlassApproval(r.Context(), ident, id, req.Reason)
 	if herr != nil {
 		s.writeHubError(w, herr)
 		return

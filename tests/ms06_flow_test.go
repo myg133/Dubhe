@@ -660,9 +660,6 @@ func TestMS06HubServiceQueriesEscalationAndApproval(t *testing.T) {
 	if _, s := restCall(t, base, nil, http.MethodPost, "/hub/v1/estop", aliceTok, map[string]any{"scope": "task", "target": "task-real-2", "reason": "x"}); s != 403 {
 		t.Fatalf("estop without role must be 403, got %d", s)
 	}
-	if _, s := restCall(t, base, nil, http.MethodPost, "/hub/v1/estop", daveTok, map[string]any{"scope": "global", "reason": "x"}); s != 403 {
-		t.Fatalf("global estop without role must be 403, got %d", s)
-	}
 	esResp, s := restCall(t, base, nil, http.MethodPost, "/hub/v1/estop", ownerTok, map[string]any{"scope": "task", "target": "task-real-2", "reason": "drill"})
 	if s != 200 || esResp["active"] != true || esResp["signaled_tasks"] != float64(1) {
 		t.Fatalf("estop engage failed: %d %v", s, esResp)

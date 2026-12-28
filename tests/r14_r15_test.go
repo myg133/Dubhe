@@ -234,7 +234,7 @@ func TestR14AuthDeniedAuditChain(t *testing.T) {
 		"decision": "approved", "args_digest": approval.ArgsDigest,
 	})
 	checkDenied(resp, http.StatusForbidden, hub.CodeApprovalForbidden, "alice", "it-ops", http.MethodPost, "/hub/v1/oob/approval/"+approval.ApprovalID)
-	resp = r14HTTPCall(t, http.MethodPost, base+"/hub/v1/estop", aliceTok, map[string]any{"scope": "global", "reason": "r14-test"})
+	resp = r14HTTPCall(t, http.MethodPost, base+"/hub/v1/estop", aliceTok, map[string]any{"scope": "task", "target": "task-r14-x", "reason": "r14-test"})
 	checkDenied(resp, http.StatusForbidden, hub.CodeForbidden, "alice", "it-ops", http.MethodPost, "/hub/v1/estop")
 	resp = r14HTTPCall(t, http.MethodPost, base+"/hub/v1/takeover", aliceTok, map[string]any{"scope": "task", "target": "task-r14-x", "reason": "r14-test"})
 	checkDenied(resp, http.StatusForbidden, hub.CodeTakeoverForbidden, "alice", "it-ops", http.MethodPost, "/hub/v1/takeover")
@@ -262,7 +262,7 @@ func TestR14AuthDeniedAuditChain(t *testing.T) {
 	}
 	wsErr := r14WSExchange(t, ws403, map[string]any{
 		"v": "hub.v1", "id": "msg-r14-estop-1", "type": "estop.engage", "ts_ms": time.Now().UnixMilli(), "trace_id": "trace-r14-ws-estop",
-		"payload": map[string]any{"scope": "global", "reason": "r14-ws"},
+		"payload": map[string]any{"scope": "task", "target": "task-r14-ws", "reason": "r14-ws"},
 	})
 	wsPayload, _ := wsErr["payload"].(map[string]any)
 	if wsErr["type"] != "error" || wsPayload["code"] != hub.CodeForbidden || wsPayload["http_status"] != float64(http.StatusForbidden) || wsPayload["correlation_id"] != "trace-r14-ws-estop" {
