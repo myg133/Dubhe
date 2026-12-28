@@ -16,6 +16,7 @@ import (
 	"github.com/google/uuid"
 
 	"agentos/core/audit"
+	"agentos/core/bridge"
 	"agentos/core/certmonitor"
 	"agentos/core/config"
 	"agentos/core/contextasm"
@@ -126,6 +127,7 @@ type App struct {
 	sitDone       chan struct{}
 
 	SelfAnchor     *selfanchor.Anchor
+	Bridge         *bridge.Bridge
 	selfRestartCh  chan struct{}
 	selfRestartOne sync.Once
 }
@@ -383,6 +385,21 @@ func New(cfg *config.Config, opts Options) (*App, error) {
 		}
 		go a.runCertMonitorLoop(ctx)
 	}
+	if cfg.Bridge.Enabled {
+		br, berr := bridge.New(bridge.Options{
+			Cfg: cfg, Store: st, Audit: au, Gateway: a.Gateway, Registry: reg,
+			State: state, Gov: gov, Situation: sit, CancelTask: a.RequestCancel,
+		})
+		if berr != nil {
+			a.Stop()
+			return nil, berr
+		}
+		a.Bridge = br
+		if serr := br.Start(ctx); serr != nil {
+			a.Stop()
+			return nil, serr
+		}
+	}
 	if len(unclosed) > 0 {
 		go a.Activities.RunStartupReconcile(ctx, unclosed)
 	}
@@ -394,11 +411,16 @@ func New(cfg *config.Config, opts Options) (*App, error) {
 	}
 
 	if !opts.ControlDisabled {
+		var bridgeCtrl control.BridgeController
+		if a.Bridge != nil {
+			bridgeCtrl = a.Bridge
+		}
 		ctrl, err := control.New(control.Deps{
 			Cfg: cfg, GW: a.Gateway, Gov: gov, Disp: a.Dispatcher, State: state,
 			Orch: a.Orchestrator, Audit: au, Funnel: ev, Reg: reg, Store: st,
 			Triggers: trig, CancelTask: a.RequestCancel, SignalBudget: a.SignalBudget,
 			ResolveUnknown: a.ResolveUnknown, CompensateTask: a.CompensateTask, Cleanup: a.RunCleanupMode,
+			Bridge: bridgeCtrl,
 		})
 		if err != nil {
 			a.Stop()
@@ -551,12 +573,22 @@ func (a *App) startNorthbound() error {
 		Memory:           a.Memory,
 		TerminalHook:     a.RecordTerminalTask,
 		BaseURL:          baseURL,
+		BridgeStatus: func() map[string]any {
+			if a.Bridge == nil {
+				return nil
+			}
+			return a.Bridge.Status()
+		},
 	}
 	if notifier != nil {
 		deps.Notifier = notifier
 	}
 	hs := hub.NewService(deps)
 	a.Hub = hs
+	if a.Bridge != nil {
+		a.Bridge.SetSubmitIntent(hs.SubmitIntent)
+		a.Bridge.SetCancelTask(a.RequestCancel)
+	}
 	if notifier != nil && cfg.Approval.RemindBeforeMs > 0 {
 		interval := time.Duration(cfg.Approvals.Notify.ReminderIntervalMs) * time.Millisecond
 		go hs.ReminderLoop(a.ctx, interval)
@@ -565,6 +597,9 @@ func (a *App) startNorthbound() error {
 		Backend: hs, BaseURL: baseURL, UploadDir: filepath.Join(cfg.DataDir, "hub_uploads"),
 	})
 	srv.SetA2A(a2a.New(srv))
+	if a.Bridge != nil {
+		srv.SetBridge(a.Bridge.Handler())
+	}
 	srv.SetTestPage(web.Handler())
 	consoleDir := strings.TrimSpace(cfg.ConsoleDir)
 	if consoleDir == "" {
@@ -834,6 +869,9 @@ func (a *App) stop() {
 	}
 	if a.SelfAnchor != nil {
 		a.SelfAnchor.Stop()
+	}
+	if a.Bridge != nil {
+		a.Bridge.Stop()
 	}
 	if a.Gateway != nil {
 		a.Gateway.Stop()

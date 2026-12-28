@@ -58,6 +58,7 @@ type Config struct {
 	Planning              PlanningConfig       `json:"planning"`
 	Resilience            ResilienceConfig     `json:"resilience"`
 	SelfAnchor            SelfAnchorConfig     `json:"self_anchor"`
+	Bridge                BridgeConfig         `json:"bridge"`
 }
 
 const (
@@ -1146,6 +1147,7 @@ func (c *Config) ApplyDefaults() {
 			t.WakeupExhaustedMode = "stop"
 		}
 	}
+	c.applyBridgeDefaults()
 }
 
 func (c *Config) Validate() error {
@@ -1262,6 +1264,9 @@ func (c *Config) Validate() error {
 		return err
 	}
 	if err := c.validateSelfAnchor(); err != nil {
+		return err
+	}
+	if err := c.validateBridge(); err != nil {
 		return err
 	}
 	switch strings.ToLower(strings.TrimSpace(c.Storage.Driver)) {

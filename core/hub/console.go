@@ -186,6 +186,11 @@ func (s *Service) QueryPipeline(ctx context.Context, ident Identity) (map[string
 			out[k] = v
 		}
 	}
+	if s.d.BridgeStatus != nil {
+		if bst := s.d.BridgeStatus(); bst != nil {
+			out["bridge"] = bst
+		}
+	}
 	estops, _ := s.d.Gov.EstopState()
 	activeEstops := make([]map[string]any, 0, len(estops))
 	for _, r := range estops {

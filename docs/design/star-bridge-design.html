@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Agent OS 星桥设计定稿（StarBridge）</title>
+<style>
+:root{--bg:#f3f5f8;--panel:#fff;--ink:#1f2937;--ink-strong:#0f172a;--muted:#64748b;--line:#e2e8f0;--line-strong:#cfd8e3;--soft:#f8fafc;--accent:#1d4ed8;--accent-soft:#eff6ff;--th:#f1f5f9;--code-bg:#0f172a;--code-ink:#e2e8f0;--inline-bg:#eef2f7}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:18px}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC","Source Han Sans SC",sans-serif;font-size:15.5px;line-height:1.78;-webkit-font-smoothing:antialiased}
+a{color:var(--accent);text-decoration:none}
+a:hover{text-decoration:underline}
+.layout{display:grid;grid-template-columns:310px minmax(0,1fr);align-items:start;min-height:100vh}
+.sidebar{position:sticky;top:0;height:100vh;overflow-y:auto;background:var(--panel);border-right:1px solid var(--line);padding:20px 12px 46px}
+.sidebar::-webkit-scrollbar{width:8px}
+.sidebar::-webkit-scrollbar-thumb{background:#dbe2ea;border-radius:8px}
+.side-brand{padding:0 10px 12px;border-bottom:1px solid #eef2f7;margin-bottom:10px}
+.brand-title{display:block;font-size:15px;font-weight:700;color:var(--ink-strong);line-height:1.45}
+.brand-title:hover{text-decoration:none;color:var(--accent)}
+.brand-sub{font-size:12px;color:var(--muted);margin-top:4px}
+.pagenav{display:flex;gap:6px;padding:0 8px 10px;flex-wrap:wrap}
+.pagenav a{font-size:12.5px;padding:4px 10px;border:1px solid #dbe2ea;border-radius:999px;color:#475569;background:#fff}
+.pagenav a.active{background:#0f172a;color:#fff;border-color:#0f172a}
+.pagenav a:hover{text-decoration:none;border-color:#94a3b8}
+.toc{font-size:12.8px}
+.toc ul{list-style:none;margin:0;padding:0}
+.toc li{margin:0}
+.toc a{display:block;padding:4px 9px;color:#475569;border-left:2px solid transparent;border-radius:5px;line-height:1.5;word-break:break-word}
+.toc a:hover{background:#f1f5f9;color:var(--ink-strong);text-decoration:none}
+.toc .toc-h2 > a{font-weight:650;color:var(--ink-strong);font-size:13.1px;margin-top:6px}
+.toc .toc-h3 > a{padding-left:16px;font-size:12.4px}
+.toc a.active{background:var(--accent-soft);color:var(--accent);border-left-color:#2563eb;font-weight:600}
+.content-col{padding:24px 34px 80px;min-width:0}
+.topbar{max-width:1040px;margin:0 auto 14px;display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:12.5px;color:#475569;line-height:1.6}
+.chip{background:#fff;border:1px solid #dbe2ea;border-radius:999px;padding:3px 10px;white-space:nowrap}
+.chip.primary{background:#0f172a;color:#fff;border-color:#0f172a}
+.quick{margin-left:auto;color:var(--muted)}
+.page{max-width:1040px;margin:0 auto;background:var(--panel);border:1px solid var(--line);border-radius:14px;box-shadow:0 10px 32px rgba(15,23,42,.06);padding:44px 58px 56px}
+article{min-width:0}
+h1,h2,h3,h4{color:var(--ink-strong);line-height:1.42;font-weight:700}
+h1{font-size:29px;margin:0 0 16px;letter-spacing:.2px;padding-bottom:16px;border-bottom:1px solid var(--line)}
+h2{position:relative;font-size:22px;margin:40px 0 14px;padding-top:18px;border-top:2px solid var(--line);scroll-margin-top:14px}
+h3{position:relative;font-size:18px;margin:26px 0 10px;scroll-margin-top:14px}
+h4{position:relative;font-size:15.6px;margin:20px 0 8px;color:#172554;scroll-margin-top:14px}
+h2:first-of-type{margin-top:24px}
+.anchor{position:absolute;left:-1.05em;top:0;color:#94a3b8;font-weight:400;opacity:0;transition:opacity .15s;text-decoration:none}
+h2:hover .anchor,h3:hover .anchor,h4:hover .anchor{opacity:1}
+.anchor:hover{text-decoration:none;color:var(--accent)}
+p{margin:9px 0}
+strong{color:var(--ink-strong);font-weight:680}
+article ul,article ol{margin:8px 0 12px;padding-left:1.55em}
+article li{margin:5px 0}
+article li>ul,article li>ol{margin:4px 0 6px}
+article ul{list-style:disc}
+article ul ul{list-style:circle}
+article hr{border:0;border-top:1px solid var(--line);margin:32px 0}
+article blockquote{margin:14px 0 18px;padding:12px 18px;background:var(--soft);border-left:4px solid #64748b;border-radius:0 8px 8px 0;color:#334155}
+article blockquote p{margin:3px 0;font-size:14px;line-height:1.7}
+article blockquote:first-of-type{background:#f1f5f9;border-left-color:#334155}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono","Courier New",monospace;font-size:.88em;background:var(--inline-bg);color:#0f172a;padding:1px 5px;border-radius:4px;border:1px solid #e2e8f0;word-break:break-word}
+pre{margin:14px 0 18px;padding:15px 18px;background:var(--code-bg);color:var(--code-ink);border-radius:9px;overflow-x:auto;line-height:1.58;font-size:13px}
+pre code{background:transparent;border:none;color:inherit;padding:0;font-size:13px;white-space:pre}
+.table-wrap{margin:12px 0 18px;overflow-x:auto;border:1px solid var(--line-strong);border-radius:9px;background:#fff}
+table{border-collapse:collapse;width:100%;margin:0;font-size:13.2px;line-height:1.62}
+thead th{background:var(--th);color:var(--ink-strong);font-weight:700;text-align:left;padding:9px 11px;border-bottom:2px solid var(--line-strong);border-right:1px solid var(--line);vertical-align:top}
+thead th:last-child{border-right:none}
+tbody td{padding:8px 11px;border-top:1px solid var(--line);border-right:1px solid var(--line);vertical-align:top;word-break:break-word}
+tbody td:last-child{border-right:none}
+tbody tr:nth-child(even){background:#fafcfe}
+tbody tr:hover{background:#f5f9ff}
+tbody td:first-child{color:var(--ink-strong)}
+.diagram{margin:16px 0 20px;padding:12px;border:1px solid var(--line);border-radius:12px;background:linear-gradient(180deg,#fbfdff,#f8fafc)}
+.svg-wrap{overflow-x:auto}
+.diagram svg{display:block;width:100%;min-width:760px;height:auto;font-family:inherit}
+.diagram figcaption{font-size:12.5px;color:var(--muted);text-align:center;margin-top:8px}
+.footer-note{max-width:1040px;margin:16px auto 0;text-align:center;color:#7b8a9c;font-size:12px;line-height:1.7}
+.back-top{position:fixed;right:22px;bottom:22px;border:1px solid #cbd5e1;background:#0f172a;color:#fff;font-size:12.5px;padding:8px 12px;border-radius:999px;cursor:pointer;opacity:0;pointer-events:none;transition:opacity .2s;box-shadow:0 6px 18px rgba(15,23,42,.22)}
+.back-top.show{opacity:.92;pointer-events:auto}
+.back-top:hover{opacity:1}
+@media (max-width:1080px){
+  .layout{display:block}
+  .sidebar{position:static;height:auto;max-height:380px;border-right:none;border-bottom:1px solid var(--line);padding:16px 14px 18px}
+  .content-col{padding:18px 12px 64px}
+  .page{padding:26px 18px 36px;border-radius:10px}
+  .topbar{padding:0 4px}
+  .quick{margin-left:0;width:100%}
+  h1{font-size:24px}
+  h2{font-size:20px}
+  h3{font-size:16.8px}
+  .anchor{display:none}
+  table{font-size:12.6px}
+  thead th,tbody td{padding:7px 8px}
+}
+@media print{
+  @page{margin:14mm 12mm}
+  body{background:#fff;font-size:10.5pt;line-height:1.62;color:#000}
+  .layout{display:block}
+  .sidebar,.topbar,.back-top,.footer-note{display:none!important}
+  .content-col{padding:0}
+  .page{max-width:none;border:none;border-radius:0;box-shadow:none;padding:0;margin:0}
+  h1{font-size:20pt;border-bottom:1pt solid #999;padding-bottom:8pt}
+  h2{font-size:15pt;margin:20pt 0 8pt;padding-top:10pt;border-top:1pt solid #bbb}
+  h3{font-size:12.5pt;margin:14pt 0 6pt}
+  h4{font-size:11pt;margin:10pt 0 4pt}
+  h2,h3,h4{break-after:avoid;page-break-after:avoid}
+  .anchor{display:none!important}
+  a{color:#000;text-decoration:none}
+  code{background:#f2f2f2;border:.5pt solid #ccc}
+  pre{background:#f5f5f5;color:#000;border:.5pt solid #ccc;white-space:pre-wrap;word-break:break-word}
+  pre code{color:#000}
+  .table-wrap{overflow:visible;border:.75pt solid #666;border-radius:0}
+  table{font-size:8.8pt;line-height:1.45}
+  thead{display:table-header-group}
+  thead th{background:#eee!important;border-bottom:1pt solid #666;padding:4pt 5pt;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+  tbody td{padding:3.5pt 5pt;border-top:.5pt solid #999}
+  .diagram{break-inside:avoid;border:.5pt solid #999}
+}
+</style>
+</head>
+<body>
+<div class="layout">
+<aside class="sidebar">
+  <div class="side-brand">
+    <a class="brand-title" href="star-bridge-design.html">Agent OS 星桥设计定稿</a>
+    <div class="brand-sub">横向触点 · 两核互认 · 跨核委托双审批 · 过桥裁剪与桥隔离</div>
+  </div>
+  <nav class="pagenav"><a href="star-bridge-design.html" class="active">星桥设计定稿</a></nav>
+  <nav class="toc" aria-label="目录"><ul>
+<li class="toc-h2"><a href="#h-1">0. 结论速览</a></li>
+<li class="toc-h2"><a href="#h-2">1. 定位与边界</a></li>
+<li class="toc-h3"><a href="#h-3">1.1 是什么</a></li>
+<li class="toc-h3"><a href="#h-4">1.2 不是什么</a></li>
+<li class="toc-h3"><a href="#h-5">1.3 与星锚/星门的关系</a></li>
+<li class="toc-h2"><a href="#h-6">2. 传输选择论证</a></li>
+<li class="toc-h3"><a href="#h-7">2.1 候选与架构事实</a></li>
+<li class="toc-h3"><a href="#h-8">2.2 选中的代价与补偿</a></li>
+<li class="toc-h2"><a href="#h-9">3. 生命周期：建立 / 断开 / 重连 / 隔离</a></li>
+<li class="toc-h3"><a href="#h-10">3.1 建立（establish）</a></li>
+<li class="toc-h3"><a href="#h-11">3.2 心跳与目录刷新</a></li>
+<li class="toc-h3"><a href="#h-12">3.3 断开（disconnect）</a></li>
+<li class="toc-h3"><a href="#h-13">3.4 重连（reconnect）</a></li>
+<li class="toc-h3"><a href="#h-14">3.5 隔离（quarantine）</a></li>
+<li class="toc-h2"><a href="#h-15">4. 对等身份与信任模型</a></li>
+<li class="toc-h3"><a href="#h-16">4.1 桥身份密钥与桥身份令牌</a></li>
+<li class="toc-h3"><a href="#h-17">4.2 能力目录交换</a></li>
+<li class="toc-h3"><a href="#h-18">4.3 信任域边界</a></li>
+<li class="toc-h2"><a href="#h-19">5. 跨核任务委托链（双治理关口、语义不降级）</a></li>
+<li class="toc-h3"><a href="#h-20">5.1 链路总览</a></li>
+<li class="toc-h3"><a href="#h-21">5.2 发起核侧（A）</a></li>
+<li class="toc-h3"><a href="#h-22">5.3 目标核侧（B）</a></li>
+<li class="toc-h3"><a href="#h-23">5.4 语义不降级清单</a></li>
+<li class="toc-h2"><a href="#h-24">6. 事件与态势过桥</a></li>
+<li class="toc-h3"><a href="#h-25">6.1 事件过桥</a></li>
+<li class="toc-h3"><a href="#h-26">6.2 态势只读摘要</a></li>
+<li class="toc-h2"><a href="#h-27">7. 失败模式</a></li>
+<li class="toc-h3"><a href="#h-28">7.1 桥断续传（不丢不重）</a></li>
+<li class="toc-h3"><a href="#h-29">7.2 对端失陷 → 桥隔离</a></li>
+<li class="toc-h3"><a href="#h-30">7.3 对端脑死亡</a></li>
+<li class="toc-h2"><a href="#h-31">8. 配置、端点与契约摘要（详见 SD）</a></li>
+<li class="toc-h3"><a href="#h-32">8.1 配置 <code>bridge</code>（core.json）</a></li>
+<li class="toc-h3"><a href="#h-33">8.2 端点与错误码（新增，不改既有）</a></li>
+<li class="toc-h2"><a href="#h-34">9. 与 v7 概念对齐（DEC-134）</a></li>
+<li class="toc-h2"><a href="#h-35">10. 粗估与批次计划</a></li>
+<li class="toc-h2"><a href="#h-36">11. 边界（诚实）</a></li>
+  </ul></nav>
+</aside>
+<div class="content-col">
+  <div class="topbar">
+    <span class="chip primary">离线阅读版</span>
+    <span class="chip">自包含 · 无外网资源</span>
+    <span class="chip">配套：系统设计 / 开发规范 / 路线图 / 星桥设计定稿</span>
+    <span class="quick"><a href="#top">返回顶部 ↑</a></span>
+  </div>
+  <div class="page" id="top">
+  <article>
+<h1>Agent OS 星桥设计定稿（StarBridge）</h1>
+<blockquote><p>状态：设计定稿 · 2026-12-28（R-19 批次 0；同日按批次 1–3 实施，实装口径以本节与 SD DEC-134 为准）</p><p>依据：用户 2026-12-28 14:46 定「星桥要做完整实现」——星桥从概念层转为一等机制，推翻此前「星云/星桥维持概念层」口径中的星桥部分；<strong>星云多核生态仍留概念层</strong></p><p>关联：<code>docs/architecture-v7.md</code> §0.1 / §4.5 / §5.1 / §5.4 / §13（D52、VC-15）；<code>docs/design/system-design.md</code> §5.1 MOD-38、§7.2、§8.3、§8.5、§8.9、§10 DEC-134；<code>docs/design/roadmap.md</code> §1.4 R-19</p><p>概念输入：v7 §0.1/§5.4 星桥定义、v6 §3.2 星桥联邦章节（仅作概念输入，机制以本定稿为准）；体例参照 <code>docs/design/self-anchor-design.md</code></p><p>说明：本文不含任何密钥、令牌、私钥或凭据值。</p></blockquote>
+<h2 id="h-1"><a class="anchor" href="#h-1">#</a>0. 结论速览</h2>
+<div class="table-wrap"><table><thead><tr><th>维度</th><th>定稿结论</th></tr></thead><tbody><tr><td>定位</td><td><strong>星桥（StarBridge）是一等横向触点组件</strong>：随 agentd 进程内运行（<code>core/bridge</code>，MOD-38），连接两个星体（各自独立的 agentd 实例）；<strong>不承担编排</strong>——发起核编排器唯一持有整体任务状态，目标核把委托作为本地任务执行</td></tr><tr><td>传输承载</td><td><strong>复用星门北向 HTTPS 监听（星门 TLS）+ 桥专属 REST 语义层</strong>，挂载 <code>/hub/v1/bridge/*</code>；不新增监听端口、不新增协议栈、不改南向 <code>tp.v1</code> proto、不动 A2A JSON-RPC 接口；星门 TLS 为单向时对等身份由<strong>桥身份令牌</strong>承担</td></tr><tr><td>对等身份</td><td>每核一把独立 ed25519 桥身份密钥（<code>bridge.key_file</code>，0600）+ <code>bridge_id</code>；每次桥请求携带短时效桥身份令牌（<code>bridge1.&lt;payload&gt;.&lt;sig&gt;</code>，iss/aud/时间窗/jti 防重放）；对端公钥与端点由 <code>bridge.peers[]</code> 显式配置，未配置即拒绝</td></tr><tr><td>能力目录交换</td><td><code>hello</code> 握手双向交换<strong>受限能力目录</strong>（仅 <code>delegate_allowed_skills</code> 白名单内且当前在线注册的 skill 元数据 + 核心摘要）；不含工具实现、凭证、审批记录；目录快照持久化在 <code>kv</code>，供发起核展示与状态查询</td></tr><tr><td>跨核任务委托链</td><td>发起核意图 → <strong>发起核审批</strong> → 桥传递 → 目标核受理（本地新任务 + 本地受限身份 <code>bridge:&lt;peer&gt;</code>）→ <strong>目标核审批</strong> → 目标核执行 → 回执回传（桥签名回执，绑定发起核 task/run/step/args_digest/idempotency_key）→ 发起核对账（验签、绑定、<code>receipt</code>/<code>reconcile matched</code> 审计）；<strong>双治理关口、语义不降级</strong>：不跨核透传用户 IdP 令牌或审批凭证，目标核审批人是目标核审批人，发起核不能代签</td></tr><tr><td>事件过桥</td><td>本地事件日志按 <code>(seq)</code> 游标批量过桥：<strong>敏感度裁剪</strong>（未标注按 S3；超过 <code>peers[].max_sensitivity</code>（默认 S1）不过桥、只计 blocked）+ <strong>部门隔离</strong>（事件部门取 <code>payload.dept_id</code>，缺失回退触点 <code>owner_dept</code>，未知或不在 <code>peers[].allowed_depts</code> 一律不过桥）；接收端二次校验 + 按 <code>(peer, seq)</code> 幂等入库到桥收件箱（<strong>不注入本地事件日志/漏斗/触发器</strong>，避免跨核自动触发与回环）</td></tr><tr><td>态势过桥</td><td>只读摘要：目标核按对端 <code>allowed_depts</code> + <code>max_sensitivity</code> 逐部门调用态势查询并裁剪敏感度，只返回计数 / 系统健康与异常计数 / 严重度分布；不含实体明文、边、更正能力；对端拉取后仅存只读快照</td></tr><tr><td>断线续传</td><td>过桥游标 <code>bridge:cursor:&lt;peer&gt;</code> 仅在收到对端 <code>ack_seq</code> 后推进；断线期间不推进、不丢；接收端按 <code>(peer, seq)</code> 去重，重复批次只回重复计数、不重复入库；委托以 <code>delegation_id</code> 幂等受理，发起核以命令 <code>idempotency_key</code> 幂等重放</td></tr><tr><td>桥隔离</td><td>控制面 <code>POST /api/admin/bridge/peers/{id}/quarantine</code>（<code>ops</code> 角色）显式隔离对端桥身份并持久化：拒绝该对端全部入站（403 <code>ERR_BRIDGE_QUARANTINED</code> + 审计）、停止出站/过桥、隔离本地关联在途任务（发往该对端的在途委托 + 来自该对端的受托任务）并取消其待决审批、新委托在发起核直接拒绝（不发网络请求）、事件/态势停传；<code>unquarantine</code> 后重连并按游标续传（不丢不重）。对端吊销 = 从 <code>peers[]</code> 移除或轮换对端公钥（旧令牌验签失败 401）</td></tr><tr><td>对端脑死亡</td><td>心跳失败 → <code>disconnected</code>；未受理的新委托快速失败（<code>peer_unavailable</code>，无副作用）；已受理的在途委托无法推进，超时回 <code>unknown</code> 回执进入发起核对账，对账查询对端状态；对端恢复后按 <code>executed</code>/<code>not_executed</code> 收敛，仍不明转 <code>unknown</code> 人工判定；不自动重试写操作、不自动二次委托</td></tr><tr><td>与 v7 对齐</td><td>星桥：<strong>概念保留 → 机制实现</strong>（v7 §0.1/§4.5/§5.1/§5.4/§13 同步，D52、VC-15）；星云（多星体联邦生态、跨体结算、多租户、元数据注册中心持久权威目录）<strong>仍留概念层</strong>；代码/协议标识符不改名（P-07）</td></tr><tr><td>控制台</td><td>总图大屏与运维配置页按类型显示「星桥」连接（对端核心、已连接/离线/已隔离、事件/委托计数、只读态势摘要）；遵循 DEC-131：界面用具体概念、内部枚举不出界面、机器层标识符不变</td></tr><tr><td>决定</td><td>SD DEC-134（按 2026-12-26 授权自行决定、待用户复核）；roadmap R-19（批次 1–3 执行记录）</td></tr><tr><td>粗估</td><td>全量 16–24 人日（桥核心与双审批链 6–9、事件/态势过桥与韧性 5–7、真双机部署与演练 3–5、测试/文档/证据 2–3）；本轮 R-19 按批次 1–3 实际落地</td></tr></tbody></table></div>
+<h2 id="h-2"><a class="anchor" href="#h-2">#</a>1. 定位与边界</h2>
+<h3 id="h-3"><a class="anchor" href="#h-3">#</a>1.1 是什么</h3>
+<p><strong>星桥</strong>是触点三类（星锚 / 星桥 / 星门）中的<strong>横向触点</strong>：星体与星体之间的连接。它把两个各自独立运行、独立存储、独立治理的 Agent OS 星体（各自一个 agentd 实例）连起来，提供三件事：</p>
+<ol><li><strong>对等连接</strong>：桥身份互认、能力目录交换、心跳与断线重连、显式隔离。</li><li><strong>跨核任务委托</strong>：发起核把一个意图委托给目标核，在双方各自治理关口下执行并回传结果与回执，发起核对账。</li><li><strong>受控数据过桥</strong>：按敏感度与部门裁剪后的事件与只读态势摘要（不是全量数据同步）。</li></ol>
+<h3 id="h-4"><a class="anchor" href="#h-4">#</a>1.2 不是什么</h3>
+<ul><li><strong>不承担编排</strong>：整体任务状态机只属于发起核编排器；目标核只执行本地任务（child task），不得反向驱动发起核编排。star bridge 不做跨核 child run 调度、不做跨体配额/结算/多租户。</li><li><strong>不是星云</strong>：星云（多星体联邦生态、目录、结算、统一控制面）仍为概念层，本次不实现、不启用；星桥只解决两核之间的连接与委托。</li><li><strong>不绕过目标核治理</strong>：目标核收到的委托是本地新任务，走目标核自己的规划、审批、急停/接管、执行、回执、对账与审计；星桥不携带、不重放发起核的审批凭证来代替目标核审批。</li><li><strong>不是数据总线</strong>：事件过桥是筛选后的观察流（进收件箱），不注入本地事件日志、漏斗或触发器；态势过桥只读且仅摘要。</li><li><strong>不改南向/北向既有语义</strong>：<code>touchpoint.v1</code>、<code>hub.v1</code>、<code>/api/admin/*</code> 既有路径、错误码与标识符不变；星桥端点全部是新增路径 <code>/hub/v1/bridge/*</code>（机器层不改名）。</li></ul>
+<h3 id="h-5"><a class="anchor" href="#h-5">#</a>1.3 与星锚/星门的关系</h3>
+<ul><li>星桥在每核内部登记一个<strong>内置桥触点</strong>（<code>touchpoint_id=bridge</code>，<code>kind=bridge</code>，非星锚），复用既有 <code>Gateway.AttachBuiltin</code> 进程内通道承载 <code>bridge.delegate</code> 工具与 <code>bridge-delegate</code> skill（skill 在桥组件内、随桥组件交付，星核不留存外部 skill）；它只暴露桥委托工具，不暴露业务工具。</li><li>桥的对外传输复用<strong>星门 HTTPS 监听</strong>（<code>northbound_listen</code>）；桥端点自带桥身份令牌鉴权，不走星门 IdP 用户令牌鉴权；星门原有路由与语义不变。</li><li>控制台把 <code>kind=bridge</code> 的连接与 <code>bridge.peers[]</code> 状态显示为「星桥」，与「星锚」「星门」并列，不再把桥触点混入星锚列表。</li></ul>
+<h2 id="h-6"><a class="anchor" href="#h-6">#</a>2. 传输选择论证</h2>
+<p><strong>结论：星桥作为一等组件，承载在既有星门 HTTPS（星门 TLS）+ REST 语义层之上（<code>/hub/v1/bridge/*</code>），不新增原生通道、不复用 A2A JSON-RPC 作为桥协议、不改南向 gRPC proto。</strong></p>
+<h3 id="h-7"><a class="anchor" href="#h-7">#</a>2.1 候选与架构事实</h3>
+<div class="table-wrap"><table><thead><tr><th>候选</th><th>架构事实</th><th>判断</th></tr></thead><tbody><tr><td>A. 复用星门监听 + 桥专属 REST 语义层（选中）</td><td><code>northbound</code> 已是 HTTPS 监听（星门 TLS 证书、单监听器、与 <code>/hub/v1/*</code>、<code>/console/</code> 同进程）；已有 TLS/证书配置、生命周期与审计框架；新增 <code>/hub/v1/bridge/*</code> 路由挂在通用鉴权分发之前，用桥身份令牌鉴权即可；不改 proto、不加端口</td><td><strong>选中</strong>：最小新增面、语义独立、对等鉴权可控</td></tr><tr><td>B. A2A JSON-RPC（<code>/hub/v1/a2a</code>）扩展示意</td><td>A2A 适配器面向客户端（IdP 用户/客户端身份），方法是 <code>message/send</code>、<code>tasks/get/list</code> 的兼容映射；无“挂起等待目标核审批”的双阶段语义、无事件游标续传、无桥隔离/目录交换；且规范演进受外部版本约束</td><td>不选为主承载：若以 A2A 表达，仍需叠加一套桥专属语义与对等鉴权层，反而受外部语义牵制；A2A 继续只作星门客户端兼容适配层</td></tr><tr><td>C. 新增 gRPC/自研原生桥服务与端口</td><td>需要新 proto/生成/证书/端口/防火墙/配置与运维面；星桥当前负载为低频控制面（心跳、委托、批量事件），HTTP/JSON 足够；南向 proto 冻结（DEC-16）且本次不触</td><td>不选：收益不足、违背“避免新协议栈/最小新增面”，也与 v7 §4.5「不新造星桥协议栈」的克制一致（用现有传输语义层，而不是新协议）</td></tr></tbody></table></div>
+<h3 id="h-8"><a class="anchor" href="#h-8">#</a>2.2 选中的代价与补偿</h3>
+<ol><li><strong>共享星门监听生命周期</strong>：星门监听不可用则星桥 HTTP 传输不可用（进程同一）。处置：星门监听故障同时导致桥心跳失败 → 对端进入 <code>disconnected</code>，按断线续传与脑死亡语义收敛；桥组件本身不依赖监听启动（内置桥触点仍可登记，但委托会以 <code>peer_unavailable</code> 失败，无副作用）。</li><li><strong>星门 TLS 当前为单向（服务端证书）</strong>：桥对等身份不靠客户端证书，靠<strong>桥身份令牌</strong>（ed25519 签名、短 TTL、aud 绑定、jti 防重放）；星门 TLS 负责传输机密性与服务端身份。若后续生产要求传输层 mTLS，可作为桥的独立配置增强（记为残余），不阻塞本次。</li><li><strong>路由隔离</strong>：<code>/hub/v1/bridge/*</code> 必须在星门通用 IdP 鉴权前分发到桥处理器，避免把桥令牌当 IdP 令牌或反之；处理器自身对每个请求做桥令牌校验（fail-closed）。</li><li><strong>接口粒度</strong>：委托结果通过短轮询（<code>poll_interval_ms</code>）+ 幂等查询返回，而非长连接流；对当前委托频率足够，长任务通过 <code>delegation_timeout_ms</code> 上限与对账兜底。</li></ol>
+<h2 id="h-9"><a class="anchor" href="#h-9">#</a>3. 生命周期：建立 / 断开 / 重连 / 隔离</h2>
+<p>每核维护每个对端的连接状态（持久化隔离标记，运行态连接状态可重建）：</p>
+<pre><code>disabled（配置中 enabled=false）
+   │ 启用
+   ▼
+disconnected ──hello+heartbeat 成功──▶ connected
+   ▲                                     │ 心跳/请求失败或对端拒绝
+   │◀──────────── 失败/超时 ─────────────┘
+   │
+   ├─ 本地显式隔离（持久化）──▶ quarantined ──显式解除──▶ disconnected（重新握手）
+   └─ 对端吊销/公钥轮换（验签失败 401）──▶ disconnected（last_error=auth_rejected；不再信任旧令牌）</code></pre>
+<h3 id="h-10"><a class="anchor" href="#h-10">#</a>3.1 建立（establish）</h3>
+<ol><li>启动：加载/生成桥身份密钥（<code>bridge.key_file</code>，0600），构造受限能力目录（本地 <code>delegate_allowed_skills</code> ∩ 当前在线注册的 skill 索引）；向 <code>Gateway.AttachBuiltin</code> 注册内置桥触点（<code>touchpoint_id=bridge</code>，manifest 含 <code>bridge.delegate</code> 工具、<code>bridge-delegate@1.0.0</code> skill、<code>bridge-peer</code> 事件源，桥密钥签名）。</li><li>对每个 <code>enabled</code> 对端：若本地隔离标记存在 → 状态 <code>quarantined</code>，不发起连接；否则进入 <code>disconnected</code> 并立即尝试 <code>POST /hub/v1/bridge/hello</code>。</li><li><code>hello</code> 请求体携带协议版本 <code>bridge.v1</code>、本核 <code>bridge_id/core_id</code>、能力目录、生成时间；请求头 <code>Authorization: Bearer &lt;桥身份令牌&gt;</code>（<code>aud=对端 peer_id</code>）。对端校验：令牌签名/iss/aud/时间窗/jti、对端已配置且未隔离、协议版本兼容 → 返回 <code>{accepted:true, protocol_version, bridge_id, core_id, server_time_ms, catalog}</code>，并在对端记录本核目录。</li><li>成功：双方持久化对端目录快照 <code>bridge:catalog:&lt;peer&gt;</code>，状态置 <code>connected</code>，审计 <code>admin/bridge_peer_connected</code>，派发 <code>bridge-peer</code> 事件 <code>bridge.peer.connected</code>（S1、本核桥 owner_dept）。</li><li>失败：状态保持/置 <code>disconnected</code>，记录 <code>last_error</code>（分类：<code>auth_rejected</code>/<code>quarantined</code>/<code>unreachable</code>/<code>protocol_mismatch</code>/<code>bad_response</code>），按退避（<code>reconnect_min_ms</code>→<code>reconnect_max_ms</code>）重试；状态从 <code>connected</code> 跌落时审计 <code>admin/bridge_peer_disconnected</code> 并派发 <code>bridge.peer.disconnected</code>。</li></ol>
+<h3 id="h-11"><a class="anchor" href="#h-11">#</a>3.2 心跳与目录刷新</h3>
+<ul><li><code>connected</code> 期间每 <code>heartbeat_interval_ms</code> 调用 <code>POST /hub/v1/bridge/heartbeat</code>；成功更新 <code>last_heartbeat_ms</code> 并返回对端目录版本；失败（超时/非 2xx/网络错误）立即置 <code>disconnected</code> 并进入退避重连。</li><li>目录变化（本地注册表 skill 增删或版本变化）由桥周期重算，目录版本变化时在下一次心跳后重做 <code>hello</code> 刷新对端目录（无需重启）。</li></ul>
+<h3 id="h-12"><a class="anchor" href="#h-12">#</a>3.3 断开（disconnect）</h3>
+<ul><li>心跳连续失败、对端进程退出/不可达、对端返回鉴权失败或隔离拒绝、本地隔离、进程停止。</li><li>断开时：停止该对端的事件过桥与态势拉取、停止发起新委托（未受理的新委托返回 <code>peer_unavailable</code>，无副作用）；<strong>不推进过桥游标、不丢弃游标与未确认批次</strong>（下次重连从最后 <code>acked</code> 游标续传）；在途委托保持记录并进入重试/对账等待（见 §7）。</li><li>审计/事件只在状态发生真实跃迁时写（避免抖动刷屏）。</li></ul>
+<h3 id="h-13"><a class="anchor" href="#h-13">#</a>3.4 重连（reconnect）</h3>
+<ul><li>退避结束后重新 <code>hello</code>；成功后刷新目录、恢复心跳、从 <code>bridge:cursor:&lt;peer&gt;</code> 续传事件、补拉态势摘要、继续对未终态委托轮询对端状态。</li><li>接收端按 <code>(peer, seq)</code> 幂等：重放批次中的重复事件只计 <code>duplicates</code>，不重复入库。</li></ul>
+<h3 id="h-14"><a class="anchor" href="#h-14">#</a>3.5 隔离（quarantine）</h3>
+<ul><li>触发：<code>POST /api/admin/bridge/peers/{id}/quarantine</code>（控制面，<code>ops</code> 角色；<code>POST /api/admin/bridge/peers/{id}/unquarantine</code> 解除；<code>GET /api/admin/bridge</code> 查状态可并入状态响应）。</li><li>隔离动作（fail-closed，同步生效 + 持久化 <code>bridge:quarantine:&lt;peer_id&gt;</code>）：<ol><li>入站：该对端所有 <code>/hub/v1/bridge/*</code> 请求先验令牌再查隔离 → 一律 403 <code>ERR_BRIDGE_QUARANTINED</code>，写审计 <code>admin/bridge_rejected_quarantined</code>（detail 仅 peer/reason 摘要，不含令牌）。</li><li>出站与过桥：停止心跳/事件/态势拉取/新委托发送；状态 <code>quarantined</code>；不推进游标。</li><li>在途收敛：本地发往该对端的在途委托任务、本地来自该对端的受托任务（非终态）全部取消（<code>RequestCancel</code> + 状态置 <code>canceled</code>、未闭环步骤置失败、原因 <code>bridge_peer_quarantined: &lt;peer&gt;</code>），取消其待决审批（<code>CancelOpenApprovalsForTask</code>），写审计 <code>admin/bridge_task_quarantined_canceled</code>；在途委托处理协程在下一轮轮询检测到隔离立即以 <code>peer_quarantined</code> 失败回执收敛，不再等待对端。</li><li>新委托：发起核在桥触点 PEP/执行前直接拒绝 <code>peer_quarantined</code>（不发网络请求、无远端副作用）；目标核入站 403。</li><li>审计 <code>admin/bridge_peer_quarantined</code>，派发 <code>bridge.peer.quarantined</code> 事件。</li></ol></li><li>解除：删除持久化隔离标记，写审计 <code>admin/bridge_peer_unquarantined</code>；进入 <code>disconnected</code> 并由重连循环重新握手；过桥游标保留（从断点续传，不重放已确认事件）。</li><li>诚实边界：本地隔离不能撤回对端已经执行的远端副作用；对端自身治理/急停/隔离负责其本地收敛；不做跨核补偿回滚（登记为残余）。</li></ul>
+<h2 id="h-15"><a class="anchor" href="#h-15">#</a>4. 对等身份与信任模型</h2>
+<h3 id="h-16"><a class="anchor" href="#h-16">#</a>4.1 桥身份密钥与桥身份令牌</h3>
+<ul><li>每核：<code>bridge.bridge_id</code>（默认 <code>bridge-&lt;core_id&gt;</code>）+ ed25519 密钥对文件 <code>bridge.key_file</code>（默认 <code>&lt;data_dir&gt;/bridge.key</code>，0600，首次启动生成；私钥不出进程/不写日志/不进审计/不进文档）。</li><li>令牌格式：<code>bridge1.&lt;base64url(payload_json)&gt;.&lt;base64url(ed25519_sig)&gt;</code>；签名消息为 <code>&quot;bridge-token-v1|&quot; + base64url(payload_json)</code>；payload 字段：<code>iss</code>（本核 bridge_id）、<code>sub</code>（本核 core_id）、<code>aud</code>（目标对端 peer_id）、<code>iat_ms</code>、<code>exp_ms</code>（默认 TTL 60s）、<code>jti</code>（随机 UUID）。</li><li>校验（对端入站，fail-closed）：<code>Authorization: Bearer &lt;token&gt;</code> 存在且前缀正确 → <code>iss</code> 必须命中一个已配置且 <code>enabled</code> 的 <code>peers[].peer_id</code> → 用该对端 <code>public_key</code> 验签 → <code>aud == 本地 bridge_id</code> → <code>exp_ms &gt; now</code> 且 <code>iat_ms &lt;= now + 5min</code> → <code>jti</code> 未在防重放窗口出现过（内存表按 <code>exp_ms</code> 清理）。任一步失败返回 401 <code>ERR_BRIDGE_AUTH</code>，写审计 <code>admin/bridge_auth_rejected</code>（仅原因分类/远端地址，不含令牌原文）。</li><li>撤销/吊销：从 <code>peers[]</code> 移除该对端或轮换其 <code>public_key</code> → 旧令牌验签失败（401）；已建立连接在下一次心跳/请求失败并断开。显式隔离是更强的本地状态（持久化、拒绝一切、在途收敛）。</li></ul>
+<h3 id="h-17"><a class="anchor" href="#h-17">#</a>4.2 能力目录交换</h3>
+<ul><li>目录 <code>BridgeCatalog</code>：<code>core_id, bridge_id, generated_at_ms, catalog_version, delegate_allowed_skills[], skills[{skill_id, version, purpose, system, sensitivity}]</code>。<code>skills</code> 仅列本地配置 <code>delegate_allowed_skills</code> 白名单内、当前运行时注册且在线（未隔离）的 skill 索引元数据；不列工具 schema、实现、凭证、审批记录、用户信息。</li><li><code>catalog_version = sha256:</code> 目录规范化 JSON 摘要；每次 <code>hello</code> 双向交换并持久化对端目录；心跳返回对端目录版本，变化则下次重连/刷新。</li><li>能力目录仅用于<strong>发现与展示</strong>（发起核可查看对端可被委托的 skill），不是权威控制面目录；委托受理时目标核仍按本地 <code>delegate_allowed_skills</code> + 运行时注册表 + 权限/敏感度重新校验（fail-closed）。</li></ul>
+<h3 id="h-18"><a class="anchor" href="#h-18">#</a>4.3 信任域边界</h3>
+<div class="table-wrap"><table><thead><tr><th>内容</th><th>是否过桥</th><th>规则</th></tr></thead><tbody><tr><td>用户 IdP 令牌 / RequesterToken / ApprovalCredential / 桥私钥</td><td>否</td><td>绝不跨核传输；目标核为本地新任务重新签发本地 RequesterToken 与审批凭证</td></tr><tr><td>委托请求（意图文本、上下文、目标 skill、发起人 sub/dept、敏感度上限、trace_id）</td><td>是</td><td>仅到达已配置对端、经桥令牌认证、未隔离；目标核校验目标 skill 白名单与敏感度上限；文本经目标核 <code>ValidateCredential</code> 校验</td></tr><tr><td>能力目录元数据</td><td>是</td><td>见 §4.2，仅白名单 skill 摘要</td></tr><tr><td>委托状态/回执摘要</td><td>是（回传给发起核）</td><td>仅状态、步骤摘要、回执 ID/决策/结果摘要、审批 ID/状态；不含目标核原始业务数据正文以外的字段（<code>result_json</code> 仅摘要与远端引用）</td></tr><tr><td>事件</td><td>是（条件）</td><td>敏感度 ≤ 对端上限 + 部门在 <code>allowed_depts</code> + 接收端二次校验；进收件箱，不进漏斗/触发器</td></tr><tr><td>态势</td><td>是（只读摘要）</td><td>按对端 <code>allowed_depts</code> + <code>max_sensitivity</code> 裁剪，仅摘要，无写路径</td></tr><tr><td>审批单/凭证/密钥/审计全量</td><td>否</td><td>各自留本地；回执中只给远端引用 ID</td></tr></tbody></table></div>
+<h2 id="h-19"><a class="anchor" href="#h-19">#</a>5. 跨核任务委托链（双治理关口、语义不降级）</h2>
+<h3 id="h-20"><a class="anchor" href="#h-20">#</a>5.1 链路总览</h3>
+<pre><code>发起核 A（core hub-a）                                  目标核 B（core hub-b）
+──────────────────────────────                          ──────────────────────────────
+1 发起核意图：intent/task A
+   skill=bridge-delegate（桥内置触点）
+   plan: 1 step bridge.delegate
+        │
+2 发起核审批：A 治理 PrepareStep
+   REVERSIBLE_WRITE → 待审批 apr-A
+   A 审批人（非请求人）批准 → 凭证（签名）
+        │  Command(action=write, tool=bridge.delegate,
+        │          approval=凭证, idem=H(task,run,step))
+        ▼
+3 桥传递：A 桥 PEP 验令牌/凭证/args_digest/
+   idempotency → 落盘出站委托记录
+   POST /hub/v1/bridge/delegations ──────────────▶ 4 目标核受理：B 桥服务验桥令牌/
+                                                     未隔离/skill 白名单/敏感度；
+                                                     delegation_id 幂等；
+                                                     B 本地身份 bridge:&lt;peer&gt;
+                                                     SubmitIntent → task B
+                                                     （skill=target_skill, 上下文）
+                                                     audit bridge_delegation_accepted
+        ▲                                                │
+        │                                                ▼
+        │                                          5 目标核审批：B 任务计划出本地
+        │                                            写步骤 → B 治理待审批 apr-B
+        │                                            B 审批人批准（凭证只在 B）
+        │                                                │
+        │                                                ▼
+        │                                          6 目标核执行：B 本地触点工具调用、
+        │                                            幂等键、签名回执、B 审计链
+        │                                                │
+7 回执回传：A 桥轮询 GET /delegations/{id} ◀──────────┘ B 任务终态 + 步骤/回执摘要
+   构造桥签名回执（command 绑定）→ DeliverBuiltinReceipt
+   A Gateway 验签 + 绑定校验 → A step succeeded
+8 发起核对账：A 审计 receipt + reconcile matched
+   A 任务终态 succeeded；A 回执 result_json 记远端 task/回执引用</code></pre>
+<h3 id="h-21"><a class="anchor" href="#h-21">#</a>5.2 发起核侧（A）</h3>
+<ul><li><strong>意图入口</strong>：北向 <code>POST /hub/v1/intents</code>（或触发器/控制台）提交意图，<code>task_hint.skill_id=bridge-delegate</code>（可指定 <code>touchpoint_id=bridge</code>），<code>task_hint.context</code> 给出 <code>peer_id</code>、<code>target_skill</code>、<code>intent</code>（以及要带给目标核技能的上下文如 <code>alert_id</code>/<code>ticket_id</code>）。北向按既有身份/权限/敏感度规则校验（请求人 scope 需含 <code>bridge.delegate</code>）。</li><li><strong>计划</strong>：<code>bridge-delegate@1.0.0</code> skill 绑定唯一工具 <code>bridge.delegate</code>（<code>REVERSIBLE_WRITE</code>、<code>permissions=[&quot;bridge.delegate&quot;]</code>、<code>sensitivity=S1</code>、<code>idempotent=true</code>、<code>rollback</code> 说明）；mock 推理按 <code>procedure.json</code> 产生单步；真实模型按 <code>SKILL.md</code> 产出单步（上下文事件包含 <code>peer_id/target_skill/intent</code> 等）。</li><li><strong>审批</strong>：A 治理走既有 <code>PrepareStep</code>：写操作需 1 名非请求人审批人（默认策略）；审批记录绑定 <code>tool/args_digest/idempotency_key/task/run/step</code>；A 审批人经 A 的北向/控制面批准后签发 <code>ApprovalCredential</code>；工作流向 A 桥触点下发 <code>Command</code>。</li><li><strong>桥内置触点 PEP</strong>（进程内，顺序 fail-closed，语义对齐星锚 PEP）：① 验 <code>RequesterToken</code>（核心公钥验签、audience=bridge 触点、act=agentos-core、未过期、sub/dept 非空、issued_at 不超前 5 分钟）；② 工具在固定清单（仅 <code>bridge.delegate</code>）；③ <code>action</code> 与副作用匹配（读不指向写工具）；④ scope 覆盖工具权限；⑤ 敏感度不超令牌上限；⑥ <code>args_digest=DigestJSON(params)</code>；⑦ 幂等键：同键同摘要 → 返回已存签名回执（<code>idempotent_replay=true</code>），同键不同摘要 → <code>denied/idempotency_key_conflict</code>，同键在途 → <code>allowed/unknown/in_progress</code>；⑧ 写操作必须有合法审批凭证（验签、tool/args_digest/idem/task/run/step 绑定、未过期、足够审批人数、非请求人自批）；无凭证时发 <code>ApprovalRequest</code> 并回 <code>needs_approval</code>（<code>pep</code> 模式路径）；⑨ deadline 未过 → 执行。</li><li><strong>执行</strong>：解析参数 <code>peer_id/target_skill/intent/target_version?/context?</code>；对端不存在 → 失败回执 <code>unknown_peer</code>；本地隔离 → <code>denied</code>/<code>peer_quarantined</code>；未连接 → 失败回执 <code>peer_unavailable</code>（无副作用；若该命令幂等键已有在途/已受理记录则按记录续查而非重复创建）。写前持久化出站委托记录 <code>bridge:deleg_out:&lt;idempotency_key&gt;</code>（含 <code>delegation_id, peer_id, target_skill, intent, args_digest, idempotency_key, task_id, run_id, step_id, state(pending|accepted|succeeded|failed), remote_task_id, created_at_ms</code>）。</li><li><strong>回执</strong>：对端终态后构造 <code>Receipt</code>（<code>Kind=command</code>, <code>ToolName=bridge.delegate</code>, <code>Decision=allowed</code>, <code>Outcome=succeeded|failed</code>, <code>ArgsDigest</code>, <code>IdempotencyKey</code>, <code>TaskId/RunId/StepId</code>, <code>ResultJson</code> 摘要、<code>ResultDigest</code>, 起止时间, <code>TraceId</code>），用桥密钥签名后交付 <code>Gateway.DeliverBuiltinReceipt</code>；<code>ResultJson</code> 含 <code>peer_id, remote_core_id, remote_task_id, remote_status, remote_outcome, remote_approvals[], remote_receipts[{receipt_id,tool_name,decision,outcome,result_digest}], remote_reason</code>。Gateway 按既有流程验签（桥内置触点公钥）、绑定校验、写 <code>receipt</code> / <code>reconcile matched</code> 审计并推进步骤/任务。</li><li><strong>对账</strong>：命令回执丢失/超时/Crash 恢复时，工作流进入 <code>ReconcileStep</code> 向桥触点发 <code>action=reconcile</code>；桥查本地出站记录：无记录 → <code>not_executed</code>；在途 → <code>in_progress</code>；已有终态回执 → <code>executed</code>（附 outcome/result）；已受理但对端状态未知 → 重新查询对端状态，终态则补记并 <code>executed</code>，非终态/不可达 → <code>in_progress</code>；对端终态失败 → <code>executed + failed</code>。与既有对账语义一致，不自动重试写操作。</li></ul>
+<h3 id="h-22"><a class="anchor" href="#h-22">#</a>5.3 目标核侧（B）</h3>
+<ul><li><strong>入站端点</strong> <code>POST /hub/v1/bridge/delegations</code>：验桥令牌（§4.1）→ 查对端未隔离（否则 403 <code>ERR_BRIDGE_QUARANTINED</code>）→ 校验请求字段（<code>delegation_id</code>、<code>target_skill</code>、<code>intent</code> 必填，长度上限，<code>max_sensitivity</code> 合法）→ 校验 <code>target_skill ∈ bridge.delegate_allowed_skills</code>（否则 403 <code>ERR_BRIDGE_DELEGATION_DENIED</code> 并审计）→ 幂等记录 <code>bridge:deleg_in:&lt;peer_id&gt;:&lt;delegation_id&gt;</code>（同键同摘要返回原响应，不同摘要 409 <code>ERR_BRIDGE_CONFLICT</code>）→ 以本地受限身份调用 <code>SubmitIntent</code>：<ul><li>身份：<code>Subject=bridge:&lt;peer_id&gt;</code>、<code>DeptID=bridge.delegate_dept</code>、<code>Roles=[&quot;requester&quot;]</code>、<code>Scope=bridge.delegate_scope</code>、<code>MaxSensitivity=min(bridge.delegate_max_sensitivity, 请求.max_sensitivity)</code>、<code>ActChain=[请求.requester_subject, bridge:&lt;peer_id&gt;, &quot;agentos-core&quot;]</code>；</li><li>意图文本 = 请求 <code>intent</code>（经 <code>ValidateCredential</code> 内容校验拒绝凭证形态文本）；<code>IdempotencyKey=&quot;bridge:&lt;peer_id&gt;:&lt;delegation_id&gt;&quot;</code>；<code>TaskHint{SkillID: target_skill, SkillVersion: target_version, Context: context}</code>；</li><li>该任务完全走 B 的既有意图/漏斗/触发器/编排/治理/审批/执行/回执/对账/审计链路（与北向意图同语义，不降级），审批要求由 B 治理按工具副作用决定；B 审批人名单、审批 TTL、急停/接管、预算全部用 B 的配置。</li></ul></li><li><strong>受理响应</strong>：<code>{accepted:true, delegation_id, task_id, status, accepted_at_ms}</code>；<code>task_id</code> 为 B 本地任务 ID；审计 <code>admin/bridge_delegation_accepted</code>（peer、delegation_id、task_id、skill、trace_id）。</li><li><strong>状态查询</strong> <code>GET /hub/v1/bridge/delegations/{delegation_id}</code>：仅允许创建该委托的同一对端查询；返回 <code>delegation_id, task_id, status, terminal, outcome(succeeded|failed|unknown), reason, summary, approvals[{approval_id,status,tool_name,decided_at_ms}], receipts[{receipt_id,tool_name,decision,outcome,result_digest}]</code>；不返回业务原始载荷全文（只给摘要/引用）。</li><li><strong>隔离联动</strong>：B 本地隔离该对端时，上述受托任务（<code>Requester=bridge:&lt;peer&gt;</code>）非终态者取消、待决审批取消，写审计；入站 403。</li></ul>
+<h3 id="h-23"><a class="anchor" href="#h-23">#</a>5.4 语义不降级清单</h3>
+<div class="table-wrap"><table><thead><tr><th>语义</th><th>发起核 A</th><th>目标核 B</th><th>降级？</th></tr></thead><tbody><tr><td>审批</td><td>A 对 <code>bridge.delegate</code> 的审批凭证（A 审批人）</td><td>B 对自己的写工具步骤的审批凭证（B 审批人）</td><td>否：两次真实审批、两套独立审批人与凭证，互不代替</td></tr><tr><td>幂等</td><td>A 命令幂等键重放返回原回执</td><td>B 任务意图幂等键 + 工具写幂等键</td><td>否</td></tr><tr><td>回执与验签</td><td>A 桥签发回执、A Gateway 验签 + 绑定</td><td>B 本地触点签发回执、B Gateway 验签 + 绑定</td><td>否</td></tr><tr><td>对账</td><td>A 步骤回执/对账收敛，<code>unknown</code> 人工判定</td><td>B 本地步骤对账/unknown 人工判定</td><td>否</td></tr><tr><td>审计</td><td>A 审计链（intent/approval/command/receipt/reconcile/bridge 事件）</td><td>B 审计链（intent/approval/command/receipt/reconcile/bridge 事件）</td><td>否：各自哈希链 valid</td></tr><tr><td>急停/接管</td><td>A 对 bridge 触点的急停/接管照常阻断下发</td><td>B 本地急停/接管阻断 B 任务</td><td>否</td></tr><tr><td>敏感度</td><td>A 请求敏感度上限 + B delegate_max_sensitivity 取小</td><td>B 本地身份 max_sensitivity 约束</td><td>否</td></tr></tbody></table></div>
+<h2 id="h-24"><a class="anchor" href="#h-24">#</a>6. 事件与态势过桥</h2>
+<h3 id="h-25"><a class="anchor" href="#h-25">#</a>6.1 事件过桥</h3>
+<ul><li><strong>来源</strong>：本核事件日志（<code>store.ReadEventsAfter</code>，全局 seq 单调）按对端游标增量读取；不新增第二套事件通道。</li><li><strong>裁剪规则</strong>（发送端执行，接收端复核）：<ol><li><strong>敏感度</strong>：事件 <code>sensitivity</code> 为空按 S3；rank &gt; 对端 <code>max_sensitivity</code>（缺省 <code>bridge.max_sensitivity</code>，默认 S1）→ 不过桥，计 <code>blocked_sensitivity</code>。</li><li><strong>部门隔离</strong>：事件部门 = 事件 payload 的 <code>dept_id</code>（字符串）；缺失则回退到该事件 <code>touchpoint_id</code> 在运行时注册表的 <code>owner_dept</code>；仍未知、或不在对端 <code>allowed_depts</code> → 不过桥，计 <code>blocked_dept</code>。桥自身 <code>bridge-peer</code> 运维事件只本地，不过桥。</li><li>其余允许事件按批次（上限 100 条/批）发送：<code>{origin_core_id, from_seq, to_seq, events:[{seq, event_id, touchpoint_id, source, schema_id, schema_version, event_type, priority, sensitivity, occurred_at_ms, entity_id, trace_id, dept_id, payload}]}</code>（payload 为已裁剪的 JSON 对象，不附加本地内部字段）。</li></ol></li><li><strong>传输与确认</strong>：<code>POST /hub/v1/bridge/events</code>；接收端验桥令牌、未隔离 → 逐事件复核敏感度/部门（接收端用本端对同一对端的 <code>max_sensitivity</code>/<code>allowed_depts</code>）→ 按 <code>(peer_id, seq)</code> 幂等写入桥收件箱 <code>bridge:inbox:&lt;peer_id&gt;:&lt;seq&gt;</code>（已存在计 <code>duplicate</code>，不覆盖）→ 返回 <code>{ack_seq, accepted, duplicates, blocked_sensitivity, blocked_dept}</code>（<code>ack_seq</code> = 批次 <code>to_seq</code>，仅当该批次所有事件已处理/落盘后返回）。</li><li><strong>游标与不丢不重</strong>：发送端仅将 <code>bridge:cursor:&lt;peer_id&gt;</code> 推进到 <code>ack_seq</code> 并持久化；网络失败/断开时不推进、不丢弃；重连后从已确认游标重发；若上次请求已被接收端落盘但响应丢失，重发批次被接收端按 <code>(peer, seq)</code> 判重，入库计数不增、<code>duplicates</code> 增加，游标推进 → <strong>不丢不重</strong>。</li><li><strong>接收端语义</strong>：收件箱只读观察数据，<strong>不写入本地事件日志、不进入漏斗/L1/触发器、不参与任务创建</strong>；通过 <code>GET /hub/v1/pipeline</code> 的 <code>bridge</code> 状态与运维页计数/最近条目可见（控制台只读展示）。</li><li><strong>统计</strong>：每对端持久化/运行统计 <code>events_sent, events_acked, events_duplicates, events_blocked_sensitivity, events_blocked_dept, cross_cursor, inbox_count, last_cross_at_ms, last_cross_error</code>。</li></ul>
+<h3 id="h-26"><a class="anchor" href="#h-26">#</a>6.2 态势只读摘要</h3>
+<ul><li><strong>端点</strong> <code>GET /hub/v1/bridge/situation/summary</code>（桥令牌）：接收端按<strong>本端对请求对端的配置</strong>（<code>allowed_depts</code> + <code>max_sensitivity</code>）生成；逐部门以 <code>Caller{DeptID: dept, MaxSensitivity: cap}</code> 调用 <code>situation.Service.Query</code> 并对 System/Entity/Anomaly 再按 <code>sensitivity &lt;= cap</code> 过滤，汇总： <code>{core_id, generated_at_ms, read_only:true, revision, depts[], max_sensitivity, counts{systems,entities,anomalies,active_anomalies}, systems[{system_id,name,dept_id,health,anomaly_count,sensitivity}], anomalies_by_severity{...}}</code>。</li><li>不含：实体状态明文、标签、边、能力明细、更正接口、原始事件；没有任何写路径。</li><li><strong>对端拉取</strong>：发送端在每轮过桥周期（<code>cross_interval_ms</code>）连接成功时拉取，持久化只读快照 <code>bridge:peer_situation:&lt;peer_id&gt;</code>（含 <code>pulled_at_ms</code>），在桥状态 <code>peers[].situation_summary</code> 与运维页展示；不写入本地态势库、不进入上下文装配/记忆。</li></ul>
+<h2 id="h-27"><a class="anchor" href="#h-27">#</a>7. 失败模式</h2>
+<h3 id="h-28"><a class="anchor" href="#h-28">#</a>7.1 桥断续传（不丢不重）</h3>
+<ul><li>事件：游标只在 ack 后推进 + 接收端 <code>(peer, seq)</code> 幂等（§6.1）；断线期间游标与未确认批次不丢；恢复后从断点续传。</li><li>委托：<code>delegation_id</code> 由发起核按命令幂等键确定性生成（<code>dlg-&lt;sha256 前 16 位&gt;</code>）并落盘出站记录；重发同 <code>delegation_id</code> 被目标核按幂等记录返回同一 <code>task_id</code>，不重复创建任务；目标核执行侧写工具自身幂等键保护不重复副作用；发起核命令幂等重放返回原签名回执。</li><li>态势：摘要幂等覆盖（只读快照，无副作用）。</li></ul>
+<h3 id="h-29"><a class="anchor" href="#h-29">#</a>7.2 对端失陷 → 桥隔离</h3>
+<p>见 §3.5。演练验收点：隔离前建立连接并在途委托；隔离后在途任务取消/步骤失败/审批取消、新委托拒绝（无网络请求）、入站 403、事件停传；解除后重连并续传游标、无重复收件。</p>
+<h3 id="h-30"><a class="anchor" href="#h-30">#</a>7.3 对端脑死亡</h3>
+<ul><li>对端 agentd 停止/不可达或监听不可用：心跳失败 → <code>disconnected</code>；未受理的新委托立即失败回执 <code>peer_unavailable</code>（无副作用）；已受理在途委托轮询失败但继续重试直到 <code>delegation_timeout_ms</code>；超时后回 <code>allowed/unknown/delegation_timeout</code> 回执 → 发起核步骤进入对账；对账查询对端仍不可达则 <code>in_progress</code>，到 <code>reconcile.in_progress_max_wait_ms</code> 后按既有机制进入结果待确认（<code>unknown</code>）人工判定路径；对端恢复后对账查询可返回 <code>executed/not_executed</code> 收敛。<strong>不自动重试写、不自动二次委托</strong>。</li><li>发起核自身重启：桥内置触点重新登记；持久化出站委托记录保留，<code>reconcile</code> 查询对端状态收敛；已完成回执幂等重放。</li><li>诚实边界：对端脑死亡期间无法知道其是否已执行写操作；系统不猜测，严格遵守 <code>unknown</code> 人工判定语义。</li></ul>
+<h2 id="h-31"><a class="anchor" href="#h-31">#</a>8. 配置、端点与契约摘要（详见 SD）</h2>
+<h3 id="h-32"><a class="anchor" href="#h-32">#</a>8.1 配置 <code>bridge</code>（core.json）</h3>
+<p><code>bridge{enabled, bridge_id, key_file, touchpoint_id(默认 bridge), owner_dept(默认 it-ops), scope(默认 platform-internal), heartbeat_interval_ms(1500), reconnect_min_ms(200), reconnect_max_ms(5000), request_timeout_ms(4000), poll_interval_ms(200), delegation_timeout_ms(600000), cross_interval_ms(500), max_sensitivity(默认 S1), delegate_allowed_skills[], delegate_dept, delegate_scope[], delegate_max_sensitivity(默认 S1), delegate_model_tier?, peers[{peer_id, core_id, endpoint, public_key, allowed_depts[], max_sensitivity?, enabled(default true)}]}</code>。</p>
+<p>启用条件：<code>enabled=true</code> 时要求 <code>northbound_listen</code> 非空（传输复用星门监听）；生产模式 endpoint 必须 <code>https://</code>；<code>delegate_dept/delegate_scope</code> 在 <code>delegate_allowed_skills</code> 非空时必填；peer 公钥必须为 32 字节 ed25519；<code>allowed_depts</code> 非空；<code>peer_id</code> 不可重复、不可等于自身 <code>bridge_id</code>。</p>
+<h3 id="h-33"><a class="anchor" href="#h-33">#</a>8.2 端点与错误码（新增，不改既有）</h3>
+<ul><li><code>POST /hub/v1/bridge/hello</code>、<code>POST /hub/v1/bridge/heartbeat</code>、<code>GET /hub/v1/bridge/catalog</code>、<code>POST /hub/v1/bridge/events</code>、<code>GET /hub/v1/bridge/situation/summary</code>、<code>POST /hub/v1/bridge/delegations</code>、<code>GET /hub/v1/bridge/delegations/{delegation_id}</code>（均桥令牌鉴权，位于星门 HTTPS 监听）。</li><li>控制面：<code>POST /api/admin/bridge/peers/{id}/quarantine</code>、<code>POST /api/admin/bridge/peers/{id}/unquarantine</code>（ops 角色）；<code>GET /api/admin/bridge</code>（桥状态）。</li><li>错误码：<code>ERR_BRIDGE_AUTH</code>(401)、<code>ERR_BRIDGE_PEER_UNKNOWN</code>(401)、<code>ERR_BRIDGE_QUARANTINED</code>(403)、<code>ERR_BRIDGE_DELEGATION_DENIED</code>(403)、<code>ERR_BRIDGE_BAD_REQUEST</code>(400)、<code>ERR_BRIDGE_CONFLICT</code>(409)、<code>ERR_BRIDGE_INTERNAL</code>(500)。</li><li>存储（kv 前缀，不新增桶）：<code>bridge:quarantine:&lt;peer&gt;</code>、<code>bridge:catalog:&lt;peer&gt;</code>、<code>bridge:cursor:&lt;peer&gt;</code>、<code>bridge:xstats:&lt;peer&gt;</code>、<code>bridge:inbox:&lt;peer&gt;:&lt;seq&gt;</code>、<code>bridge:deleg_in:&lt;peer&gt;:&lt;delegation_id&gt;</code>、<code>bridge:deleg_out:&lt;idempotency_key&gt;</code>、<code>bridge:idem:&lt;idempotency_key&gt;</code>、<code>bridge:peer_situation:&lt;peer&gt;</code>、<code>bridge:evt_cursor</code>。</li><li>桥内置触点：<code>touchpoint_id=bridge</code>（可配置），<code>kind=bridge</code>（registry 新增 kind），工具 <code>bridge.delegate</code>，skill <code>bridge-delegate@1.0.0</code>，事件源 <code>bridge-peer</code>（<code>bridge.peer.connected/disconnected/quarantined/unquarantined</code>）。</li><li>审计新增决定：<code>bridge_peer_connected</code>、<code>bridge_peer_disconnected</code>、<code>bridge_auth_rejected</code>、<code>bridge_peer_quarantined</code>、<code>bridge_peer_unquarantined</code>、<code>bridge_rejected_quarantined</code>、<code>bridge_delegation_sent</code>、<code>bridge_delegation_accepted</code>、<code>bridge_delegation_rejected</code>、<code>bridge_delegation_completed</code>、<code>bridge_task_quarantined_canceled</code>、<code>bridge_peer_connected</code> 等（均为 <code>audit.TypeAdmin</code>，detail 不含令牌/密钥）。</li></ul>
+<h2 id="h-34"><a class="anchor" href="#h-34">#</a>9. 与 v7 概念对齐（DEC-134）</h2>
+<ul><li><code>docs/architecture-v7.md</code> §0.1 星桥行改为「<strong>机制实现</strong>（R-19 / DEC-134）：<code>core/bridge</code> 随 agentd 运行，连接两核（传输复用星门 HTTPS + <code>/hub/v1/bridge/*</code> 桥语义层；桥身份令牌、能力目录、跨核委托双审批、事件/态势裁剪、断线续传与隔离）」，星云行保持「概念保留、不启用」。</li><li>§0.2 张力表 T-01/T-03 与 §4.5/§5.1/§5.4 更新：星桥从「概念保留、无实现」改为「概念采纳且机制实现」；<strong>星云联邦（多星体生态、跨体结算、多租户、超级目录）仍不实现</strong>，D2 的其余部分继续有效；新增 §13 决定 D52（星桥机制实现，星云仍概念层）与 §0.3 VC-15。</li><li>不改任何代码/协议标识符（D49/P-07），不改 <code>architecture-v3.md</code> 及伴生文件。</li></ul>
+<h2 id="h-35"><a class="anchor" href="#h-35">#</a>10. 粗估与批次计划</h2>
+<div class="table-wrap"><table><thead><tr><th>批次</th><th>范围</th><th>粗估</th><th>本轮执行</th></tr></thead><tbody><tr><td>0</td><td>设计定稿（本文）+ HTML、v7 概念转机制、SD DEC-134、roadmap R-19 登记</td><td>1–2 人日</td><td>执行</td></tr><tr><td>1</td><td>桥核心（<code>core/bridge</code>：连接管理、对等注册、能力目录、内置桥触点 PEP、委托/回执/对账）+ 开发机双实例 hub-a/hub-b E2E（真实双审批、双审计链、回执回传对账）+ 测试 + check + cabin1 随 agentd 上线</td><td>6–9 人日</td><td>执行</td></tr><tr><td>2</td><td>事件/态势过桥（敏感度裁剪、部门隔离、只读摘要）+ 断线续传不丢不重 + 桥隔离演练（在途收敛、新委托拒绝）+ 控制台「星桥」展示 + 测试 + 演练证据</td><td>5–7 人日</td><td>执行</td></tr><tr><td>3</td><td>真双机部署实测（第二台 VM：部署清单/脚本、agentd+自锚+bbolt+Temporal dev ≤1.5G；跨网段建立/委托双审批/断线重连/隔离演练）</td><td>3–5 人日</td><td>依赖第二台 VM；未就绪则以开发机双实例收尾并如实列为后置项</td></tr><tr><td>合计</td><td></td><td>16–24 人日</td><td></td></tr></tbody></table></div>
+<h2 id="h-36"><a class="anchor" href="#h-36">#</a>11. 边界（诚实）</h2>
+<ol><li>本轮不实现星云联邦生态（跨体目录、跨体结算/多租户、跨体 child-run 调度、超级控制面）；星云仍概念层。</li><li>星桥传输复用星门 HTTPS 单向 TLS + 桥身份令牌；未启用传输层 mTLS/客户端证书（可作后续增强）。</li><li>事件/态势过桥为拉取/游标模式，桥收件箱为 <code>kv</code> 前缀存储（不新增 bbolt 桶/PG 投影表）；未做跨核事件触发、跨核图谱合并或双向态势写入。</li><li>桥隔离仅本地生效，不能撤回对端已发生的副作用；无跨核补偿回滚、无远端证明（attestation）；吊销通过配置变更/公钥轮换或本地隔离实现。</li><li>委托回执在 A 侧由桥密钥签名、由 A Gateway 按内置桥触点公钥验签；B 侧执行回执签名保持 B 本地验签，A 只记录 B 回执摘要与引用（不引入跨核信任根传递）。</li><li>真双机跨网段部署依赖第二台 VM；未就绪时列入 roadmap 完成记录的后置项，不冒充已完成。</li></ol>
+  </article>
+  </div>
+  <div class="footer-note">Agent OS · docs/design/star-bridge-design.html · 由 docs/design/star-bridge-design.md 生成（文本一致；图为内联 SVG）</div>
+</div>
+</div>
+<button class="back-top" type="button" aria-label="返回顶部">↑ 顶部</button>
+<script>
+(function(){
+  var links = Array.prototype.slice.call(document.querySelectorAll('.toc a'));
+  var map = {};
+  links.forEach(function(a){ map[a.getAttribute('href').slice(1)] = a; });
+  var heads = Array.prototype.slice.call(document.querySelectorAll('h2[id],h3[id]'));
+  function setActive(id){
+    links.forEach(function(a){ a.classList.remove('active'); });
+    if (map[id]) map[id].classList.add('active');
+  }
+  if ('IntersectionObserver' in window) {
+    var obs = new IntersectionObserver(function(entries){
+      var vis = entries.filter(function(e){ return e.isIntersecting; });
+      if (vis.length) setActive(vis[0].target.id);
+    }, { rootMargin: '-10% 0px -75% 0px', threshold: 0 });
+    heads.forEach(function(h){ obs.observe(h); });
+    if (heads.length) setActive(heads[0].id);
+  }
+  var btn = document.querySelector('.back-top');
+  window.addEventListener('scroll', function(){
+    if (window.scrollY > 600) btn.classList.add('show'); else btn.classList.remove('show');
+  });
+  btn.addEventListener('click', function(){ window.scrollTo({ top: 0, behavior: 'smooth' }); });
+})();
+</script>
+</body>
+</html>

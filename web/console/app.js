@@ -222,7 +222,11 @@
       requested: "已发起", decision_delivered: "结果已送达", assembled: "规划完成", skill_reloaded: "Skill 重载",
       episodic_created: "情景写入", task_reconciled: "任务对账完成", task_terminal: "任务终态", task_canceling: "任务取消中",
       cert_expiry_warning: "证书到期提醒", cert_expiry_critical: "证书到期告警", wakeup_limit_warning: "唤醒配额提醒",
-      wakeup_limit_exhausted: "唤醒配额耗尽", wakeup_limit_overrun: "唤醒配额超限", retention_cleanup: "保留期清理"
+      wakeup_limit_exhausted: "唤醒配额耗尽", wakeup_limit_overrun: "唤醒配额超限", retention_cleanup: "保留期清理",
+      bridge_peer_connected: "星桥已连接", bridge_peer_disconnected: "星桥断开", bridge_auth_rejected: "星桥鉴权拒绝",
+      bridge_rejected_quarantined: "星桥拒绝已隔离对端", bridge_delegation_sent: "星桥委托已送出",
+      bridge_delegation_accepted: "星桥委托已受理", bridge_delegation_rejected: "星桥委托被拒绝",
+      bridge_delegation_completed: "星桥委托完成", bridge_task_quarantined_canceled: "星桥隔离取消任务"
     };
     const s = String(status === null || status === undefined ? "" : status);
     return map[s] || (s || "—");
@@ -255,6 +259,14 @@
       "admin/wakeup_limit_warning": "唤醒配额提醒", "admin/wakeup_limit_exhausted": "唤醒配额耗尽",
       "admin/touchpoint_quarantined": "星锚已隔离", "admin/touchpoint_unquarantined": "星锚已解除隔离",
       "admin/task_quarantined_canceled": "隔离取消任务", "approval/denied_quarantined": "隔离拦截审批",
+      "admin/bridge_peer_connected": "星桥已连接", "admin/bridge_peer_disconnected": "星桥断开",
+      "admin/bridge_peer_quarantined": "星桥对端已隔离", "admin/bridge_peer_unquarantined": "星桥对端已解除隔离",
+      "admin/bridge_auth_rejected": "星桥鉴权拒绝", "admin/bridge_rejected_quarantined": "星桥拒绝已隔离对端",
+      "admin/bridge_delegation_sent": "星桥委托已送出", "admin/bridge_delegation_routed": "星桥委托已路由",
+      "admin/bridge_delegation_accepted": "星桥委托已受理", "admin/bridge_delegation_rejected": "星桥委托被拒绝",
+      "admin/bridge_delegation_completed": "星桥委托完成", "admin/bridge_delegation_failed": "星桥委托失败",
+      "admin/bridge_delegation_reconciled": "星桥委托对账", "admin/bridge_task_quarantined_canceled": "星桥隔离取消任务",
+      "admin/bridge_event_publish_failed": "星桥事件发布失败",
       "admin/receipt_anomaly": "回执异常", "admin/self_anchor_restart_issued": "自锚受控重启已下发",
       "admin/self_anchor_restart_recovered": "自锚重启恢复回执", "admin/self_anchor_restart_in_progress": "自锚重启写前落盘",
       "estop/engaged": "急停触发", "estop/released": "急停解除", "estop/global_fallback": "全局急停（安全回退）",
@@ -1078,7 +1090,7 @@
     const accessList = (state.registry && state.registry.touchpoint_access && state.registry.touchpoint_access.expected_touchpoints) || [];
     const byId = {};
     for (const r of regs) {
-      if (!r || !r.touchpoint_id) continue;
+      if (!r || !r.touchpoint_id || r.kind === "bridge") continue;
       byId[r.touchpoint_id] = { id: r.touchpoint_id, reg: r, access: null, conn: null };
     }
     for (const a of accessList) {
@@ -1101,6 +1113,31 @@
     if (v.reg && v.reg.builtin) return "内置/自锚";
     if (v.access && v.access.builtin) return "内置/自锚";
     return "外部锚";
+  }
+
+  function bridgeInfo() {
+    const b = (state.pipeline && state.pipeline.bridge) || null;
+    if (!b || b.enabled === false) return null;
+    return b;
+  }
+
+  function bridgePeers() {
+    const b = bridgeInfo();
+    return (b && Array.isArray(b.peers)) ? b.peers : [];
+  }
+
+  function bridgePeerStateText(p) {
+    if (!p) return "—";
+    if (p.quarantined) return "已隔离";
+    if (p.connected) return "已连接";
+    return "离线";
+  }
+
+  function bridgeStateTone(p) {
+    if (!p) return "warn";
+    if (p.quarantined) return "danger";
+    if (p.connected) return "ok";
+    return "warn";
   }
 
   function tpStatus(v) {
@@ -1625,6 +1662,8 @@
     const pipeline = state.pipeline || {};
     const funnel = pipeline.funnel || {};
     const connections = pipeline.connections || [];
+    const bridge = bridgeInfo();
+    const bridgePeerList = bridgePeers();
     const stats = pipeline.stats || {};
     const tasks = state.tasks || [];
     const nonTerminal = tasks.filter((t) => !["succeeded", "failed", "canceled", "rejected"].includes(t.status));
@@ -1710,6 +1749,7 @@
     const snapshotStrip = e("div", { class: "map-snapshot", id: "map-snapshot" },
       snapCard("态势快照", loaded ? String(sysCount) + " 系统 · " + entCount + " 实体" : "加载中…", loaded ? "健康 " + healthyCount + "/" + sysCount + " · 异常 " + anomCount + " · 裁剪 " + trimmedCount : "", () => go("module", "situation-memory")),
       snapCard("星锚连接", loaded ? tpConnectedCount + "/" + tpViews.length + " 在线" : "加载中…", loaded ? "延迟 " + (maxLag !== null ? maxLag + "ms" : "—") + " · 信用 " + (pipeline.credit !== undefined ? pipeline.credit : "—") : "", () => { if (tpViews.length) go("touchpoint", tpViews[0].id); }),
+      snapCard("星桥连接", loaded ? (bridge ? (bridge.connected_peers || 0) + "/" + bridgePeerList.length + " 已连接" : "未启用") : "加载中…", loaded ? (bridge ? ("对端 " + (bridgePeerList.map((x) => x.core_id || x.peer_id).join("、") || "未配置") + " · 隔离 " + ((bridge.quarantined_peers || []).length)) : "未配置星桥") : "", () => go("manage", "ops-config")),
       snapCard("漏斗状态", loaded ? latestSeq + " 条事件" : "加载中…", loaded ? "L1 " + (funnel.l1_passed || 0) + "/" + (funnel.l1_entered || 0) + " · 触发 " + (funnel.triggered || 0) + " · 丢弃 " + dropCount : "", () => go("module", "events-funnel")),
       snapCard("最近事件回放", loaded ? (latestEventTs ? fmtWhen(latestEventTs) : "暂无事件") : "加载中…", loaded ? (latestEvent ? eventHuman(latestEvent) : "暂无事件") + " · 回放 " + items.length + " 条 · 最近事件 ↓" : "", () => { const t = $("map-feed-table"); if (t) t.scrollIntoView({ behavior: "smooth", block: "start" }); })
     );
@@ -1751,6 +1791,25 @@
         e("div", { class: "mn-line" }, "延迟 " + (conn.lag_ms !== undefined ? conn.lag_ms + "ms" : "—") + " · 信用 " + (conn.credits_remaining !== undefined ? conn.credits_remaining : "—"))
       );
     }) : [e("div", { class: "card" }, emptyBox("等待星锚接入"))];
+
+    const bridgeNodes = !bridge ? [e("div", { class: "map-node sat", title: "星桥未启用" },
+      e("div", { class: "mn-k" }, "星桥", e("span", { class: "map-chip" }, "未启用")),
+      e("div", { class: "mn-title" }, "未配置"),
+      e("div", { class: "mn-line" }, "bridge.enabled=false")
+    )] : (bridgePeerList.length ? bridgePeerList.map((p) => e("button", {
+      type: "button", class: "map-node sat", dataset: { mapNode: "bridge:" + (p.peer_id || "") }, onClick: () => go("manage", "ops-config"),
+      title: "星桥 " + (p.core_id || p.peer_id) + " · " + bridgePeerStateText(p)
+    },
+      e("div", { class: "mn-k" }, "星桥", e("span", { class: "map-chip" }, "对端"), e("span", { class: "map-chip " + bridgeStateTone(p) }, bridgePeerStateText(p))),
+      e("div", { class: "mn-title" }, p.core_id || p.peer_id || "—"),
+      e("div", { class: "mn-val" }, p.inbox_count || 0, e("small", null, "过桥事件")),
+      e("div", { class: "mn-line" }, "委托 出 " + (p.delegations_out || 0) + " · 入 " + (p.delegations_in || 0)),
+      e("div", { class: "mn-line" }, p.last_error ? "最近错误 " + shortText(p.last_error, 28) : "敏感度 " + (p.max_sensitivity || "—") + " · 部门 " + ((p.allowed_depts || []).join("、") || "—"))
+    )) : [e("button", { type: "button", class: "map-node sat", dataset: { mapNode: "bridge:local" }, onClick: () => go("manage", "ops-config"), title: "星桥本核" },
+      e("div", { class: "mn-k" }, "星桥", e("span", { class: "map-chip warn" }, "未配置对端")),
+      e("div", { class: "mn-title" }, bridge.bridge_id || "—"),
+      e("div", { class: "mn-line" }, "本核桥身份 · 等待 peers 配置")
+    )]);
 
     const chainDefs = [
       { id: "events-funnel", k: "事件", title: "事件漏斗", val: latestSeq, unit: "条", line: "L1 " + (funnel.l1_passed || 0) + "/" + (funnel.l1_entered || 0) + " · 积压 " + (pipeline.consumer_backlog || 0) },
@@ -1797,6 +1856,7 @@
     const mapGrid = e("div", { class: "map-grid" },
       e("div", { class: "map-col" }, e("div", { class: "map-col-title" }, "系统边界"), ...sysNodes),
       e("div", { class: "map-col" }, e("div", { class: "map-col-title" }, "星锚"), ...tpNodes),
+      e("div", { class: "map-col" }, e("div", { class: "map-col-title" }, "星桥"), ...bridgeNodes),
       core
     );
 
@@ -3593,6 +3653,26 @@
     for (const [k, v] of Object.entries(consumers)) techRows.push(["消费者 " + (CONSUMER_LABELS[k] || k), "位置 " + v + " · 已确认 " + (acked[k] !== undefined ? acked[k] : "—") + " · 落后 " + Math.max(0, Number(latest) - Number(v))]);
     for (const c of connections) techRows.push(["连接 " + (c.touchpoint_id || "—"), [c.connection_id || "", c.cert_identity || ""].filter(Boolean).join(" · ")]);
     for (const [k, v] of Object.entries(stats).sort((a, b) => a[0].localeCompare(b[0]))) techRows.push(["统计 " + k, String(v)]);
+    const bInfo = bridgeInfo();
+    const bList = bridgePeers();
+    const bridgeRows = bList.map((p) => {
+      const sit = p.situation_summary || null;
+      const sc = sit ? (sit.counts || {}) : {};
+      const sitText = sit ? (((sc.systems || 0) + " 系统 · " + (sc.entities || 0) + " 实体 · 活跃异常 " + (sc.active_anomalies || 0))) : "—";
+      return [
+        e("span", { class: "mono tiny" }, p.core_id || p.peer_id || "—"),
+        e("span", { class: "row wrap" }, chip(bridgePeerStateText(p), bridgeStateTone(p), "sm")),
+        e("span", { class: "mono tiny" }, p.last_heartbeat_ms ? fmtClock(p.last_heartbeat_ms) : "—"),
+        e("span", { class: "mono tiny" }, String(p.inbox_count || 0) + " 收 / " + String(p.events_acked || 0) + " 送"),
+        e("span", { class: "mono tiny" }, String(p.delegations_out || 0) + " / " + String(p.delegations_in || 0)),
+        e("span", { class: "mono tiny" }, "敏感度 " + String(p.events_blocked_sensitivity || 0) + " · 部门 " + String(p.events_blocked_dept || 0) + " · 重复 " + String(p.inbox_duplicates || 0)),
+        e("span", { class: "tiny" }, sitText)
+      ];
+    });
+    const bridgeCard = card("星桥连接（" + bList.length + "）", chip(bInfo ? (bInfo.bridge_id || "星桥") : "未启用", "outline", "sm"),
+      e("div", { class: "note mb8" }, bInfo ? ("星桥身份 " + (bInfo.bridge_id || "—") + " · 本核 " + (bInfo.core_id || "—") + " · 已连接 " + (bInfo.connected_peers || 0) + "/" + bList.length + " · 隔离 " + ((bInfo.quarantined_peers || []).length)) : "本核未启用星桥。"),
+      simpleTable(["对端核心", "状态", "最近心跳", "过桥事件", "委托 出/入", "阻断 / 重复", "只读态势摘要"], bridgeRows, bInfo ? "未配置对端（仅本核星桥身份在线）" : "未启用", { compact: true })
+    );
     const main = [
       e("div", { class: "facts" }, ...facts),
       card("星锚接入 · expected_touchpoints 白名单", chip("只读", "outline", "sm"),
@@ -3609,7 +3689,8 @@
       card("连接与运行时", chip("只读快照", "outline", "sm"),
         simpleTable(["星锚", "状态", "延迟", "队列 / 信用", "心跳"], connRows, "暂无连接", { compact: true }),
         idBox("运行时配置与统计", techRows)
-      )
+      ),
+      bridgeCard
     ];
     return e("div", null, manageHeader(m), manageLayout(main, [gateSideCard("ops-config")]));
   }

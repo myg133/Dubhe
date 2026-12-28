@@ -60,6 +60,7 @@ type Deps struct {
 	TerminalHook     func(task *orchestration.TaskState)
 	BaseURL          string
 	Notifier         ApprovalNotifier
+	BridgeStatus     func() map[string]any
 }
 
 type Service struct {

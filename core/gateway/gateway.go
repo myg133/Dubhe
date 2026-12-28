@@ -160,6 +160,7 @@ type Conn struct {
 	TouchpointID string
 	OwnerDept    string
 	Scope        string
+	Kind         string
 	Builtin      bool
 	PublicKey    ed25519.PublicKey
 	State        string
@@ -932,9 +933,12 @@ func (g *Gateway) handleRegister(conn *Conn, reg *pb.CapabilityManifestRegister)
 		g.rejectRegister(conn, "register_rejected", "manifest contract invalid: "+err.Error())
 		return
 	}
-	kind := "external"
-	if conn.Builtin {
-		kind = "self"
+	kind := conn.Kind
+	if kind == "" {
+		kind = "external"
+		if conn.Builtin {
+			kind = "self"
+		}
 	}
 	info := &registry.TouchpointInfo{
 		TouchpointID:    conn.TouchpointID,
@@ -1067,9 +1071,12 @@ func (g *Gateway) handleManifestChanged(conn *Conn, ch *pb.CapabilityManifestCha
 	for _, es := range normalized.Events {
 		newSources[es.Source] = true
 	}
-	kind := "external"
-	if conn.Builtin {
-		kind = "self"
+	kind := conn.Kind
+	if kind == "" {
+		kind = "external"
+		if conn.Builtin {
+			kind = "self"
+		}
 	}
 	info := &registry.TouchpointInfo{
 		TouchpointID:    conn.TouchpointID,

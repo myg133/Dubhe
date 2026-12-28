@@ -66,6 +66,7 @@ type Server struct {
 	extMu      sync.RWMutex
 	imWebhook  http.Handler
 	a2a        http.Handler
+	bridge     http.Handler
 	testPage   http.Handler
 	console    http.Handler
 	onboarding http.Handler
@@ -142,6 +143,12 @@ func (s *Server) SetIMWebhook(h http.Handler) {
 func (s *Server) SetA2A(h http.Handler) {
 	s.extMu.Lock()
 	s.a2a = h
+	s.extMu.Unlock()
+}
+
+func (s *Server) SetBridge(h http.Handler) {
+	s.extMu.Lock()
+	s.bridge = h
 	s.extMu.Unlock()
 }
 
@@ -511,6 +518,16 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.writeHubError(w, hub.NewError(hub.CodeNotFound, "onboarding docs are not enabled"))
+		return
+	case strings.HasPrefix(path, "/hub/v1/bridge/"):
+		s.extMu.RLock()
+		h := s.bridge
+		s.extMu.RUnlock()
+		if h != nil {
+			h.ServeHTTP(w, r)
+			return
+		}
+		s.writeHubError(w, hub.NewError(hub.CodeNotFound, "bridge is not enabled"))
 		return
 	}
 	rest := strings.TrimPrefix(path, "/hub/v1/")

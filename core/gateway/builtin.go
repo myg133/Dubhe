@@ -21,6 +21,7 @@ type BuiltinSpec struct {
 	TouchpointID string
 	OwnerDept    string
 	Scope        string
+	Kind         string
 	PublicKey    []byte
 	Manifest     *pb.CapabilityManifest
 }
@@ -41,11 +42,16 @@ func (g *Gateway) AttachBuiltin(spec BuiltinSpec, handler BuiltinHandler) (strin
 	}
 	nowMs := g.now().UnixMilli()
 	connCtx, cancel := context.WithCancel(g.ctx)
+	kind := spec.Kind
+	if kind == "" {
+		kind = "self"
+	}
 	conn := &Conn{
 		ID:              "conn-" + spec.TouchpointID + "-" + uuid.NewString()[:8],
 		TouchpointID:    spec.TouchpointID,
 		OwnerDept:       spec.OwnerDept,
 		Scope:           spec.Scope,
+		Kind:            kind,
 		Builtin:         true,
 		PublicKey:       ed25519.PublicKey(append([]byte(nil), spec.PublicKey...)),
 		State:           StateRegistering,
@@ -172,13 +178,14 @@ type quarantineRecord struct {
 	Actor           string `json:"actor,omitempty"`
 	AtMs            int64  `json:"at_ms"`
 	Builtin         bool   `json:"builtin,omitempty"`
+	Kind            string `json:"kind,omitempty"`
 	ManifestVersion string `json:"manifest_version,omitempty"`
 }
 
 func (s quarantineRecord) state() registry.QuarantineState {
 	return registry.QuarantineState{
 		TouchpointID: s.TouchpointID, Serial: s.Serial, Reason: s.Reason, Actor: s.Actor, AtMs: s.AtMs,
-		Builtin: s.Builtin, ManifestVersion: s.ManifestVersion,
+		Builtin: s.Builtin, Kind: s.Kind, ManifestVersion: s.ManifestVersion,
 	}
 }
 
@@ -226,6 +233,7 @@ func (g *Gateway) quarantineTouchpoint(tpID, serial, reason, actor string) error
 	rec := quarantineRecord{TouchpointID: tpID, Serial: serial, Reason: reason, Actor: actor, AtMs: nowMs, ManifestVersion: ""}
 	if info, ok := g.reg.Get(tpID); ok && info != nil {
 		rec.Builtin = info.Builtin
+		rec.Kind = info.Kind
 		rec.ManifestVersion = info.ManifestVersion
 	}
 	raw, err := json.Marshal(rec)

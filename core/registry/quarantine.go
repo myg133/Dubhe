@@ -13,6 +13,7 @@ type QuarantineState struct {
 	Actor           string `json:"actor,omitempty"`
 	AtMs            int64  `json:"at_ms"`
 	Builtin         bool   `json:"builtin,omitempty"`
+	Kind            string `json:"kind,omitempty"`
 	ManifestVersion string `json:"manifest_version,omitempty"`
 }
 
@@ -99,8 +100,12 @@ func (r *Registry) quarantinedInfo(tpID string) *TouchpointInfo {
 	if !ok {
 		return nil
 	}
+	kind := st.Kind
+	if kind == "" {
+		kind = kindOfBuiltin(st.Builtin)
+	}
 	return &TouchpointInfo{
-		TouchpointID: tpID, Builtin: st.Builtin, Kind: kindOfBuiltin(st.Builtin),
+		TouchpointID: tpID, Builtin: st.Builtin, Kind: kind,
 		Connected: false, Quarantined: true, QuarantineReason: st.Reason,
 		QuarantinedAtMs: st.AtMs, ManifestVersion: st.ManifestVersion,
 		Tools: map[string]*pb.ToolContract{}, Warnings: []string{},
