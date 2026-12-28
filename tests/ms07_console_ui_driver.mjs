@@ -419,7 +419,7 @@ async function run() {
   await waitFor("document.getElementById('view-root').innerText.includes('已按敏感度摘要裁剪')", 15000, "alice S2 event trimmed notice");
   let txt = await pageText("#view-root");
   assert.ok(!txt.includes(FIX.eventSecret), "alice must not see S2 event secret");
-  assert.ok(txt.includes("事件与漏斗") && txt.includes("L1 入口"), "events module content");
+  assert.ok((await pageText("#view-title")).includes("事件与漏斗") && txt.includes("L1 入口"), "events module content");
   await clickRoute("module", "orchestration");
   await waitFor("document.getElementById('view-root').innerText.includes('敏感度裁剪')", 15000, "alice S2 task trimmed row");
   await goHash("#/timeline/" + encodeURIComponent(FIX.taskS2));
@@ -482,9 +482,9 @@ async function run() {
   log("approval reject reason validation ok");
 
   await clickRoute("module", "approval");
-  await waitFor("document.getElementById('view-root').innerText.includes(" + JSON.stringify(FIX.expiredApproval) + ")", 15000, "expired approval listed");
-  txt = await pageText("#view-root");
-  assert.ok(txt.includes("expired"), "expired approval status must be visible");
+  await waitFor("document.querySelector('[data-approval-id=\"" + FIX.expiredApproval + "\"]')", 15000, "expired approval listed");
+  const expiredRowTxt = await pageText('[data-approval-id="' + FIX.expiredApproval + '"]');
+  assert.ok(expiredRowTxt.includes("已过期"), "expired approval status must be visible");
 
   await goHash("#/timeline/" + encodeURIComponent(liveTask.task_id));
   await waitFor("document.querySelectorAll('.chain-rail .rail-node').length === 7", 15000, "timeline 7 stages");
@@ -508,7 +508,7 @@ async function run() {
   await login(TOKENS.sec, "sec.oncall");
   await waitFor("document.querySelector('.map-screen')", 12000, "sec map screen");
   await clickRoute("manage", "policy");
-  await waitFor("document.getElementById('view-root').innerText.includes('管理 · 策略与触发')", 10000, "sec policy page");
+  await waitFor("document.getElementById('view-title').innerText.includes('管理 · 策略与触发')", 10000, "sec policy page");
   assert.equal(await evaluate("document.querySelector('[data-action=\"open-gate\"]') === null"), true, "security_oncall must not get gate controlled entry");
   await clickRoute("manage", "roles");
   await waitFor("document.getElementById('view-root').innerText.includes('角色矩阵')", 10000, "sec roles page");
@@ -521,7 +521,7 @@ async function run() {
   await shot("08-manage-ops-touchpoint-access.png");
   for (const page of ["model", "budget", "assets"]) {
     await clickRoute("manage", page);
-    await waitFor("document.getElementById('view-root').innerText.includes('管理 ·')", 8000, "sec manage " + page);
+    await waitFor("document.getElementById('view-title').innerText.includes('管理 ·')", 8000, "sec manage " + page);
   }
   log("security_oncall read-only L3 and touchpoint access ok");
   await logout();

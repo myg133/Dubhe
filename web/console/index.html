@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Agent OS 运行控制台</title>
-<link rel="stylesheet" href="styles.css?v=20261228c">
-<script src="app.js?v=20261228c" defer></script>
+<link rel="stylesheet" href="styles.css?v=20261228e">
+<script src="app.js?v=20261228e" defer></script>
 </head>
 <body>
 <div id="toast" class="toast" hidden></div>
@@ -13,7 +13,7 @@
   <div class="login-card">
     <div class="brand-mark large">A</div>
     <h1>Agent OS 运行控制台</h1>
-    <p class="login-sub">三层结构：总图大屏 · 组件与模块 · 管理与配置</p>
+    <p class="login-sub">总图大屏 · 组件与模块 · 管理与配置</p>
     <form id="login-form" autocomplete="off">
       <label for="login-base">北向网关地址</label>
       <input id="login-base" type="text" placeholder="https://127.0.0.1:7545" spellcheck="false">
@@ -22,7 +22,7 @@
       <button id="login-btn" type="submit" class="btn primary wide">登录并协商能力</button>
     </form>
     <div id="login-error" class="alert error" hidden></div>
-    <p class="login-note">登录经 <code>client.hello</code> 完成身份校验与能力协商；令牌失效自动退出。全部数据与动作仅经北向 REST / WSS。</p>
+    <p class="login-note">令牌仅保存在当前页面内存；数据与操作经北向 REST / WSS。</p>
     <p class="login-links"><a href="/hub/v1/docs/hub-onboarding.md" target="_blank" rel="noopener">接入手册</a><span>·</span><a href="/.well-known/agent-card.json" target="_blank" rel="noopener">Agent Card</a></p>
   </div>
 </section>
@@ -35,41 +35,34 @@
         <div class="brand-sub">运行控制台 · RUNTIME</div>
       </div>
     </div>
-    <div class="runtime-chip" id="runtime-chip">
-      <span class="live"><i></i><b>hub.v1</b> · 已登录</span>
-      <span id="runtime-chip-sub">总图与事件流 · 实时</span>
-    </div>
     <nav class="sidebar-nav" id="sidebar-nav">
-      <div class="nav-group-title">跨层入口 <span>常驻</span></div>
+      <div class="nav-group-title">入口</div>
       <div class="nav-compact">
-        <button type="button" class="nav-link" data-route="todo" id="nav-todo"><span class="nav-dot warn"></span><span class="nl-text">待我处理 · 决策简报</span><span class="nav-count" id="nav-todo-count">0</span></button>
-        <button type="button" class="nav-link" data-route="timeline"><span class="nav-dot info"></span><span class="nl-text">任务时间线</span><span class="nl-code">7 段</span></button>
+        <button type="button" class="nav-link" data-route="todo" id="nav-todo"><span class="nav-dot warn"></span><span class="nl-text">待我处理</span><span class="nav-count" id="nav-todo-count">0</span></button>
+        <button type="button" class="nav-link" data-route="timeline"><span class="nav-dot info"></span><span class="nl-text">任务时间线</span></button>
       </div>
       <div class="nav-layer-sep"></div>
-      <div class="nav-group-title">第一层 · 总图 <span>L1</span></div>
+      <div class="nav-group-title">总图 <span>L1</span></div>
       <div class="nav-compact">
-        <button type="button" class="nav-link" data-route="map" id="nav-map"><span class="nav-dot ok"></span><span class="nl-text">总图大屏 · 事件流</span><span class="nl-code">实时</span></button>
+        <button type="button" class="nav-link" data-route="map" id="nav-map"><span class="nav-dot ok"></span><span class="nl-text">总图大屏</span></button>
       </div>
       <div class="nav-layer-sep"></div>
-      <div class="nav-group-title">第二层 · 组件与模块 <span>L2</span></div>
+      <div class="nav-group-title">组件与模块 <span>L2</span></div>
       <div class="nav-subtitle">触点</div>
       <div class="nav-compact" id="nav-touchpoints"></div>
-      <div class="nav-subtitle">星核模块 · 8</div>
+      <div class="nav-subtitle">模块</div>
       <div class="nav-compact" id="nav-modules"></div>
       <div class="nav-layer-sep"></div>
-      <div class="nav-group-title">第三层 · 管理与配置 <span>L3</span></div>
+      <div class="nav-group-title">管理与配置 <span>L3</span></div>
       <div class="nav-compact" id="nav-manage"></div>
     </nav>
     <div class="sidebar-foot">
-      <div class="side-note" id="console-mode-note">运行时控制台：全部动作经北向 REST / WSS，并写入审计链。</div>
       <div class="ws-status" id="ws-status"><span class="dot"></span><span id="ws-status-text">未连接</span></div>
-      <div class="side-status" id="session-hint"></div>
     </div>
   </aside>
   <div class="workspace">
     <header class="topbar">
       <div class="topbar-left">
-        <div class="crumb" id="crumb">运行控制台 / 第一层 · 总图</div>
         <div class="page-title" id="view-title">总图大屏</div>
       </div>
       <div class="topbar-meta">

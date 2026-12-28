@@ -188,6 +188,72 @@
     }
   }
 
+  function fmtWhen(ms) {
+    if (!ms) return "—";
+    const d = new Date(Number(ms));
+    if (!Number.isFinite(d.getTime())) return "—";
+    const now = new Date();
+    if (d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate()) return fmtClock(ms);
+    return String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0") + " " + String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
+  }
+
+  function humanStatus(status) {
+    const map = {
+      pending: "待处理", approved: "已批准", rejected: "已拒绝", expired: "已过期", canceled: "已取消",
+      waiting_approval: "待审批", waiting_budget: "预算暂停", waiting_input: "待输入", waiting_registration: "待注册",
+      running: "运行中", planning: "规划中", received: "已接收", reconciling: "对账中", canceling: "取消中",
+      succeeded: "已完成", failed: "失败", dispatched: "已下发", acked: "已确认", active: "在线", connected: "已连接",
+      disconnected: "离线", degraded: "降级", resolved_executed: "已执行", resolved_not_executed: "未执行",
+      pending_manual_reconciliation: "待处置", invalid_output: "输出无效", unknown: "未知", deployed: "已发布",
+      allowed: "允许", denied: "拒绝", in_progress: "进行中", matched: "已对账", verified: "已验签", unverified: "未验签",
+      unreachable: "不可达", offline: "离线", closed: "已关闭", open: "待处理", acknowledged: "已确认", retrying: "重试中",
+      warning: "告警", healthy: "健康", critical: "严重", ok: "正常", reconciled: "已对账",
+      touchpoint_registered: "触点已注册", touchpoint_disconnected: "触点断开", heartbeat_timeout: "心跳超时",
+      task_created: "任务已创建", policy_update: "策略更新", policy_updated: "策略更新",
+      workflow_paused: "接管暂停", workflow_resumed: "接管恢复", break_glass_revealed: "揭示（break-glass）",
+      readonly_check: "只读核对", engaged: "已触发", released: "已解除", "in_progress_wait": "对账等待",
+      takeover_frozen: "接管冻结", partial_approved: "已部分批准", drift_fixed: "偏差已修正",
+      mtls_rejected: "mTLS 拒绝", hello_rejected: "接入拒绝", register_rejected: "注册拒绝", cert_revoked: "证书已吊销",
+      REVERSIBLE_WRITE: "可逆写", IRREVERSIBLE_WRITE: "不可逆写", READ_ONLY: "只读"
+    };
+    const s = String(status === null || status === undefined ? "" : status);
+    return map[s] || (s || "—");
+  }
+
+  function eventLabel(ev) {
+    const map = { approval: "审批", command: "命令", receipt: "回执", reconcile: "对账", takeover: "接管", estop: "急停", intent: "任务", assembly: "规划", event: "事件", situation: "态势", memory: "记忆", admin: "管理", auth: "鉴权", funnel: "漏斗", degradation: "系统" };
+    return map[String(ev || "")] || String(ev || "事件");
+  }
+
+  function auditPhrase(r) {
+    const ev = String((r && r.event_type) || "");
+    const d = String((r && r.decision) || "");
+    const pair = ev + "/" + d;
+    const map = {
+      "approval/approved": "审批通过", "approval/rejected": "审批拒绝", "approval/partial_approved": "审批进度更新",
+      "approval/break_glass_revealed": "审批揭示（break-glass）", "approval/task_created": "审批创建", "approval/canceled": "审批取消",
+      "approval/resolved_executed": "unknown 已处置", "approval/resolved_not_executed": "unknown 已处置",
+      "command/dispatched": "命令下发", "command/readonly_check": "只读核对", "receipt/allowed": "回执验签", "reconcile/in_progress_wait": "对账等待",
+      "reconcile/matched": "对账完成", "reconcile/resolved_executed": "unknown 已处置", "reconcile/resolved_not_executed": "unknown 已处置",
+      "reconcile/takeover_frozen": "接管冻结对账", "takeover/taken_over": "手动接管", "takeover/released": "交还控制权",
+      "takeover/workflow_paused": "接管暂停", "takeover/workflow_resumed": "接管恢复", "intent/task_created": "任务创建",
+      "event/ingested": "事件入库", "situation/reconciled": "态势对账", "memory/written": "记忆写入",
+      "admin/policy_update": "策略更新", "admin/task_terminal": "任务终态", "admin/task_canceling": "任务取消"
+    };
+    if (map[pair]) return map[pair];
+    if (ev === "unknown") return d.indexOf("resolved") >= 0 ? "unknown 已处置" : "unknown 待处置";
+    return eventLabel(ev) + (d ? " · " + humanStatus(d) : "");
+  }
+
+  function idBox(title, rows) {
+    const list = (rows || []).filter(([k, v]) => v !== undefined && v !== null && String(v).trim() !== "" && String(v) !== "—");
+    if (!list.length) return null;
+    return e("details", { class: "tech-box" },
+      e("summary", null, title || "技术标识"),
+      e("div", { class: "tech-rows" }, list.map(([k, v]) => e("div", { class: "tech-row" }, e("span", { class: "tech-k" }, k), e("code", { class: "tech-v" }, String(v)))))
+    );
+  }
+
   function fmtRemaining(ms) {
     if (!ms) return "—";
     const diff = Number(ms) - Date.now();
@@ -340,15 +406,16 @@
 
   function statusTone(status) {
     const s = String(status || "");
-    if (["succeeded", "approved", "valid", "active", "resolved_executed", "connected", "ok"].includes(s)) return "ok";
-    if (["running", "planning", "received", "dispatched", "acked", "reconciling", "pending", "in_progress", "deployed"].includes(s)) return "info";
-    if (["waiting_approval", "waiting_input", "waiting_budget", "waiting_registration", "canceling", "expired", "disconnected", "degraded", "pending_manual_reconciliation"].includes(s)) return "warn";
-    if (["failed", "rejected", "canceled", "denied", "unknown", "rejected"].includes(s)) return "danger";
+    const low = s.toLowerCase();
+    if (["succeeded", "approved", "valid", "active", "resolved_executed", "connected", "ok", "healthy", "reconciled", "matched", "verified", "allowed", "applied"].includes(low)) return "ok";
+    if (["running", "planning", "received", "dispatched", "acked", "reconciling", "pending", "in_progress", "deployed"].includes(low)) return "info";
+    if (["waiting_approval", "waiting_input", "waiting_budget", "waiting_registration", "canceling", "expired", "disconnected", "degraded", "pending_manual_reconciliation", "warning", "unverified", "retrying"].includes(low)) return "warn";
+    if (["failed", "rejected", "canceled", "denied", "critical"].includes(low)) return "danger";
     return "";
   }
 
   function statusBadge(status) {
-    return badge(status || "unknown", statusTone(status));
+    return badge(humanStatus(status || "unknown"), statusTone(status));
   }
 
   function sideEffectTone(se) {
@@ -430,13 +497,9 @@
   }
 
   function viewHead(title, sub, tags) {
-    return e("div", { class: "view-head" },
-      e("div", null,
-        e("h1", { class: "view-title" }, title),
-        sub ? e("div", { class: "view-sub" }, sub) : null
-      ),
-      e("div", { class: "view-tags" }, tags || [])
-    );
+    const t = tags || [];
+    if (!t.length) return null;
+    return e("div", { class: "page-tools" }, e("div", { class: "view-tags" }, t));
   }
 
   function routeButton(label, view, param, opts) {
@@ -921,7 +984,7 @@
     for (const a of state.approvals) {
       const eff = effectiveApprovalStatus(a);
       if (eff !== "pending") continue;
-      const summary = a.trimmed ? "敏感审批已裁剪 · 合资格审批人可 break-glass 揭示（审计）" : (a.request_summary || a.impact || "等待审批决定");
+      const summary = a.trimmed ? "敏感内容已裁剪 · 需揭示后决定" : (a.request_summary || a.impact || "等待审批决定");
       items.push({
         key: "approval:" + a.approval_id,
         type: "approval",
@@ -941,8 +1004,8 @@
         type: "unknown",
         record: u,
         taskId: u.task_id,
-        title: "unknown 处置 · " + (u.tool_name || u.task_id),
-        sub: (u.task_id || "") + " / " + (u.step_id || "") + " · " + (u.reason || "等待人工处置"),
+        title: "unknown 处置 · " + (u.tool_name || "工具"),
+        sub: u.reason ? shortText(u.reason, 48) : "等待人工处置",
         meta: "接管 + 处置",
         tone: "danger"
       });
@@ -954,7 +1017,7 @@
         type: "takeover",
         takeover: r,
         taskId: r.scope === "task" ? r.target : "",
-        title: "接管中 · " + r.scope + " " + r.target,
+        title: "接管中 · " + (r.scope === "task" ? "任务" : (r.scope === "touchpoint" ? "触点 " + r.target : humanStatus(r.scope))),
         sub: (r.actor || "") + " · " + (r.reason || "手动接管"),
         meta: "手动接管",
         tone: "violet"
@@ -966,9 +1029,9 @@
         key: "task:" + t.task_id,
         type: "budget",
         taskId: t.task_id,
-        title: "预算暂停 · " + t.task_id,
-        sub: t.budget_reason || "任务预算超限，等待延期审批或终止",
-        meta: "waiting_budget",
+        title: "预算暂停",
+        sub: t.budget_reason || "任务预算超限，等待延期或终止",
+        meta: "预算暂停",
         tone: "warn"
       });
     }
@@ -1137,26 +1200,38 @@
     }
   }
 
+  function eventHuman(ev) {
+    const name = String((ev && ev.event_type) || "事件");
+    const map = {
+      "os.unit.failed": "单元失败", "os.service.abnormal_restart": "服务异常重启", "alert.raised": "告警触发",
+      "cmdb.sync": "配置同步", "governance.wakeup_limit": "唤醒配额告警", "governance.cert_expiry": "证书到期提醒",
+      "alert.resolved": "告警恢复", "ticket.updated": "工单更新"
+    };
+    const label = map[name] || name;
+    return ev && ev.entity_id ? label + " · " + ev.entity_id : label;
+  }
+
   function auditToFeed(r, source) {
     const ev = r.event_type || "audit";
     const dec = r.decision || "";
     const taskId = r.task_id || "";
-    let kind = "审计";
-    let from = "星核运行时";
-    let to = "审计与证据";
+    const kind = eventLabel(ev);
+    let from = "星核";
+    let to = "审计";
     let tone = "";
     let nodes = ["audit-evidence"];
-    if (ev === "command") { kind = "命令"; from = "星核编排"; to = "触点执行"; tone = "info"; nodes = ["orchestration", "command-receipt"]; }
-    else if (ev === "receipt") { kind = "回执"; from = "触点回执"; to = "星核验签"; tone = "warn"; nodes = ["command-receipt"]; }
-    else if (ev === "reconcile") { kind = "对账"; from = "对账轮询"; to = "回执/unknown"; tone = "violet"; nodes = ["reconcile-unknown"]; }
-    else if (ev === "takeover") { kind = "接管"; from = "人工接管"; to = "任务编排"; tone = "violet"; nodes = ["orchestration", "reconcile-unknown"]; }
-    else if (ev === "estop") { kind = "急停"; from = "急停控制"; to = "全局阻断"; tone = "danger"; nodes = ["orchestration", "events-funnel"]; }
-    else if (ev === "approval") { kind = "审批"; from = "审批门槛"; to = "任务编排"; tone = "warn"; nodes = ["approval", "orchestration"]; }
-    else if (ev === "intent" || ev === "assembly") { kind = "任务"; from = "任务受理"; to = "编排/规划"; tone = "info"; nodes = ["orchestration"]; }
-    else if (ev === "admin") { kind = "管理"; from = "控制面/网关"; to = "审计与证据"; nodes = ["storage-runtime", "audit-evidence"]; }
-    else if (ev === "auth") { kind = "鉴权"; from = "北向网关"; to = "审计与证据"; nodes = ["storage-runtime", "audit-evidence"]; }
-    else if (ev === "funnel") { kind = "漏斗"; from = "事件漏斗"; to = "任务触发"; tone = "info"; }
-    const ref = taskId || r.touchpoint_id || r.audit_id || "—";
+    if (ev === "command") { from = "星核"; to = "触点"; tone = "info"; nodes = ["orchestration", "command-receipt"]; }
+    else if (ev === "receipt") { from = "触点"; to = "星核"; tone = "warn"; nodes = ["command-receipt"]; }
+    else if (ev === "reconcile") { from = "对账"; to = "回执/unknown"; tone = "violet"; nodes = ["reconcile-unknown"]; }
+    else if (ev === "takeover") { from = "人工"; to = "任务"; tone = "violet"; nodes = ["orchestration", "reconcile-unknown"]; }
+    else if (ev === "estop") { from = "急停"; to = "全局"; tone = "danger"; nodes = ["orchestration", "events-funnel"]; }
+    else if (ev === "approval") { from = "任务"; to = "审批"; tone = "warn"; nodes = ["approval", "orchestration"]; }
+    else if (ev === "intent" || ev === "assembly") { from = "事件"; to = "任务"; tone = "info"; nodes = ["orchestration"]; }
+    else if (ev === "admin") { from = "控制台"; to = "审计"; nodes = ["storage-runtime", "audit-evidence"]; }
+    else if (ev === "auth") { from = "网关"; to = "审计"; nodes = ["storage-runtime", "audit-evidence"]; }
+    else if (ev === "funnel") { from = "事件"; to = "漏斗"; tone = "info"; nodes = ["events-funnel"]; }
+    else if (ev === "situation") { from = "事件"; to = "态势"; nodes = ["situation-memory"]; }
+    else if (ev === "memory") { from = "任务"; to = "记忆"; nodes = ["situation-memory"]; }
     let link = { view: "module", param: "audit-evidence", auditId: r.audit_id || "" };
     if (taskId) link = { view: "timeline", param: taskId };
     else if (r.touchpoint_id) link = { view: "touchpoint", param: r.touchpoint_id };
@@ -1164,11 +1239,12 @@
       id: (source === "ws" ? "ws-audit-" : "hist-") + (r.audit_id || Math.random().toString(36).slice(2)),
       ts: r.timestamp_ms || Date.now(),
       kind,
-      type: ev,
-      ref,
+      title: auditPhrase(r),
+      type: "",
+      ref: "",
       from,
       to,
-      status: ev + (dec ? " / " + dec : ""),
+      status: humanStatus(dec),
       tone,
       source: source || "hist",
       taskId,
@@ -1193,11 +1269,12 @@
         id: "evt-" + (ev.seq || ev.event_id || ts),
         ts,
         kind: "事件",
-        type: ev.event_type || "event",
-        ref: (ev.entity_id ? ev.entity_id + " · " : "") + "seq " + (ev.seq !== undefined ? ev.seq : "—"),
-        from: (ev.source || "—") + " → " + (ev.touchpoint_id || "—"),
-        to: "星核 · 事件日志 → 漏斗",
-        status: (ev.priority || "—") + " · " + (ev.sensitivity || "—") + (ev.trimmed ? " · 已裁剪" : ""),
+        title: eventHuman(ev),
+        type: "",
+        ref: "",
+        from: ev.source || "事件源",
+        to: ev.touchpoint_id || "星核",
+        status: (isHigh ? "高优先级" : "普通") + " · " + (ev.sensitivity || "—") + (ev.trimmed ? " · 已裁剪" : ""),
         tone: isHigh ? "warn" : "info",
         source: "event",
         taskId: "",
@@ -1213,7 +1290,7 @@
     const evts = eventsFeed();
     const merged = live.concat(hist, evts);
     merged.sort((a, b) => (b.ts || 0) - (a.ts || 0));
-    return merged.slice(0, 24);
+    return merged.slice(0, 10);
   }
 
   function recordSubscriptionPush(p) {
@@ -1227,8 +1304,8 @@
       const delta = Number(d.delta || 0);
       if (state.pipeline && state.pipeline.funnel) state.pipeline.funnel[name] = val;
       item = {
-        ts: now, kind: "漏斗", type: "funnel." + name, ref: name,
-        from: "事件漏斗", to: "触发 / 阻断", status: name + "=" + val + (delta ? " (" + (delta > 0 ? "+" : "") + delta + ")" : ""),
+        ts: now, kind: "漏斗", title: "漏斗更新 · " + name + " = " + val, type: "", ref: "",
+        from: "事件", to: "漏斗", status: delta ? (delta > 0 ? "+" : "") + delta : "",
         tone: "info", link: { view: "module", param: "events-funnel" }, nodes: ["events-funnel"]
       };
     } else if (topic === "tasks") {
@@ -1237,15 +1314,15 @@
       const taken = Boolean(d.taken_over || d.takeover_paused);
       const steps = Array.isArray(d.steps) ? d.steps : [];
       const reconciling = steps.some((s) => s.status === "reconciling" || s.status === "unknown") || Boolean(d.taken_over);
-      let to = "执行 / 步骤";
+      let to = "执行";
       let tone = "info";
       let node = "orchestration";
       if (st === "waiting_approval") { to = "审批"; tone = "warn"; node = "approval"; }
-      else if (taken || st === "reconciling" || reconciling) { to = "对账 / 人工接管"; tone = "violet"; node = "reconcile-unknown"; }
-      else if (["succeeded", "failed", "canceled", "rejected"].includes(st)) { to = "回执 / 审计"; tone = statusTone(st); node = "audit-evidence"; }
+      else if (taken || st === "reconciling" || reconciling) { to = "对账"; tone = "violet"; node = "reconcile-unknown"; }
+      else if (["succeeded", "failed", "canceled", "rejected"].includes(st)) { to = "完成"; tone = statusTone(st); node = "audit-evidence"; }
       item = {
-        ts: now, kind: "任务", type: taskId, ref: taskId,
-        from: "任务编排", to, status: st + (taken ? " · 接管冻结" : ""),
+        ts: now, kind: "任务", title: "任务" + humanStatus(st) + (taken ? " · 接管中" : ""), type: "", ref: "",
+        from: "任务", to, status: "",
         tone: tone || "", link: { view: "timeline", param: taskId }, taskId,
         nodes: ["orchestration", node]
       };
@@ -1253,8 +1330,8 @@
       const id = d.approval_id || "—";
       const st = d.status || "updated";
       item = {
-        ts: now, kind: "审批", type: id, ref: (d.task_id || "—") + " / " + id,
-        from: "审批门槛", to: "任务编排", status: (d.tool_name || "approval") + " · " + st,
+        ts: now, kind: "审批", title: "审批 · " + (d.tool_name || "工具") + " " + humanStatus(st), type: "", ref: "",
+        from: "任务", to: "审批", status: humanStatus(st),
         tone: st === "approved" ? "ok" : st === "rejected" ? "danger" : "warn",
         link: { view: "todo", param: "approval:" + id }, taskId: d.task_id || "",
         nodes: ["approval", "orchestration"]
@@ -1263,8 +1340,8 @@
       item = auditToFeed(Object.assign({ timestamp_ms: now }, d), "ws");
     } else if (topic === "situation") {
       item = {
-        ts: now, kind: "态势", type: "situation." + (d.revision || "update"), ref: "revision " + (d.revision || "—"),
-        from: "事件 / 漏斗", to: "态势与记忆", status: "态势已更新", tone: "violet",
+        ts: now, kind: "态势", title: "态势更新", type: "", ref: "",
+        from: "事件", to: "态势", status: "", tone: "violet",
         link: { view: "module", param: "situation-memory" }, nodes: ["events-funnel", "situation-memory"]
       };
     }
@@ -1277,10 +1354,11 @@
     if (taskId) link = { view: "timeline", param: taskId };
     else if (p.approval_id) link = { view: "todo", param: "approval:" + p.approval_id };
     else if (type.startsWith("approval")) link = { view: "todo", param: "" };
+    const label = type === "task.progress" ? "任务进度" : type === "task.terminal" ? "任务结束" : type === "approval.request" ? "待审批" : type === "approval.decided" ? "审批决定" : "通知";
     pushFeed({
       ts: Date.now(), kind: type.startsWith("approval") ? "审批" : (type.startsWith("task") ? "任务" : "通知"),
-      type, ref: p.task_id || p.approval_id || p.notice_id || "—",
-      from: "北向会话", to: "控制台订阅", status: (p.title || p.status || type), tone: "info",
+      title: label, type: "", ref: "",
+      from: "北向", to: "控制台", status: (p.title || p.status || ""), tone: "info",
       link, taskId: p.task_id || "", nodes: ["storage-runtime", "orchestration"]
     });
   }
@@ -1579,26 +1657,20 @@
     const items = feedItems();
 
     const live = e("span", { class: "map-live" + (state.wsConnected ? (silent ? " silent" : "") : " off") },
-      e("i", null), state.wsConnected ? (silent ? "WSS 实时事件流 · 静默" : "WSS 实时事件流") : "WSS 重连中 · 轮询快照");
+      e("i", null), state.wsConnected ? (silent ? "WSS 实时事件流 · 静默" : "WSS 实时事件流") : "WSS 重连中");
     const hud = e("div", { class: "map-hud" },
       e("div", { class: "map-hud-left" },
         e("span", { class: "map-kicker" }, "L1 · 总图大屏"),
-        e("span", { class: "map-title" }, "运行时事件流 · 从哪到哪"),
+        e("span", { class: "map-title" }, "运行时事件流"),
         live,
-        state.wsConnected && silent ? chip("实时流静默中，最近事件 ↓", "warn", "sm") : null,
-        !loaded ? chip("快照加载中…", "outline", "sm") : null,
-        e("span", { class: "chip sm outline", id: "map-ws-count" }, "WSS 推送 " + state.wsPushCount + " 条")
+        state.wsConnected && silent ? e("span", { class: "map-silent-chip" }, "实时流静默中，最近事件 ↓") : null,
+        !loaded ? e("span", { class: "map-silent-chip" }, "加载中…") : null,
+        e("span", { class: "map-push-count", id: "map-ws-count" }, "推送 " + state.wsPushCount)
       ),
       e("div", { class: "map-hud-right" },
-        e("span", { class: "map-hpill" }, e("i", null), "模式 " + (pipeline.transport_mode || "—")),
-        e("span", { class: "map-hpill" }, e("i", null), "信用 " + (pipeline.credit !== undefined ? pipeline.credit : "—") + " · backlog " + (pipeline.backlog !== undefined ? pipeline.backlog : "—")),
-        state.estop.length
-          ? e("span", { class: "map-hpill danger" }, e("i", null), "急停生效 " + state.estop.length)
-          : e("span", { class: "map-hpill" }, e("i", null), "无急停"),
-        state.takeovers.length
-          ? e("span", { class: "map-hpill warn" }, e("i", null), "接管 " + state.takeovers.length)
-          : null,
-        routeButton("存储与注册表 →", "module", "storage-runtime", { sm: true })
+        state.estop.length ? e("span", { class: "map-hpill danger" }, "急停生效 " + state.estop.length) : null,
+        state.takeovers.length ? e("span", { class: "map-hpill warn" }, "接管 " + state.takeovers.length) : null,
+        e("span", { class: "map-hpill" }, (pipeline.transport_mode || "runtime") + " · 信用 " + (pipeline.credit !== undefined ? pipeline.credit : "—"))
       )
     );
 
@@ -1608,24 +1680,22 @@
         e("span", { class: "flow-dot" }), e("span", { class: "flow-dot d2" }),
         e("span", { class: "flow-dot d3" }), e("span", { class: "flow-dot d4" })
       ),
-      e("span", { class: "flowbar-label" }, "事件 → 触点 → 漏斗 → 任务 → 审批 → 命令 → 回执 → 对账 → 审计" + (silent ? " · 静默快照" : ""))
+      e("span", { class: "flowbar-label" }, "事件 → 触点 → 漏斗 → 任务 → 审批 → 命令 → 回执 → 对账 → 审计")
     );
     const silentBanner = e("div", { class: "map-silent" + (silent ? "" : " hidden") },
-      chip(silent ? "实时流静默中" : "WSS 实时推送中", silent ? "warn" : "ok", "sm"),
-      e("span", null, silent
-        ? "当前无新 WSS 事件；以下保留态势快照、触点连接、漏斗状态与最近事件/审计回放（最近事件 " + (latestEventTs ? fmtClock(latestEventTs) : "—") + "）↓"
-        : "WSS 推送实时更新中；最近事件与审计回放持续保留 ↓")
+      e("span", { class: "map-silent-tag" }, "实时流静默中"),
+      e("span", null, "最近事件 " + (latestEventTs ? fmtWhen(latestEventTs) : "—") + " · 以下为静默快照与回放")
     );
-    const snapCard = (title, value, sub, right) => e("div", { class: "snap-card" },
-      e("div", { class: "snap-top" }, e("span", { class: "snap-k" }, title), right || null),
-      e("div", { class: "snap-v" }, value),
-      e("div", { class: "snap-s" }, sub)
+    const snapCard = (title, value, sub, onClick) => e("button", { type: "button", class: "snap-card", onClick },
+      e("span", { class: "snap-k" }, title),
+      e("span", { class: "snap-v" }, value),
+      e("span", { class: "snap-s" }, sub)
     );
     const snapshotStrip = e("div", { class: "map-snapshot", id: "map-snapshot" },
-      snapCard("态势快照", loaded ? "系统 " + sysCount + " / 实体 " + entCount : "加载中…", loaded ? "健康 " + healthyCount + "/" + sysCount + " · 异常 " + anomCount + " · 陈旧 " + staleCount + " · 裁剪 " + trimmedCount + " · rev " + (sit.revision !== undefined ? sit.revision : "—") : "读取 /hub/v1/situation", routeButton("态势 →", "module", "situation-memory", { sm: true })),
-      snapCard("触点连接", loaded ? "在线 " + tpConnectedCount + " / " + tpViews.length : "加载中…", loaded ? "active " + tpActiveCount + " · lag " + (maxLag !== null ? maxLag + "ms" : "—") + " · 信用 " + (pipeline.credit !== undefined ? pipeline.credit : "—") + " · backlog " + backlog : "读取 /hub/v1/registry", tpViews.length ? routeButton("触点 →", "touchpoint", tpViews[0].id, { sm: true }) : null),
-      snapCard("漏斗状态", loaded ? "seq " + latestSeq : "加载中…", loaded ? "L1 " + (funnel.l1_passed || 0) + "/" + (funnel.l1_entered || 0) + " · 触发 " + (funnel.triggered || 0) + " · 阻断 " + blockCount + " · 丢弃 " + dropCount : "读取 /hub/v1/pipeline", routeButton("漏斗 →", "module", "events-funnel", { sm: true })),
-      snapCard("最近事件回放", loaded ? (latestEvent ? fmtClock(latestEventTs) + " · " + (latestEvent.event_type || "event") : "暂无历史事件") : "加载中…", loaded ? "审计 " + (latestAudit ? fmtClock(latestAuditTs) + " · " + latestAudit.event_type + "/" + (latestAudit.decision || "—") : "—") + " · 回放 " + items.length + " 条" : "读取 /hub/v1/events 与 /hub/v1/audit", e("button", { type: "button", class: "btn sm ghost", id: "map-jump-feed", onClick: () => { const t = $("map-feed-table"); if (t) t.scrollIntoView({ behavior: "smooth", block: "start" }); } }, "最近事件 ↓"))
+      snapCard("态势快照", loaded ? String(sysCount) + " 系统 · " + entCount + " 实体" : "加载中…", loaded ? "健康 " + healthyCount + "/" + sysCount + " · 异常 " + anomCount + " · 裁剪 " + trimmedCount : "", () => go("module", "situation-memory")),
+      snapCard("触点连接", loaded ? tpConnectedCount + "/" + tpViews.length + " 在线" : "加载中…", loaded ? "lag " + (maxLag !== null ? maxLag + "ms" : "—") + " · 信用 " + (pipeline.credit !== undefined ? pipeline.credit : "—") : "", () => { if (tpViews.length) go("touchpoint", tpViews[0].id); }),
+      snapCard("漏斗状态", loaded ? latestSeq + " seq" : "加载中…", loaded ? "L1 " + (funnel.l1_passed || 0) + "/" + (funnel.l1_entered || 0) + " · 触发 " + (funnel.triggered || 0) + " · 丢弃 " + dropCount : "", () => go("module", "events-funnel")),
+      snapCard("最近事件回放", loaded ? (latestEventTs ? fmtWhen(latestEventTs) : "暂无事件") : "加载中…", loaded ? (latestEvent ? eventHuman(latestEvent) : "暂无事件") + " · 回放 " + items.length + " 条 · 最近事件 ↓" : "", () => { const t = $("map-feed-table"); if (t) t.scrollIntoView({ behavior: "smooth", block: "start" }); })
     );
 
     const sourceMap = {};
@@ -1638,13 +1708,12 @@
     if (!Object.keys(sourceMap).length) sourceMap["northbound"] = { source: "northbound", tpId: tpViews.length ? tpViews[0].id : "" };
     const sysNodes = Object.values(sourceMap).map((item) => e("button", {
       type: "button", class: "map-node sys", dataset: { mapNode: "sys:" + item.source, route: item.tpId ? "touchpoint" : "module", param: item.tpId || "events-funnel" },
-      title: "系统边界事件源 " + item.source
+      title: "事件源 " + item.source
     },
-      e("div", { class: "mn-k" }, "SYSTEM · " + item.source, e("span", { class: "map-chip ok" }, item.tpId ? "已接入" : "northbound")),
-      e("div", { class: "mn-title" }, item.source === "northbound" ? "北向意图接入" : "系统事件源"),
+      e("div", { class: "mn-k" }, "事件源", e("span", { class: "map-chip ok" }, "在线")),
+      e("div", { class: "mn-title" }, item.source),
       e("div", { class: "mn-val" }, latestSeq, e("small", null, "seq")),
-      e("div", { class: "mn-line" }, "触点 ", e("b", null, item.tpId || "—")),
-      e("div", { class: "mn-line" }, "最近推送 ", e("b", null, fmtClock(state.wsLastPushAt)))
+      e("div", { class: "mn-line" }, item.tpId || "northbound")
     ));
 
     const tpNodes = tpViews.length ? tpViews.map((v) => {
@@ -1656,88 +1725,67 @@
       const skills = reg.skills || [];
       return e("button", {
         type: "button", class: "map-node tp", dataset: { mapNode: "tp:" + v.id, route: "touchpoint", param: v.id },
-        title: "触点 " + v.id + " · 进入单触点详情"
+        title: "触点 " + v.id
       },
-        e("div", { class: "mn-k" }, "TOUCHPOINT · 触点", e("span", { class: "map-chip " + (st === "active" ? "ok" : st === "rejected" ? "danger" : "warn") }, st)),
+        e("div", { class: "mn-k" }, "触点", e("span", { class: "map-chip " + (tpConnected(v) ? "ok" : "warn") }, humanStatus(st))),
         e("div", { class: "mn-title" }, v.id),
-        e("div", { class: "mn-val" }, tools.length || access.tools_count || 0, e("small", null, "tools")),
-        e("div", { class: "mn-line" }, "skills ", e("b", null, skills.length || access.skills_count || 0), " · 事件源 ", e("b", null, (reg.event_sources || []).length)),
-        e("div", { class: "mn-line" }, "lag ", e("b", null, (conn.lag_ms !== undefined ? conn.lag_ms + "ms" : "—")), " · credit ", e("b", null, conn.credits_remaining !== undefined ? conn.credits_remaining : "—")),
-        e("div", { class: "mn-chips" },
-          e("span", { class: "map-chip " + (tpConnected(v) ? "ok" : "warn") }, tpConnected(v) ? "connected" : "offline"),
-          e("span", { class: "map-chip info" }, "manifest " + shortHash(reg.manifest_version || access.manifest_version || "—")),
-          access.whitelisted ? e("span", { class: "map-chip ok" }, "白名单") : null,
-          access.last_reject_reason ? e("span", { class: "map-chip danger" }, "曾拒绝") : null
-        )
+        e("div", { class: "mn-val" }, tools.length || access.tools_count || 0, e("small", null, "工具")),
+        e("div", { class: "mn-line" }, (skills.length || access.skills_count || 0) + " skill · " + (reg.event_sources || []).length + " 事件源"),
+        e("div", { class: "mn-line" }, "lag " + (conn.lag_ms !== undefined ? conn.lag_ms + "ms" : "—") + " · 信用 " + (conn.credits_remaining !== undefined ? conn.credits_remaining : "—"))
       );
-    }) : [e("div", { class: "card" }, emptyBox("暂无已注册触点，等待触点接入"))];
+    }) : [e("div", { class: "card" }, emptyBox("等待触点接入"))];
 
     const chainDefs = [
-      { id: "events-funnel", k: "01 · 事件", title: "事件与漏斗", val: latestSeq, unit: "seq", l1: "L1 " + (funnel.l1_passed || 0) + "/" + (funnel.l1_entered || 0), l2: "积压 " + (pipeline.consumer_backlog || 0) + " · 消费 " + consumerCount },
-      { id: "orchestration", k: "02 · 编排", title: "任务与编排", val: nonTerminal.length, unit: "在途", l1: "待审批 " + pendingApprovals.length, l2: "预算暂停 " + waitingBudget.length },
-      { id: "approval", k: "03 · 审批", title: "审批", val: pendingApprovals.length, unit: "待批", l1: "已批准 " + approvedApprovals.length, l2: "双人门槛须互异非请求人" },
-      { id: "command-receipt", k: "04 · 命令回执", title: "命令与回执", val: verifiedReceipts.length + "/" + receipts.length, unit: "验签", l1: "失败 " + failedReceipts.length + " · 幂等 " + receipts.filter((r) => r.idempotency_hit).length, l2: "PEP 复核 + 摘要绑定" },
-      { id: "reconcile-unknown", k: "05 · 对账", title: "对账 unknown", val: unknownPending, unit: "待处置", l1: "对账/接管 " + reconciling.length + (state.takeovers.length ? " · 接管 " + state.takeovers.length : ""), l2: "已处置 " + unknownResolved + " · 接管冻结对账" }
+      { id: "events-funnel", k: "事件", title: "事件漏斗", val: latestSeq, unit: "seq", line: "L1 " + (funnel.l1_passed || 0) + "/" + (funnel.l1_entered || 0) + " · 积压 " + (pipeline.consumer_backlog || 0) },
+      { id: "orchestration", k: "编排", title: "任务编排", val: nonTerminal.length, unit: "在途", line: "待审批 " + pendingApprovals.length + " · 预算暂停 " + waitingBudget.length },
+      { id: "approval", k: "审批", title: "审批", val: pendingApprovals.length, unit: "待批", line: "已批准 " + approvedApprovals.length },
+      { id: "command-receipt", k: "回执", title: "命令回执", val: verifiedReceipts.length + "/" + receipts.length, unit: "验签", line: "失败 " + failedReceipts.length + " · 幂等 " + receipts.filter((r) => r.idempotency_hit).length },
+      { id: "reconcile-unknown", k: "对账", title: "对账", val: unknownPending, unit: "待处置", line: "对账/接管 " + reconciling.length + " · 已处置 " + unknownResolved }
     ];
     const chainNodes = chainDefs.map((c) => e("button", {
-      type: "button", class: "map-node chain", dataset: { mapNode: c.id, route: "module", param: c.id }, title: c.title + " · 打开模块"
+      type: "button", class: "map-node chain", dataset: { mapNode: c.id, route: "module", param: c.id }, title: c.title
     },
       e("div", { class: "mn-k" }, c.k),
-      e("div", { class: "mn-title" }, c.title),
       e("div", { class: "mn-val" }, c.val, e("small", null, c.unit)),
-      e("div", { class: "mn-line" }, c.l1),
-      e("div", { class: "mn-line" }, c.l2)
+      e("div", { class: "mn-title" }, c.title),
+      e("div", { class: "mn-line" }, c.line)
     ));
 
     const supportNodes = [
-      e("button", { type: "button", class: "map-node sat", dataset: { mapNode: "situation-memory", route: "module", param: "situation-memory" }, title: "态势与记忆 · 打开模块" },
-        e("div", { class: "mn-k" }, "SITUATION · 态势", e("span", { class: "map-chip ok" }, "rev " + (sitDetail.revision || "—"))),
-        e("div", { class: "mn-title" }, "态势与记忆"),
-        e("div", { class: "mn-line" }, "系统 ", e("b", null, (sitDetail.systems || []).length), " · 实体 ", e("b", null, (sitDetail.entities || []).length), " · 异常 ", e("b", null, (sitDetail.anomalies || []).length)),
-        e("div", { class: "mn-line" }, "裁剪 ", e("b", null, sitDetail.trimmed_count || 0), " · 记忆 ", e("b", null, state.memories.length))
+      e("button", { type: "button", class: "map-node sat", dataset: { mapNode: "situation-memory", route: "module", param: "situation-memory" }, title: "态势" },
+        e("div", { class: "mn-k" }, "态势", e("span", { class: "map-chip ok" }, "rev " + (sitDetail.revision || "—"))),
+        e("div", { class: "mn-val" }, (sitDetail.systems || []).length, e("small", null, "系统")),
+        e("div", { class: "mn-line" }, "实体 " + (sitDetail.entities || []).length + " · 异常 " + (sitDetail.anomalies || []).length)
       ),
-      e("button", { type: "button", class: "map-node sat", dataset: { mapNode: "storage-runtime", route: "module", param: "storage-runtime" }, title: "存储与注册表 · 打开模块" },
-        e("div", { class: "mn-k" }, "STORAGE · 存储", e("span", { class: "map-chip ok" }, pipeline.cold_start ? "cold" : "ready")),
-        e("div", { class: "mn-title" }, "存储与注册表"),
-        e("div", { class: "mn-line" }, "连接 ", e("b", null, connections.length), " · 信用 ", e("b", null, pipeline.credit !== undefined ? pipeline.credit : "—")),
-        e("div", { class: "mn-line" }, "拒绝 ", e("b", null, (stats.register_rejected || 0) + (stats.hello_rejected || 0)), " · 吊销 ", e("b", null, pipeline.revoked_certs || 0))
+      e("button", { type: "button", class: "map-node sat", dataset: { mapNode: "storage-runtime", route: "module", param: "storage-runtime" }, title: "存储与注册表" },
+        e("div", { class: "mn-k" }, "存储", e("span", { class: "map-chip ok" }, pipeline.cold_start ? "冷启动" : "就绪")),
+        e("div", { class: "mn-val" }, connections.length, e("small", null, "连接")),
+        e("div", { class: "mn-line" }, "信用 " + (pipeline.credit !== undefined ? pipeline.credit : "—") + " · 吊销 " + (pipeline.revoked_certs || 0))
       ),
-      e("button", { type: "button", class: "map-node sat", dataset: { mapNode: "audit-evidence", route: "module", param: "audit-evidence" }, title: "审计与证据 · 打开模块" },
-        e("div", { class: "mn-k" }, "AUDIT · 审计", e("span", { class: "map-chip " + (chain.valid === false ? "danger" : "ok") }, chain.valid === false ? "invalid" : "valid")),
-        e("div", { class: "mn-title" }, "审计与证据"),
-        e("div", { class: "mn-line" }, "哈希链 ", e("b", null, (chain.count || auditRecs.length) + " 条 · broken " + (chain.broken_seq || 0))),
-        e("div", { class: "mn-line" }, "回执 ", e("b", null, receipts.length), " · unknown 待处置 ", e("b", null, unknownPending))
+      e("button", { type: "button", class: "map-node sat", dataset: { mapNode: "audit-evidence", route: "module", param: "audit-evidence" }, title: "审计与证据" },
+        e("div", { class: "mn-k" }, "审计", e("span", { class: "map-chip " + (chain.valid === false ? "danger" : "ok") }, chain.valid === false ? "异常" : "正常")),
+        e("div", { class: "mn-val" }, chain.count || auditRecs.length, e("small", null, "条")),
+        e("div", { class: "mn-line" }, "回执 " + receipts.length + " · unknown " + unknownPending)
       )
     ];
 
     const core = e("div", { class: "map-core" },
       e("div", { class: "map-core-head" },
-        e("div", { class: "map-core-title" }, "星核 CORE", e("small", null, "hub.v1 · " + (pipeline.transport_mode || "runtime") + " · " + (pipeline.identity_provider || "idp"))),
-        e("div", { class: "row wrap" },
-          chip("在途 " + nonTerminal.length, "info", "sm"),
-          chip("待审批 " + pendingApprovals.length, "warn", "sm"),
-          chip("对账中 " + reconciling.length, "violet", "sm")
-        )
+        e("div", { class: "map-core-title" }, "星核 CORE", e("small", null, "hub.v1 · " + (pipeline.transport_mode || "runtime")))
       ),
       e("div", { class: "map-chain" }, chainNodes),
       e("div", { class: "map-support" }, supportNodes)
     );
 
     const mapGrid = e("div", { class: "map-grid" },
-      e("div", { class: "map-col" }, e("div", { class: "map-col-title" }, "系统边界 · 事件源"), ...sysNodes),
-      e("div", { class: "map-col" }, e("div", { class: "map-col-title" }, "触点 · L2 单点详情入口"), ...tpNodes),
+      e("div", { class: "map-col" }, e("div", { class: "map-col-title" }, "系统边界"), ...sysNodes),
+      e("div", { class: "map-col" }, e("div", { class: "map-col-title" }, "触点"), ...tpNodes),
       core
     );
 
     const feedRows = items.length ? items.map((it) => {
-      const linkBtn = actionButton("打开 →", "open-feed", {
-        view: it.link && it.link.view ? it.link.view : "map",
-        param: it.link && it.link.param ? it.link.param : "",
-        auditId: it.link && it.link.auditId ? it.link.auditId : "",
-        auditFocus: it.link && it.link.auditId ? it.link.auditId : ""
-      }, { sm: true, cls: "ghost" });
       const srcKind = it.source === "ws" ? "ws" : (it.source === "event" ? "event" : "hist");
-      const srcLabel = it.source === "ws" ? "WSS 实时" : (it.source === "event" ? "事件回放" : "审计回放");
+      const srcLabel = it.source === "ws" ? "实时" : (it.source === "event" ? "事件回放" : "审计回放");
       return e("tr", {
         class: "clickable", dataset: { feedRow: it.id, feedSource: srcKind },
         onClick: () => {
@@ -1746,30 +1794,26 @@
           go(link.view || "map", link.param || "");
         }
       },
-        e("td", { class: "mono tiny" }, fmtClock(it.ts)),
-        e("td", null, e("div", { class: "row wrap" },
+        e("td", { class: "mono tiny" }, fmtWhen(it.ts)),
+        e("td", null, e("div", { class: "feed-event" },
           e("span", { class: "feed-src" + (srcKind === "ws" ? "" : srcKind === "event" ? " event" : " hist") }, srcLabel),
-          chip(it.kind, it.tone || "", "sm")
+          e("span", { class: "feed-title" }, it.title || it.status || "事件")
         )),
-        e("td", { class: "mono tiny break" }, it.ref || "—"),
         e("td", null, e("div", { class: "map-route-cell" }, e("span", { class: "from" }, it.from || "—"), e("span", { class: "arrow" }, "→"), e("span", { class: "to" }, it.to || "—"))),
-        e("td", null, e("div", { class: "row wrap" }, chip(it.status || "—", it.tone || "", "sm"), e("span", { class: "mono tiny muted" }, it.type || ""))),
-        e("td", null, linkBtn)
+        e("td", null, e("span", { class: "feed-result" }, it.status || "—"))
       );
-    }) : [e("tr", null, e("td", { colspan: 6 }, e("div", { class: "empty" }, silent ? "实时流静默中 · 暂无事件/审计回放；静默快照已展示态势、触点与漏斗状态" : "暂无事件流记录；WSS 推送到达后将实时显示“从哪到哪”")))];
+    }) : [e("tr", null, e("td", { colspan: 4 }, e("div", { class: "empty" }, silent ? "实时流静默中，暂无事件回放" : "暂无事件")))];
 
     const feedCard = e("div", { class: "card map-feed", id: "map-feed-card" },
       e("div", { class: "map-feed-head" },
-        e("div", { class: "card-title" }, "最近事件 · 从哪到哪", e("span", { class: "card-sub" }, silent ? "实时流静默中 · 以下为最近事件与审计回放（最近事件 " + (latestEventTs ? fmtClock(latestEventTs) : "—") + "）· 点击行跳转" : "实时 WSS 推送优先，历史由事件日志与审计回放补足 · 点击行跳转")),
+        e("div", { class: "card-title" }, "最近事件", e("span", { class: "card-sub" }, silent ? "静默中 · 来自事件与审计回放（" + (latestEventTs ? fmtWhen(latestEventTs) : "—") + "）" : "实时推送 + 回放")),
         e("div", { class: "row wrap" },
-          silent ? chip("实时流静默中", "warn", "sm") : chip("WSS 实时", "ok", "sm"),
-          chip("事件", "info", "sm"), chip("审批", "warn", "sm"), chip("命令/回执", "accent", "sm"), chip("对账/接管", "violet", "sm"),
-          e("span", { class: "tiny muted" }, "live " + meaningfulLive.length + " / " + items.length)
+          silent ? e("span", { class: "feed-state" }, "实时流静默中") : e("span", { class: "feed-state live" }, "WSS 实时")
         )
       ),
-      e("div", { class: "table-wrap" },
+      e("div", { class: "table-wrap feed-table-wrap" },
         e("table", { class: "table compact", id: "map-feed-table" },
-          e("thead", null, e("tr", null, ["时间", "类型 / 来源", "对象 ref", "从 → 到", "状态", "入口"].map((h) => e("th", null, h)))),
+          e("thead", null, e("tr", null, ["时间", "事件", "流向", "结果"].map((h) => e("th", null, h)))),
           e("tbody", { id: "map-feed-body" }, feedRows)
         )
       )
@@ -1788,37 +1832,31 @@
       state.route.param = selectedKey;
     }
     if (!items.length) {
-      return e("div", null,
-        viewHead("待我处理 · 决策简报", "以任务为基本单位 · 六问决策简报 · 待审批 / unknown 处置 / 接管 / 预算暂停", [chip("待处理 0", "ok")]),
-        card("当前没有待处理事项", null, e("div", { class: "empty" }, "待审批、unknown 待处置或活动接管出现后会自动进入本队列。"))
+      return e("div", { class: "empty-page" },
+        e("div", { class: "empty-title" }, "没有待处理事项"),
+        e("div", { class: "empty-sub" }, "新的审批、unknown 或接管会出现在这里。"),
+        e("div", { class: "row wrap mt10" },
+          routeButton("查看任务时间线", "timeline", "", { sm: true }),
+          routeButton("返回总图大屏", "map", "", { sm: true })
+        )
       );
     }
+    const typeLabel = { approval: "待审批", unknown: "unknown", takeover: "接管", budget: "预算暂停" };
     const queueButtons = items.map((it) => e("button", {
       type: "button", class: "queue-item" + (it.key === selectedKey ? " active" : ""),
       dataset: { route: "todo", param: it.key }
     },
-      e("div", { class: "q-top" }, e("span", { class: "q-title" }, it.title), chip(it.meta && typeof it.meta === "string" ? it.meta : it.type, it.tone, "sm")),
+      e("div", { class: "q-top" }, e("span", { class: "q-title" }, it.title), chip(it.meta && typeof it.meta === "string" ? it.meta : (typeLabel[it.type] || it.type), it.tone, "sm")),
       e("div", { class: "q-sub" }, it.sub || "—"),
-      e("div", { class: "q-meta" }, e("span", null, it.taskId || "—"), typeof it.meta === "object" && it.meta ? it.meta : e("span", null, it.type))
+      e("div", { class: "q-meta" }, typeof it.meta === "object" && it.meta ? it.meta : null)
     ));
     const queuePanel = e("div", { class: "queue-panel" },
       e("div", { class: "card queue-card" },
-        e("div", { class: "queue-head" },
-          e("div", { class: "queue-title" }, "待我处理", chip(String(items.length), "neutral", "sm")),
-          e("span", { class: "tiny muted" }, "以任务为单元")
-        ),
+        e("div", { class: "queue-head" }, e("div", { class: "queue-title" }, "待处理", chip(String(items.length), "neutral", "sm"))),
         ...queueButtons
-      ),
-      e("div", { class: "queue-legend" },
-        e("div", { class: "legend-title" }, "决策简报 · 六问"),
-        ["这个任务是什么", "为什么需要我", "要我做什么", "影响范围与是否不可逆", "依据与证据", "不处理会怎样"].map((t, i) => e("div", { class: "legend-item" }, e("span", { class: "legend-num" }, "0" + (i + 1)), e("span", null, t)))
       )
     );
-    const brief = renderBrief(selected);
-    return e("div", null,
-      viewHead("待我处理 · 决策简报", "以任务为基本单位 · 队列中的每一项都可核对依据、影响与不处理的后果", [chip("待处理 " + items.length, items.length ? "warn" : "ok")]),
-      e("div", { class: "todo-layout" }, queuePanel, brief)
-    );
+    return e("div", { class: "todo-layout" }, queuePanel, renderBrief(selected));
   }
 
   function renderBrief(item) {
@@ -1827,166 +1865,92 @@
     const approval = item.approval || null;
     const unknown = item.record || null;
     const takeover = item.takeover || null;
-    const typeChips = {
-      approval: chip("审批决策", approval && approval.trimmed ? "violet" : "warn"),
-      unknown: chip("unknown 接管 + 处置", "danger"),
-      takeover: chip("手动接管", "violet"),
-      budget: chip("预算暂停", "warn")
-    };
+    const reveal = approval ? validReveal(approval.approval_id) : null;
+    const sub = isApproval && approval
+      ? [
+        approval.requester ? "请求人 " + approval.requester : "",
+        approval.side_effect ? humanStatus(approval.side_effect) : "",
+        approval.sensitivity ? "敏感度 " + approval.sensitivity : ""
+      ].filter(Boolean).join(" · ")
+      : (item.sub || "");
     const head = e("div", { class: "brief-head" },
       e("div", null,
         e("div", { class: "brief-title" }, item.title),
-        e("div", { class: "brief-sub" }, (item.taskId || "—") + " · " + (item.sub || ""))
+        e("div", { class: "brief-sub" }, sub)
       ),
       e("div", { class: "row wrap" },
-        typeChips[item.type] || chip(item.type, ""),
-        item.taskId ? routeButton("任务时间线 →", "timeline", item.taskId, { sm: true }) : null,
-        e("button", { type: "button", class: "btn sm", dataset: { action: "open-task-audit", taskId: item.taskId || "" } }, "审计证据")
+        item.taskId ? routeButton("时间线", "timeline", item.taskId, { sm: true }) : null,
+        e("button", { type: "button", class: "btn sm ghost", dataset: { action: "open-task-audit", taskId: item.taskId || "" } }, "审计证据")
       )
     );
 
-    const taskCard = e("div", { class: "card" },
-      e("div", { class: "q-label" }, "01 · 这个任务是什么"),
-      task ? e("div", { class: "kv-grid" },
-        kv("task_id", task.task_id, true),
-        kv("状态", task.status),
-        kv("意图", task.intent_summary || "—"),
-        kv("请求人 / 部门", (task.requester || "—") + " / " + (task.dept_id || "—")),
-        kv("来源 / 触发", (task.source || "—") + " / " + (task.trigger_id || "—")),
-        kv("skill / 敏感度", (task.skill_ref || "—") + " / " + (task.max_sensitivity || "—")),
-        kv("步骤数 / 回执数", (task.steps || []).length + " / " + ((task.receipt_ids || []).length))
-      ) : e("div", { class: "note" }, "未找到任务快照（可能已不可见或被裁剪）。"),
-      task && Array.isArray(task.steps) && task.steps.length ? e("div", { class: "mt8" },
-        simpleTable(["step", "tool", "status", "side_effect", "reason"], task.steps.map((st) => [
-          e("span", { class: "mono tiny" }, st.step_id || "—"),
-          e("span", { class: "mono tiny" }, st.tool_name || "—"),
-          statusBadge(st.status),
-          st.side_effect ? sideEffectBadge(st.side_effect) : "—",
-          e("span", { class: "tiny break" }, st.reason || st.outcome || "—")
-        ]), "无可展示步骤", { compact: true })
-      ) : null
-    );
-
-    const me = state.identity || {};
-    const whyLines = [];
-    if (isApproval) {
-      whyLines.push("你的身份：" + (me.subject || "—") + " · 角色 " + (roles().join(" / ") || "无") + " · 敏感度上限 " + (me.max_sensitivity || "S0"));
-      whyLines.push("审批门槛：requires " + (approval.required_approvals || 1) + " 人，已批准 " + ((approval.approvers || []).length) + " 人；请求人 " + (approval.requester || "—") + " 不可自审。");
-      if (approval.trimmed) whyLines.push("敏感度 " + (approval.sensitivity || "—") + " 超出当前上限：摘要、参数、影响已裁剪；须先经审计 break-glass 揭示。");
-      if (canApprover()) whyLines.push("你具备 approver 资格；最终资格与双人规则由服务端校验。");
-      else if (!readOnly()) whyLines.push("当前身份无 approver 资格：可查看，但服务端会拒绝审批决定（403）。");
-    } else if (item.type === "unknown") {
-      whyLines.push("unknown 记录处于待人工处置状态：自动执行已停止，需 ops 给出 executed / not_executed 结论。");
-      whyLines.push("终态 unknown 任务不允许单独接管；本控制台提供合并操作：接管 → 处置 unknown → 交还，逐步写审计。");
-      whyLines.push("需要同时具备 ops 与 takeover 角色（如 oncall）。");
-    } else if (item.type === "takeover") {
-      whyLines.push("手动接管生效中：自动执行与主动触发暂停，星核只提供信息、建议与操作单。");
-      whyLines.push("需要 takeover 角色交还控制权；交还写 takeover 审计并恢复工作流。");
-    } else if (item.type === "budget") {
-      whyLines.push("任务预算超限进入 waiting_budget；本页只读展示，延期/终止由预算审批或运维流程处理。");
-    }
-    if (readOnly()) whyLines.push("当前身份为 auditor 只读角色：本页无任何写操作入口。");
-    const whyCard = e("div", { class: "card" },
-      e("div", { class: "q-label" }, "02 · 为什么需要我"),
-      e("div", { class: "stack" }, whyLines.map((l) => e("div", { class: "note" }, "· " + l)))
+    const steps = task && Array.isArray(task.steps) ? task.steps : [];
+    const taskCard = e("div", { class: "card brief-card" },
+      e("div", { class: "section-k" }, "任务"),
+      task ? e("div", { class: "stack-sm" },
+        e("div", { class: "brief-intent" }, task.intent_summary || "—"),
+        e("div", { class: "meta-line" }, [task.requester || "—", task.dept_id || "—", humanStatus(task.status), "敏感度 " + (task.max_sensitivity || "—")].join(" · ")),
+        steps.length ? e("div", { class: "step-list" }, steps.map((st) => e("div", { class: "step-row" },
+          e("span", { class: "mono tiny" }, st.tool_name || "工具"),
+          e("span", { class: "step-meta" }, [st.side_effect ? humanStatus(st.side_effect) : "", st.status ? humanStatus(st.status) : ""].filter(Boolean).join(" · "))
+        ))) : null
+      ) : e("div", { class: "note" }, "无任务快照")
     );
 
     const actionChildren = [];
     if (isApproval) actionChildren.push(renderApprovalActions(approval));
     if (item.type === "unknown") actionChildren.push(renderUnknownActions(unknown, false));
     if (takeover) {
-      actionChildren.push(e("div", { class: "stack" },
-        e("div", { class: "note" }, "接管范围 " + takeover.scope + " · 目标 " + takeover.target + " · 接管人 " + (takeover.actor || "—")),
-        readOnly() ? e("div", { class: "note" }, "auditor 只读视图不提供交还控制权入口。") :
-          actionButton("交还控制权", "release-takeover", { scope: takeover.scope, target: takeover.target }, { cls: "primary", disabled: !canTakeover(), title: !canTakeover() ? "需要 takeover 角色" : "", sm: true })
+      actionChildren.push(e("div", { class: "stack-sm" },
+        e("div", { class: "meta-line" }, "接管人 " + (takeover.actor || "—") + " · " + (takeover.reason || "手动接管")),
+        readOnly() ? e("div", { class: "note" }, "只读视图") :
+          actionButton("交还控制权", "release-takeover", { scope: takeover.scope, target: takeover.target }, { cls: "primary", disabled: !canTakeover(), sm: true })
       ));
     }
-    if (item.type === "budget") {
-      actionChildren.push(e("div", { class: "note" }, "预算暂停只读展示；如需延期，由具备权限的运维/审批流程处理。可前往时间线查看预算与步骤明细。"));
-    }
-    if (item.taskId && item.taskId !== "") {
-      actionChildren.push(renderTaskActionStrip(task, item));
-    }
-    const actionCard = e("div", { class: "card span2" },
-      e("div", { class: "q-label" }, "03 · 要我做什么"),
+    if (item.type === "budget") actionChildren.push(e("div", { class: "note" }, "预算暂停；等待延期或终止。"));
+    if (item.taskId && item.taskId !== "") actionChildren.push(renderTaskActionStrip(task, item));
+    const actionCard = e("div", { class: "card brief-card span2" },
+      e("div", { class: "section-k" }, "处理"),
       e("div", { class: "stack" }, actionChildren)
     );
 
-    const impactCard = e("div", { class: "card" },
-      e("div", { class: "q-label" }, "04 · 影响范围与是否不可逆"),
-      e("div", { class: "stack" },
+    const impactCard = e("div", { class: "card brief-card" },
+      e("div", { class: "section-k" }, "影响"),
+      e("div", { class: "stack-sm" },
         e("div", { class: "row wrap" },
           isApproval ? riskBadge(approval.risk, approval.side_effect) : null,
-          isApproval ? chip("回滚 " + (approval.rollback || "—"), "outline", "sm") : null,
-          task ? sideEffectBadge((task.steps || [])[0] && (task.steps || [])[0].side_effect) : null,
-          approval ? chip("敏感度 " + (approval.sensitivity || "—"), "info", "sm") : null
+          isApproval && approval.rollback && approval.rollback !== "none" ? chip("可回滚", "outline", "sm") : null,
+          approval ? chip("敏感度 " + (approval.sensitivity || "—"), "outline", "sm") : null
         ),
-        e("div", { class: "kv-grid" },
-          isApproval ? kv("tool_name", approval.tool_name || "—", true) : null,
-          isApproval ? kv("touchpoint", approval.touchpoint_id || "—", true) : null,
-          isApproval ? kv("required_approvals", String(approval.required_approvals || 1)) : null,
-          isApproval ? kv("已批准", (approval.approvers || []).join(", ") || "—") : null,
-          task ? kv("预期影响", approval && approval.trimmed ? "已裁剪（需 break-glass）" : ((task.steps || []).map((s) => s.expected_impact).filter(Boolean).join("；") || "—")) : null,
-          task ? kv("接管标记", task.taken_over ? "taken_over · " + (task.taken_over_by || "") : (task.takeover_active ? "takeover_active" : "—")) : null
-        ),
-        isApproval && approval.trimmed ? e("div", { class: "alert warn" }, "敏感审批：摘要 / 影响 / 参数摘要 / 幂等键已由服务端裁剪，未揭示前不显示。") : null
+        isApproval ? e("div", { class: "meta-line" }, "工具 " + (approval.tool_name || "—") + " · 已批 " + ((approval.approvers || []).length) + "/" + (approval.required_approvals || 1)) : null,
+        isApproval ? e("div", { class: "meta-line" }, "影响：" + (approval.trimmed && !reveal ? "已裁剪，揭示后可见" : (approval.impact || (steps.map((s) => s.expected_impact).filter(Boolean).join("；")) || "—"))) : null,
+        unknown ? e("div", { class: "meta-line" }, "工具 " + (unknown.tool_name || "—") + " · 触点 " + (unknown.touchpoint_id || "—") + " · " + humanStatus(unknown.status)) : null
       )
     );
 
-    const evidenceChildren = [];
+    const techRows = [
+      ["task", task && task.task_id],
+      ["approval", approval && approval.approval_id],
+      ["policy", approval && approval.policy_version],
+      ["manifest", task && !task.trimmed && task.manifest_id ? task.manifest_id + " · " + shortHash(task.manifest_hash) : ""],
+      ["receipts", task && (task.receipt_ids || []).join(", ")],
+      ["审计链", "valid=" + ((state.audit.chain || {}).valid === true ? "true" : "false") + " · count " + ((state.audit.chain || {}).count || (state.audit.records || []).length)]
+    ];
     if (isApproval) {
-      const reveal = validReveal(approval.approval_id);
-      evidenceChildren.push(e("div", { class: "evidence-list" },
-        e("div", { class: "evidence-row" }, e("span", { class: "ek" }, "approval_id"), e("span", { class: "ev mono" }, approval.approval_id)),
-        e("div", { class: "evidence-row" }, e("span", { class: "ek" }, "args_digest"), e("span", { class: "ev mono" }, reveal ? reveal.args_digest : (approval.trimmed ? "已裁剪 · 需 break-glass" : (approval.args_digest || "—")))),
-        e("div", { class: "evidence-row" }, e("span", { class: "ek" }, "idempotency_key"), e("span", { class: "ev mono" }, reveal ? reveal.idempotency_key : (approval.trimmed ? "已裁剪" : (approval.idempotency_key || "—")))),
-        e("div", { class: "evidence-row" }, e("span", { class: "ek" }, "策略版本"), e("span", { class: "ev mono" }, approval.policy_version || "—"))
-      ));
+      if (reveal) techRows.push(["args_digest", reveal.args_digest], ["idempotency", reveal.idempotency_key]);
+      else if (!approval.trimmed) techRows.push(["args_digest", approval.args_digest], ["idempotency", approval.idempotency_key]);
     }
-    if (task) {
-      evidenceChildren.push(e("div", { class: "evidence-list" },
-        e("div", { class: "evidence-row" }, e("span", { class: "ek" }, "manifest"), e("span", { class: "ev mono" }, task.manifest_id ? task.manifest_id + " · " + shortHash(task.manifest_hash) : (task.trimmed ? "已裁剪" : "—"))),
-        e("div", { class: "evidence-row" }, e("span", { class: "ek" }, "receipt_ids"), e("span", { class: "ev mono" }, (task.receipt_ids || []).join(", ") || "—")),
-        e("div", { class: "evidence-row" }, e("span", { class: "ek" }, "审计链"), e("span", { class: "ev mono" }, "valid=" + ((state.audit.chain || {}).valid === true ? "true" : "false") + " · count " + ((state.audit.chain || {}).count || (state.audit.records || []).length)))
-      ));
-      const taskAudits = auditForTask(task.task_id).slice(0, 4);
-      if (taskAudits.length) {
-        evidenceChildren.push(e("div", { class: "mt6" }, simpleTable(["seq", "event", "decision", "hash"], taskAudits.map((r) => [
-          e("span", { class: "mono tiny" }, "#" + (r.seq || "")),
-          e("span", { class: "mono tiny" }, r.event_type || ""),
-          e("span", { class: "mono tiny" }, r.decision || ""),
-          e("span", { class: "mono tiny" }, shortHash(r.record_hash))
-        ]), "暂无审计记录", { compact: true })));
-      }
-    }
-    if (!evidenceChildren.length) evidenceChildren.push(e("div", { class: "note" }, "暂无可用证据。"));
-    const evidenceCard = e("div", { class: "card" },
-      e("div", { class: "q-label" }, "05 · 依据与证据"),
-      e("div", { class: "stack" }, evidenceChildren)
-    );
-
-    const consequence = [];
-    if (isApproval) {
-      consequence.push("审批 TTL 到期后记录变为 expired，决策返回 409；任务以 approval_timeout 失败，不会自动重试写操作。");
-      consequence.push("不可逆写需要 2 名互异非请求人；需要继续时应新建任务并使用新幂等键。");
-    } else if (item.type === "unknown") {
-      consequence.push("不处置则任务停在 failed / manual_reconciliation_required，写操作副作用不确定，不会自动重试。");
-      consequence.push("处置结论（executed / not_executed）与接管、交还都会写审计；不同结论重复处置返回 409。");
-    } else if (item.type === "takeover") {
-      consequence.push("不交还则任务自动执行与主动触发持续暂停；在途对账被冻结，不会转入 unknown。");
-    } else if (item.type === "budget") {
-      consequence.push("不处理则任务持续 waiting_budget，直到延期批准或超时终止。");
-    } else {
-      consequence.push("未处理事项会持续保留在队列中；服务端按 TTL 与状态机处理超时。");
-    }
-    const consequenceCard = e("div", { class: "card" },
-      e("div", { class: "q-label" }, "06 · 不处理会怎样"),
-      e("div", { class: "stack" }, consequence.map((l) => e("div", { class: "note" }, "· " + l)))
-    );
+    if (unknown) techRows.push(["unknown", [unknown.task_id, unknown.run_id, unknown.step_id].filter(Boolean).join(" / ")], ["idempotency", unknown.idempotency_key], ["args_digest", unknown.args_digest]);
+    const techBox = idBox("技术标识", techRows);
 
     return e("div", { class: "stack" },
-      e("div", { class: "card" }, head),
-      e("div", { class: "brief-grid" }, taskCard, whyCard, actionCard, impactCard, evidenceCard, consequenceCard)
+      e("div", { class: "card brief-head-card" }, head),
+      e("div", { class: "brief-grid" },
+        taskCard,
+        impactCard,
+        actionCard,
+        techBox ? e("div", { class: "card brief-card span2 tech-card" }, techBox) : null
+      )
     );
   }
 
@@ -2013,25 +1977,25 @@
     const busy = Boolean(state.busy[id]);
     const wrap = e("div", { class: "approval-card stack", dataset: { approvalId: id, status: eff } });
     wrap.appendChild(e("div", { class: "row wrap" },
-      chip("审批进度 " + done + " / " + need + " · 已批准 " + done + "/" + need, done >= need ? "ok" : "warn", "sm"),
+      chip("已批 " + done + "/" + need, done >= need ? "ok" : "warn", "sm"),
       statusBadge(eff),
       a.trimmed && !reveal ? chip("摘要已裁剪", "violet", "sm") : null,
       a.expires_at_ms ? e("span", { class: "tiny muted" }, "剩余 ", countdown(a.expires_at_ms)) : null
     ));
     if (state.conflicts[id]) wrap.appendChild(e("div", { class: "alert error" }, state.conflicts[id]));
     if (eff !== "pending") {
-      wrap.appendChild(e("div", { class: "alert warn" }, "审批当前状态为 " + eff + "，不可再决定；" + (eff === "expired" ? "TTL 已过期（服务端返回 409）。" : "状态以服务端为准。")));
+      wrap.appendChild(e("div", { class: "alert warn" }, "审批" + humanStatus(eff) + "，不可再决定。"));
       return wrap;
     }
     if (a.trimmed && !reveal) {
-      wrap.appendChild(e("div", { class: "alert warn" }, "敏感度超出当前上限：摘要、影响、args_digest、幂等键已裁剪，未揭示前不提供批准/拒绝。"));
+      wrap.appendChild(e("div", { class: "alert warn" }, "敏感内容已裁剪，揭示后可审批。"));
       if (canApprover()) {
         const err = state.bgError[id];
         wrap.appendChild(e("div", { class: "form-row" },
           e("div", { class: "field" },
-            e("label", { class: "field-label-sm", for: "break-glass-reason" }, "break-glass 揭示原因（必填；单次、限时 60s、写审计）"),
+            e("label", { class: "field-label-sm", for: "break-glass-reason" }, "揭示原因（必填）"),
             e("input", {
-              id: "break-glass-reason", class: "input", type: "text", placeholder: "例：审批前核对参数与影响",
+              id: "break-glass-reason", class: "input", type: "text", placeholder: "填写揭示原因",
               value: state.bgReason[id] || "",
               onInput: (ev) => {
                 state.bgReason[id] = ev.target.value;
@@ -2041,14 +2005,14 @@
             })
           ),
           e("div", { class: "row" },
-            actionButton("经审计 break-glass 揭示", "break-glass", { approvalId: id }, { id: "break-glass-btn", cls: "primary", disabled: busy || !(state.bgReason[id] || "").trim(), title: "仅合资格审批人可揭示；每次揭示写审计并限时" })
+            actionButton("break-glass 揭示", "break-glass", { approvalId: id }, { id: "break-glass-btn", cls: "primary", disabled: busy || !(state.bgReason[id] || "").trim() })
           )
         ));
         if (err) wrap.appendChild(e("div", { class: "alert error" }, err));
       } else if (!readOnly()) {
-        wrap.appendChild(e("div", { class: "note" }, "仅具备 approver 资格的身份可发起 break-glass 揭示；揭示动作与原因写入审计。"));
+        wrap.appendChild(e("div", { class: "note" }, "仅审批人可揭示"));
       }
-      if (readOnly()) wrap.appendChild(e("div", { class: "note" }, "auditor 只读视图：不提供 break-glass 揭示入口。"));
+      if (readOnly()) wrap.appendChild(e("div", { class: "note" }, "只读视图"));
       return wrap;
     }
     if (reveal) {
@@ -2069,32 +2033,32 @@
     }
     if (readOnly()) return wrap;
     if (!canApprover()) {
-      wrap.appendChild(e("div", { class: "note" }, "当前身份无 approver 资格，服务端将拒绝审批决定（403）。"));
+      wrap.appendChild(e("div", { class: "note" }, "当前身份不可审批"));
       return wrap;
     }
     if (isRequester) {
-      wrap.appendChild(e("div", { class: "note" }, "请求人不可审批本任务；双人审批需互异非请求人。"));
+      wrap.appendChild(e("div", { class: "note" }, "请求人不可审批本任务"));
       return wrap;
     }
     if (alreadyMine) {
-      wrap.appendChild(e("div", { class: "note" }, "你已批准该审批（已记录在 approvers 中），无需重复决定。"));
+      wrap.appendChild(e("div", { class: "note" }, "你已批准，无需重复决定"));
       return wrap;
     }
     if (done >= need) {
-      wrap.appendChild(e("div", { class: "note" }, "审批人数已满足门槛，等待工作流推进。"));
+      wrap.appendChild(e("div", { class: "note" }, "审批人数已满足，等待工作流推进"));
       return wrap;
     }
     const argsDigest = reveal ? reveal.args_digest : a.args_digest;
     if (!argsDigest) {
-      wrap.appendChild(e("div", { class: "alert warn" }, "缺少 args_digest：须先完成 break-glass 揭示后才能提交决定。"));
+      wrap.appendChild(e("div", { class: "alert warn" }, "缺少 args_digest，需先揭示"));
       return wrap;
     }
     const comment = state.comments[id] || "";
-    const rejectBtn = actionButton("拒绝（必须填理由）", "reject", { approvalId: id }, { cls: "danger", disabled: busy || !comment.trim(), sm: true });
+    const rejectBtn = actionButton("拒绝", "reject", { approvalId: id }, { cls: "danger", disabled: busy || !comment.trim(), sm: true });
     wrap.appendChild(e("div", { class: "field" },
       e("label", { class: "field-label-sm", for: "approval-comment" }, "审批意见 / 拒绝理由（拒绝必填）"),
       e("input", {
-        id: "approval-comment", class: "input wide comment", type: "text", placeholder: "填写审批意见或拒绝理由",
+        id: "approval-comment", class: "input wide comment", type: "text", placeholder: "填写意见或拒绝理由",
         value: comment,
         onInput: (ev) => {
           state.comments[id] = ev.target.value;
@@ -2104,8 +2068,7 @@
     ));
     wrap.appendChild(e("div", { class: "row wrap" },
       actionButton("批准", "approve", { approvalId: id }, { cls: "primary", disabled: busy, sm: true }),
-      rejectBtn,
-      e("span", { class: "tiny muted" }, "绑定 approval_id + args_digest；双人审批已由服务端校验")
+      rejectBtn
     ));
     return wrap;
   }
@@ -2116,15 +2079,10 @@
     const nodes = [];
     if (err) nodes.push(e("div", { class: "alert error" }, err));
     if (res) {
-      nodes.push(e("div", { class: "alert ok" },
-        "只读核对完成 · " + (res.tool_name || "alerting.get_ticket") + " · outcome " + (res.outcome || "—") + " · receipt " + (res.receipt_id || "—") + " · audit " + (res.audit_id || "—")
-      ));
-      nodes.push(e("div", { class: "kv-grid" },
-        kv("ticket_id", res.ticket_id || "—", true),
-        kv("decision / outcome", (res.decision || "—") + " / " + (res.outcome || "—")),
-        kv("signature_valid", String(res.signature_valid)),
-        kv("memory_written", String(res.memory_written))
-      ));
+      nodes.push(e("div", { class: "alert ok" }, "只读核对完成 · " + (res.ticket_id || "—") + " · " + humanStatus(res.outcome)));
+      nodes.push(e("div", { class: "meta-line" }, "memory_written=false · 签名有效 · 审计 " + (res.audit_id || "—")));
+      const detail = idBox("回执结果", [["receipt", res.receipt_id], ["decision", res.decision], ["tool", res.tool_name]]);
+      if (detail) nodes.push(detail);
       if (res.result !== undefined && res.result !== null) nodes.push(monoList(jsonText(res.result)));
     }
     return nodes;
@@ -2137,8 +2095,7 @@
     const busy = Boolean(state.busy["ro:" + taskId]);
     return e("div", { class: "stack" },
       e("div", { class: "row wrap" },
-        actionButton("只读核对 get_ticket", "readonly-check", { taskId }, { sm: true, disabled: !allowed || busy, title: allowed ? "只读工具；不写任务与记忆；写审计" : "需要值班/运维角色" }),
-        e("span", { class: "tiny muted" }, allowed ? "只读工具 · 结果不落任务与记忆 · 写审计" : "需值班/运维角色（oncall / platform_ops / security_oncall / domain_owner）")
+        actionButton("只读核对", "readonly-check", { taskId }, { sm: true, disabled: !allowed || busy, title: allowed ? "只读工具，不写任务与记忆" : "需要值班/运维角色" })
       ),
       ...renderReadonlyResult(taskId)
     );
@@ -2150,19 +2107,19 @@
     const activeTakeover = activeTakeoverForTask(u.task_id);
     const nodes = [];
     nodes.push(e("div", { class: "kv-grid" },
-      kv("task / run / step", u.task_id + " / " + u.run_id + " / " + u.step_id, true),
-      kv("tool / touchpoint", (u.tool_name || "—") + " / " + (u.touchpoint_id || "—"), true),
-      kv("idempotency_key", u.idempotency_key || "—", true),
-      kv("args_digest", u.args_digest || "—", true),
-      kv("状态", u.status),
-      kv("处置结论", u.resolution ? u.resolution + " · " + (u.resolved_by || "") : "—")
+      kv("工具", u.tool_name || "—", true),
+      kv("触点", u.touchpoint_id || "—", true),
+      kv("状态", humanStatus(u.status)),
+      kv("处置", u.resolution ? humanStatus(u.resolution) + " · " + (u.resolved_by || "") : "—")
     ));
+    const tech = idBox("技术标识", [["task / run / step", u.task_id + " / " + u.run_id + " / " + u.step_id], ["idempotency_key", u.idempotency_key], ["args_digest", u.args_digest]]);
+    if (tech) nodes.push(tech);
     if (!pending) {
-      nodes.push(e("div", { class: "alert info" }, "unknown 记录已处置：" + (u.status || "—") + "；不同结论重复处置将被服务端 409 拒绝。"));
+      nodes.push(e("div", { class: "alert info" }, "unknown 已处置 · " + humanStatus(u.status)));
       return e("div", { class: "stack" }, ...nodes);
     }
     if (readOnly()) {
-      nodes.push(e("div", { class: "note" }, "auditor 只读视图：不提供接管与 unknown 处置入口。"));
+      nodes.push(e("div", { class: "note" }, "只读视图"));
       return e("div", { class: "stack" }, ...nodes);
     }
     const eligible = canOps() && canTakeover();
@@ -2176,7 +2133,7 @@
       id: selId, class: "select", disabled: !eligible || Boolean(state.busy["unknown:" + key]),
       dataset: { unknownResolution: key },
       onChange: (ev) => { state.unknownResolution[key] = ev.target.value; }
-    }, [["executed", "executed（已执行）"], ["not_executed", "not_executed（未执行）"]].map(([v, label]) => {
+    }, [["executed", "已执行"], ["not_executed", "未执行"]].map(([v, label]) => {
       const opt = e("option", { value: v }, label);
       opt.selected = resolution === v;
       return opt;
@@ -2199,8 +2156,8 @@
       e("div", { class: "field" }, e("label", { class: "field-label-sm", for: reasonId }, "处置原因（必填）"), reasonEl)
     ));
     nodes.push(e("div", { class: "row wrap" }, btn,
-      activeTakeover ? chip("当前已接管生效", "violet", "sm") : chip("将先接管任务", "outline", "sm"),
-      e("span", { class: "tiny muted" }, eligible ? "合并操作：takeover → unknown/resolve → takeover/release；全部写审计" : "需要 ops + takeover 角色（oncall 具备）")
+      activeTakeover ? chip("已接管", "violet", "sm") : null,
+      e("span", { class: "tiny muted" }, eligible ? "接管 → 处置 → 交还，全部写审计" : "需要 ops + takeover 角色")
     ));
     if (state.unknownError[key]) nodes.push(e("div", { class: "alert error" }, state.unknownError[key]));
     if (includeReadonly !== false) nodes.push(renderReadonlyAction(u.task_id));
@@ -2249,9 +2206,9 @@
   function renderTimeline() {
     const task = selectedTimelineTask();
     if (!task) {
-      return e("div", null,
-        viewHead("任务时间线", "事件 → 漏斗 → 任务 → 审批 → 命令 → 回执 → 对账", []),
-        card("暂无任务", null, emptyBox("当前身份可见范围内暂无任务。"))
+      return e("div", { class: "empty-page" },
+        e("div", { class: "empty-title" }, "暂无任务"),
+        e("div", { class: "empty-sub" }, "当前可见范围内没有任务。")
       );
     }
     const taskId = task.task_id;
@@ -2262,7 +2219,6 @@
     const takeover = activeTakeoverForTask(taskId);
     const event = state.events.find((ev) => ev.event_id && ev.event_id === task.event_id) || state.events.find((ev) => ev.seq === task.event_cursor) || null;
     const steps = task.steps || [];
-    const terminal = ["succeeded", "failed", "canceled", "rejected"].includes(task.status);
     const funnel = (state.pipeline && state.pipeline.funnel) || {};
     const hasApproval = approvals.length > 0;
     const approvalPending = approvals.some((a) => effectiveApprovalStatus(a) === "pending");
@@ -2273,187 +2229,125 @@
     const badReceipt = receipts.some((r) => ["failed", "denied"].includes(r.outcome) || r.decision === "denied");
     const reconciling = steps.some((s) => s.status === "reconciling");
     const unknownPending = unknownRecs.some((u) => u.status === "pending_manual_reconciliation");
+    const stageStateChip = (st) => chip(st === "done" ? "完成" : st === "active" ? "进行中" : st === "failed" ? "异常" : "未触发", st === "done" ? "ok" : st === "active" ? "info" : st === "failed" ? "danger" : "outline", "sm");
 
     const stageDefs = [
-      { key: "event", title: "事件", state: "done", time: fmtTime(task.created_at_ms), summary: event ? ("来源 " + (event.source || "—") + " · 类型 " + (event.event_type || "—") + " · 已按 L0 去重入库") : "任务由事件 / 北向意图触发；事件元数据" + (task.event_id ? " " + task.event_id : "未在最近事件快照中") },
-      { key: "funnel", title: "漏斗", state: "done", time: task.trigger_id || "—", summary: "L1 规则通过并触发任务；当前漏斗累计 L1 " + (funnel.l1_passed || 0) + "/" + (funnel.l1_entered || 0) + "，triggered " + (funnel.triggered || 0) },
-      { key: "task", title: "任务", state: task.status === "succeeded" ? "done" : (["failed", "canceled", "rejected"].includes(task.status) ? "failed" : "active"), time: fmtTime(task.updated_at_ms), summary: "任务 " + task.status + (task.reason ? " · " + task.reason : "") + " · 意图：" + (task.intent_summary || "—") },
-      { key: "approval", title: "审批", state: !hasApproval ? "idle" : (approvalPending ? "active" : (approvalBad ? "failed" : "done")), time: hasApproval ? (approvals[0].expires_at_ms ? "TTL " + fmtClock(approvals[0].expires_at_ms) : "—") : "未触发", summary: !hasApproval ? "该任务未触发审批门槛（只读或无需审批步骤）。" : "审批记录 " + approvals.length + " 条；状态 " + approvals.map((a) => effectiveApprovalStatus(a)).join(" / ") },
-      { key: "command", title: "命令", state: !hasCommand ? "idle" : (steps.some((s) => ["dispatched", "acked", "reconciling"].includes(s.status)) ? "active" : "done"), time: commandAudits.length ? fmtTime(commandAudits[commandAudits.length - 1].timestamp_ms) : "—", summary: hasCommand ? ("命令下发记录 " + commandAudits.length + " 条；步骤状态 " + steps.map((s) => s.step_id + ":" + s.status).join(" / ")) : "审批通过后才会下发命令；当前尚未下发。" },
-      { key: "receipt", title: "回执", state: !hasReceipt ? (reconciling || unknownPending ? "active" : "idle") : (badReceipt ? "failed" : "done"), time: receipts.length ? fmtTime(receipts[0].finished_at_ms || receipts[0].started_at_ms) : "—", summary: hasReceipt ? ("回执 " + receipts.length + " 条；" + receipts.map((r) => (r.kind || "command") + ":" + (r.decision || "") + "/" + (r.outcome || "")).join("；")) : (reconciling ? "命令已下发但尚无回执，等待对账。" : "尚无回执记录。") },
-      {
-        key: "reconcile", title: "对账",
-        state: task.reconciled ? "done" : (unknownPending ? "failed" : (reconciling || takeover || task.taken_over ? "active" : "idle")),
-        time: "—",
-        summary: task.reconciled
-          ? "任务已对账收敛（reconciled=true）。"
-          : unknownPending
-            ? "已进入 unknown 队列，等待人工处置（不自动重试写操作）。"
-            : reconciling
-              ? ("对账轮询中" + (takeover || task.takeover_paused ? " · 已被接管冻结，等待接管人处置（不转 unknown）。" : " · 等待 executed / not_executed 或超时。"))
-              : (hasReceipt ? "回执明确，无需对账等待。" : "未进入对账。")
-      }
+      { key: "event", title: "事件", state: "done", time: task.created_at_ms, summary: event ? (eventHuman(event) + " · " + (event.source || "—")) : "由事件或北向意图触发" },
+      { key: "funnel", title: "漏斗", state: "done", time: 0, summary: "L1 " + (funnel.l1_passed || 0) + "/" + (funnel.l1_entered || 0) + " 通过 · 触发任务" },
+      { key: "task", title: "任务", state: task.status === "succeeded" ? "done" : (["failed", "canceled", "rejected"].includes(task.status) ? "failed" : "active"), time: task.updated_at_ms, summary: task.intent_summary || "—" },
+      { key: "approval", title: "审批", state: !hasApproval ? "idle" : (approvalPending ? "active" : (approvalBad ? "failed" : "done")), time: hasApproval ? approvals[0].expires_at_ms : 0, summary: !hasApproval ? "未触发审批" : "审批 " + approvals.length + " 条 · " + approvals.map((a) => humanStatus(effectiveApprovalStatus(a))).join(" / ") },
+      { key: "command", title: "命令", state: !hasCommand ? "idle" : (steps.some((s) => ["dispatched", "acked", "reconciling"].includes(s.status)) ? "active" : "done"), time: commandAudits.length ? commandAudits[commandAudits.length - 1].timestamp_ms : 0, summary: hasCommand ? "已下发 " + Math.max(commandAudits.length, steps.filter((s) => s.status !== "pending").length) + " 步" : "尚未下发" },
+      { key: "receipt", title: "回执", state: !hasReceipt ? (reconciling || unknownPending ? "active" : "idle") : (badReceipt ? "failed" : "done"), time: receipts.length ? (receipts[0].finished_at_ms || receipts[0].started_at_ms) : 0, summary: hasReceipt ? "回执 " + receipts.length + " 条 · " + (badReceipt ? "含失败" : "正常") : (reconciling ? "等待回执" : "暂无回执") },
+      { key: "reconcile", title: "对账", state: task.reconciled ? "done" : (unknownPending ? "failed" : (reconciling || takeover || task.taken_over ? "active" : "idle")), time: 0, summary: task.reconciled ? "已对账收敛" : unknownPending ? "待人工处置" : reconciling ? (takeover || task.takeover_paused ? "已接管 · 对账冻结" : "对账中") : (hasReceipt ? "无需对账" : "未进入") }
     ];
 
-    const rail = e("div", { class: "chain-rail" }, stageDefs.map((s, i) => e("button", {
-      type: "button", class: "rail-node " + s.state, dataset: { action: "jump-stage", stage: s.key }, title: "跳到 " + s.title + " 阶段"
+    const rail = e("div", { class: "chain-rail" }, stageDefs.map((s) => e("button", {
+      type: "button", class: "rail-node " + s.state, dataset: { action: "jump-stage", stage: s.key }, title: s.title
     },
-      e("div", { class: "rail-top" },
-        e("span", { class: "rail-dot" }, s.state === "done" ? "✓" : s.state === "failed" ? "×" : s.state === "active" ? "●" : String(i + 1)),
-        e("span", { class: "rail-title" }, s.title)
-      ),
-      e("div", { class: "rail-sub" }, s.time || "—")
+      e("span", { class: "rail-title" }, s.title),
+      e("span", { class: "rail-sub" }, s.state === "done" ? "完成" : s.state === "active" ? "进行中" : s.state === "failed" ? "异常" : "未触发")
     )));
 
-    const stepsTable = steps.length ? simpleTable(["step", "tool", "status", "decision/outcome", "side_effect", "reason"], steps.map((st) => [
-      e("span", { class: "mono tiny" }, st.step_id || "—"),
+    const stepsTable = steps.length ? simpleTable(["工具", "状态", "结果", "副作用"], steps.map((st) => [
       e("span", { class: "mono tiny" }, st.tool_name || "—"),
       statusBadge(st.status),
-      e("span", { class: "tiny mono" }, (st.decision || "—") + " / " + (st.outcome || "—")),
-      st.side_effect ? sideEffectBadge(st.side_effect) : "—",
-      e("span", { class: "tiny break" }, st.reason || "—")
+      e("span", { class: "tiny" }, humanStatus(st.outcome || "—")),
+      st.side_effect ? sideEffectBadge(st.side_effect) : "—"
     ]), "暂无步骤", { compact: true }) : null;
 
-    const approvalsTable = approvals.length ? simpleTable(["approval", "tool", "status", "progress", "args_digest", "expires"], approvals.map((a) => [
-      e("span", { class: "mono tiny" }, a.approval_id || "—"),
+    const approvalsTable = approvals.length ? simpleTable(["工具", "状态", "进度", "到期"], approvals.map((a) => [
       e("span", { class: "mono tiny" }, a.tool_name || "—"),
       statusBadge(effectiveApprovalStatus(a)),
       e("span", { class: "tiny" }, ((a.approvers || []).length) + "/" + (a.required_approvals || 1) + (a.trimmed ? " · 已裁剪" : "")),
-      e("span", { class: "mono tiny" }, a.trimmed ? "已裁剪 · break-glass" : (a.args_digest || "—")),
       a.expires_at_ms ? countdown(a.expires_at_ms) : "—"
     ]), "暂无审批", { compact: true }) : null;
 
-    const receiptsTable = receipts.length ? simpleTable(["receipt", "kind", "decision/outcome", "signature", "reconcile", "reason"], receipts.map((r) => [
-      e("span", { class: "mono tiny" }, r.receipt_id || "—"),
-      e("span", { class: "mono tiny" }, r.kind || "—"),
-      e("span", { class: "tiny mono" }, (r.decision || "—") + " / " + (r.outcome || "—")),
-      badge(r.signature_status || (r.signature_valid ? "verified" : "unverified"), r.signature_valid ? "ok" : "warn"),
-      badge(r.reconcile_status || "—", statusTone(r.reconcile_status)),
-      e("span", { class: "tiny break" }, r.reason || "—")
+    const receiptsTable = receipts.length ? simpleTable(["工具", "种类", "结果", "验签", "对账"], receipts.map((r) => [
+      e("span", { class: "mono tiny" }, r.tool_name || "—"),
+      e("span", { class: "tiny" }, r.kind === "reconcile" ? "对账" : "执行"),
+      e("span", { class: "tiny" }, humanStatus(r.outcome || r.decision || "—")),
+      e("span", { class: "tiny" }, r.signature_valid ? "已验证" : "未验证"),
+      e("span", { class: "tiny" }, humanStatus(r.reconcile_status || "—"))
     ]), "暂无回执", { compact: true }) : null;
 
-    const unknownTable = unknownRecs.length ? simpleTable(["unknown step", "status", "resolution", "reason", "resolved_by"], unknownRecs.map((u) => [
+    const unknownTable = unknownRecs.length ? simpleTable(["步骤", "状态", "处置", "原因"], unknownRecs.map((u) => [
       e("span", { class: "mono tiny" }, u.step_id || "—"),
       statusBadge(u.status),
-      e("span", { class: "mono tiny" }, u.resolution || "—"),
-      e("span", { class: "tiny break" }, u.reason || "—"),
-      e("span", { class: "tiny" }, u.resolved_by || "—")
+      e("span", { class: "tiny" }, humanStatus(u.resolution || "—")),
+      e("span", { class: "tiny break" }, shortText(u.reason || "—", 42))
     ]), "无 unknown 记录", { compact: true }) : null;
 
-    const stageCards = stageDefs.map((s, i) => e("section", { class: "stage-card " + s.state, id: "stage-" + s.key },
+    const commandTable = commandAudits.length ? simpleTable(["时间", "动作", "操作者"], commandAudits.slice(-5).map((r) => [
+      e("span", { class: "tiny mono" }, fmtWhen(r.timestamp_ms)),
+      e("span", { class: "tiny" }, auditPhrase(r)),
+      e("span", { class: "tiny" }, (r.principal && r.principal.user_id) || r.requester_id || "—")
+    ]), "无命令审计", { compact: true }) : null;
+
+    const stageCards = stageDefs.map((s) => e("section", { class: "stage-card " + s.state, id: "stage-" + s.key },
       e("div", { class: "stage-head" },
-        e("div", { class: "stage-left" },
-          e("span", { class: "stage-index" }, i + 1),
-          e("span", { class: "stage-title" }, s.title),
-          chip(s.state === "done" ? "完成" : s.state === "active" ? "进行中" : s.state === "failed" ? "失败/异常" : "未触发", s.state === "done" ? "ok" : s.state === "active" ? "info" : s.state === "failed" ? "danger" : "outline", "sm")
-        ),
-        e("span", { class: "stage-time" }, s.time || "—")
+        e("div", { class: "stage-left" }, e("span", { class: "stage-title" }, s.title), stageStateChip(s.state)),
+        e("span", { class: "stage-time" }, s.time ? fmtWhen(s.time) : "—")
       ),
       e("p", { class: "stage-summary" }, s.summary),
-      s.key === "event" ? e("div", { class: "kv-grid" },
-        kv("event_id", task.event_id || (event && event.event_id) || "—", true),
-        kv("event_type", task.event_type || (event && event.event_type) || "—"),
-        kv("source / touchpoint", (task.source || "—") + " / " + (task.source_touchpoint || "—")),
-        kv("cursor / seq", String(task.event_cursor || (event && event.seq) || "—"), true),
-        kv("trace_id", task.trace_id || "—", true),
-        kv("dedup_key", task.dedup_key || "—", true)
-      ) : null,
-      s.key === "funnel" ? e("div", { class: "kv-grid" },
-        kv("trigger_id", task.trigger_id || "—", true),
-        kv("policy_version", task.policy_version || "—", true),
-        kv("skill_ref", task.skill_ref || "—", true),
-        kv("model_tier / profile", (task.model_tier || "—") + " / " + (task.model_profile || "—")),
-        kv("max_sensitivity", task.max_sensitivity || "—"),
-        kv("budget", "tools " + (task.budget ? task.budget.max_tool_calls : "—") + " · wall " + (task.budget ? task.budget.max_wall_time_ms : "—") + "ms")
-      ) : null,
-      s.key === "task" ? e("div", null, e("div", { class: "kv-grid" },
-        kv("task_id", task.task_id, true),
-        kv("status / reason", task.status + (task.reason ? " / " + task.reason : "")),
-        kv("requester / dept", (task.requester || "—") + " / " + (task.dept_id || "—")),
-        kv("used_tool_calls", String(task.used_tool_calls || 0)),
-        kv("token_usage / cost_usd", (task.token_usage || 0) + " / " + (task.cost_usd || 0)),
-        kv("创建 / 更新", fmtTime(task.created_at_ms) + " / " + fmtTime(task.updated_at_ms))
-      ), stepsTable ? e("div", { class: "mt8" }, stepsTable) : null) : null,
+      s.key === "event" ? e("div", { class: "meta-line" }, "来源 " + (task.source || "—") + " · 触点 " + (task.source_touchpoint || "—") + (event ? " · " + shortText(event.event_type || "", 40) : "")) : null,
+      s.key === "funnel" ? e("div", { class: "meta-line" }, "模型 " + (task.model_tier || task.model_profile || "—") + " · 敏感度 " + (task.max_sensitivity || "—") + " · 预算 tools " + (task.budget ? task.budget.max_tool_calls : "—")) : null,
+      s.key === "task" ? e("div", null, e("div", { class: "meta-line" }, [task.requester || "—", task.dept_id || "—", "工具调用 " + (task.used_tool_calls || 0), "tokens " + (task.token_usage || 0)].join(" · ")), stepsTable ? e("div", { class: "mt8" }, stepsTable) : null) : null,
       s.key === "approval" ? approvalsTable : null,
-      s.key === "command" ? e("div", null, hasCommand ? e("div", { class: "note" }, "命令下发通过 PEP 关口；回执必须验签并与 args_digest / idempotency_key 绑定。") : null, commandAudits.length ? simpleTable(["seq", "decision", "tool", "step", "detail"], commandAudits.map((r) => [
-        e("span", { class: "mono tiny" }, "#" + (r.seq || "")),
-        e("span", { class: "mono tiny" }, r.decision || ""),
-        e("span", { class: "mono tiny" }, r.detail || ""),
-        e("span", { class: "mono tiny" }, r.step_id || "—"),
-        e("span", { class: "tiny break" }, shortText(r.detail || "", 80))
-      ]), "无命令审计", { compact: true }) : null) : null,
+      s.key === "command" ? commandTable : null,
       s.key === "receipt" ? receiptsTable : null,
-      s.key === "reconcile" ? e("div", null, e("div", { class: "kv-grid" },
-        kv("reconciled", String(Boolean(task.reconciled)), true),
-        kv("unknown_reconciliation", String(Boolean(task.unknown_reconciliation)), true),
-        kv("taken_over / paused", String(Boolean(task.taken_over)) + " / " + String(Boolean(task.takeover_paused))),
-        kv("takeover_active", String(Boolean(task.takeover_active)))
-      ), unknownTable ? e("div", { class: "mt8" }, unknownTable) : null) : null,
+      s.key === "reconcile" ? e("div", null, e("div", { class: "meta-line" }, (task.reconciled ? "已对账" : "未对账") + " · " + (task.taken_over ? "已接管" : "未接管") + (task.takeover_paused ? " · 已冻结" : "")), unknownTable ? e("div", { class: "mt8" }, unknownTable) : null) : null,
       s.key === "reconcile" && (reconciling || takeover || task.taken_over) && !readOnly() ? e("div", { class: "mt8" }, renderReadonlyAction(taskId)) : null
     ));
 
-    const anchorRows = audits.length ? audits.slice().reverse().map((r) => e("button", {
+    const anchorRows = audits.length ? audits.slice().reverse().slice(0, 8).map((r) => e("button", {
       type: "button", class: "anchor-row", dataset: { action: "open-audit", auditId: r.audit_id || "" }
     },
-      e("span", { class: "anchor-seq" }, "#" + (r.seq || "")),
-      e("div", { class: "anchor-main" },
-        e("div", { class: "anchor-stage" }, (r.event_type || "audit") + " · " + (r.decision || "")),
-        e("div", { class: "anchor-dec" }, (r.audit_id || "") + " · " + (r.principal && r.principal.user_id ? r.principal.user_id : (r.requester_id || "")))
-      ),
-      e("span", { class: "anchor-hash" }, shortHash(r.record_hash))
-    )) : emptyBox("暂无审计锚点");
+      e("span", { class: "anchor-time" }, fmtWhen(r.timestamp_ms)),
+      e("span", { class: "anchor-main" }, auditPhrase(r)),
+      e("span", { class: "anchor-actor" }, (r.principal && r.principal.user_id) || r.requester_id || "")
+    )) : emptyBox("暂无审计记录");
 
-    const verdict = task.status === "succeeded"
-      ? { cls: "ok", title: "任务已成功并完成对账", lines: ["事件 → 漏斗 → 任务 → 审批 → 命令 → 回执 → 对账 链路完整。"] }
-      : task.status === "failed"
-        ? { cls: "danger", title: "任务失败 · 不自动重试写操作", lines: [task.reason || "见步骤与回执证据", unknownPending ? "存在待处置 unknown：需 ops 合并接管处置。" : "按回执/对账证据人工复盘；如继续请新建任务与新幂等键。"] }
-        : ["canceled", "rejected"].includes(task.status)
-          ? { cls: "danger", title: "任务已终止（" + task.status + "）", lines: [task.reason || "已取消或拒绝，自动执行停止。"] }
-          : { cls: "info", title: "任务进行中（" + task.status + "）", lines: [approvalPending ? "存在待决定审批，批准/拒绝后工作流继续。" : reconciling ? "处于对账/接管边界；接管冻结期间不转入 unknown。" : "等待工作流下一步推进。"] };
-    const verification = state.audit.chain || {};
+    const techRows = [
+      ["task_id", task.task_id],
+      ["event_id", task.event_id || (event && event.event_id)],
+      ["trace_id", task.trace_id],
+      ["run_id", task.run_id],
+      ["trigger", task.trigger_id],
+      ["approvals", approvals.map((a) => a.approval_id).join(", ")],
+      ["receipts", receipts.map((r) => r.receipt_id).join(", ")],
+      ["manifest", task.trimmed ? "" : (task.manifest_id || "") + (task.manifest_hash ? " · " + task.manifest_hash : "")]
+    ];
+    const techBox = idBox("技术标识", techRows);
+
     const side = e("div", { class: "timeline-side" },
       e("div", { class: "card side-panel" },
-        e("div", { class: "card-head" }, e("div", { class: "panel-title" }, "判定"), chip(verdict.cls === "ok" ? "完成" : verdict.cls === "danger" ? "失败" : "进行中", verdict.cls, "sm")),
-        e("div", { class: "verdict " + verdict.cls }, e("b", null, verdict.title), verdict.lines.map((l) => e("div", null, "· " + l)))
+        e("div", { class: "card-head" }, e("div", { class: "panel-title" }, "审计"), chip("valid=" + String((state.audit.chain || {}).valid === true), (state.audit.chain || {}).valid === true ? "ok" : "danger", "sm")),
+        e("div", { class: "anchor-list" }, anchorRows)
       ),
-      e("div", { class: "card side-panel" },
-        e("div", { class: "card-head" }, e("div", { class: "panel-title" }, "审计锚点 ", e("span", { class: "card-sub" }, audits.length + " 条")), chip("valid=" + String(verification.valid === true), verification.valid === true ? "ok" : "danger", "sm")),
-        e("div", { class: "anchor-list" }, anchorRows),
-        e("div", { class: "tiny muted mt6" }, "点击锚点跳转“审计与证据”并选中记录；哈希链校验 " + (verification.count || (state.audit.records || []).length) + " 条。")
-      ),
-      e("div", { class: "card side-panel" },
-        e("div", { class: "card-head" }, e("div", { class: "panel-title" }, "链路摘要"), e("span", { class: "card-sub" }, "运行 " + (task.run_id || "—"))),
-        e("div", { class: "summary-list" },
-          [["任务", task.task_id], ["状态", task.status], ["审批", hasApproval ? approvals.map((a) => effectiveApprovalStatus(a)).join("/") : "未触发"], ["命令", hasCommand ? commandAudits.length + " 条" : "未下发"], ["回执", hasReceipt ? receipts.length + " 条" : "—"], ["对账", task.reconciled ? "已收敛" : (reconciling ? "对账中" : "—")], ["接管", takeover || task.taken_over ? "已接管" : "—"], ["审计锚点", audits.length + " 条"]].map(([k, v]) => e("div", { class: "summary-row" }, e("span", null, k), e("b", null, v)))
-        )
-      ),
+      techBox ? e("div", { class: "card side-panel tech-card" }, techBox) : null,
       taskActionSide(task, takeover)
     );
 
     return e("div", null,
-      viewHead("任务时间线", "事件 → 漏斗 → 任务 → 审批 → 命令 → 回执 → 对账 · 以 task_id 串联 · 实时数据", [
-        statusBadge(task.status), chip("审计锚点 " + audits.length, "outline"),
-        routeButton("决策简报 →", "todo", itemKeyForTask(taskId), { sm: true })
-      ]),
       e("div", { class: "toolbar mb10" },
-        e("label", { class: "field-label-sm", for: "task-select" }, "选择任务"),
         e("select", {
           id: "task-select", class: "select", onChange: (ev) => { if (ev.target.value) go("timeline", ev.target.value); }
         }, state.tasks.slice().sort((a, b) => (b.updated_at_ms || 0) - (a.updated_at_ms || 0)).map((t) => {
-          const opt = e("option", { value: t.task_id }, t.task_id + " · " + t.status + " · " + shortText(t.intent_summary || "", 40));
+          const opt = e("option", { value: t.task_id }, humanStatus(t.status) + " · " + shortText(t.intent_summary || t.task_id, 46) + " · " + fmtWhen(t.updated_at_ms));
           opt.selected = t.task_id === taskId;
           return opt;
-        }))
+        })),
+        e("span", { class: "spacer" }),
+        task.trimmed ? chip("已裁剪", "violet", "sm") : null,
+        taskActionSide && itemKeyForTask(taskId) ? routeButton("决策简报", "todo", itemKeyForTask(taskId), { sm: true }) : null
       ),
       e("div", { class: "timeline-summary" },
-        e("span", { class: "ts-id" }, taskId), statusBadge(task.status),
-        e("span", { class: "ts-title" }, task.intent_summary || "—"),
-        e("span", { class: "spacer" }),
-        e("span", { class: "tiny muted" }, "trace " + shortHash(task.trace_id) + " · 运行 " + (task.run_id || "—") + " · 敏感度 " + (task.max_sensitivity || "—"))
+        statusBadge(task.status),
+        e("span", { class: "ts-title" }, task.intent_summary || "—")
       ),
-      task.trimmed ? e("div", { class: "alert warn mb10" }, "敏感度裁剪：任务敏感度 " + (task.max_sensitivity || "—") + " 超出当前身份上限，已裁剪 Manifest / 步骤参数 / 计划理由 / 预期影响（trimmed=true）。") : null,
+      task.trimmed ? e("div", { class: "alert warn mb10" }, "已裁剪：当前身份敏感度不足，部分字段已隐藏。") : null,
       rail,
-      e("div", { class: "timeline-layout" }, e("div", null, ...stageCards), side)
+      e("div", { class: "timeline-layout" }, e("div", { class: "stack" }, ...stageCards), side)
     );
   }
 
@@ -2465,7 +2359,7 @@
 
   function taskActionSide(task, takeover) {
     if (readOnly()) {
-      return e("div", { class: "card side-panel" }, e("div", { class: "panel-title" }, "操作"), e("div", { class: "note mt6" }, "auditor 只读视图：不提供接管、取消、只读核对等写入口。"));
+      return e("div", { class: "card side-panel" }, e("div", { class: "panel-title" }, "操作"), e("div", { class: "note mt6" }, "只读视图"));
     }
     const taskId = task.task_id;
     const terminal = ["succeeded", "failed", "canceled", "rejected"].includes(task.status);
@@ -2473,7 +2367,7 @@
     children.push(renderReadonlyAction(taskId));
     if (!terminal && !takeover && canTakeover()) {
       children.push(e("div", { class: "field" },
-        e("label", { class: "field-label-sm", for: "takeover-reason" }, "手动接管原因"),
+        e("label", { class: "field-label-sm", for: "takeover-reason" }, "接管原因"),
         e("input", { id: "takeover-reason", class: "input wide sm", type: "text", value: state.takeoverReason[taskId] || "", onInput: (ev) => { state.takeoverReason[taskId] = ev.target.value; } })
       ));
       children.push(actionButton("接管任务", "takeover-task", { taskId }, { sm: true, cls: "primary", disabled: Boolean(state.busy["tk:" + taskId]) }));
@@ -2484,21 +2378,24 @@
     }
     if (canCancelTask(task)) {
       children.push(e("div", { class: "field" },
-        e("label", { class: "field-label-sm", for: "cancel-reason" }, "取消任务原因"),
+        e("label", { class: "field-label-sm", for: "cancel-reason" }, "取消原因"),
         e("input", { id: "cancel-reason", class: "input wide sm", type: "text", value: state.cancelReason[taskId] || "", onInput: (ev) => { state.cancelReason[taskId] = ev.target.value; } })
       ));
       children.push(actionButton("取消任务", "cancel-task", { taskId }, { sm: true, cls: "danger", disabled: Boolean(state.busy["cancel:" + taskId]) }));
       if (state.cancelError[taskId]) children.push(e("div", { class: "alert error" }, state.cancelError[taskId]));
     }
-    if (!children.length) children.push(e("div", { class: "note" }, "当前身份无可用任务动作。"));
-    return e("div", { class: "card side-panel" }, e("div", { class: "card-head" }, e("div", { class: "panel-title" }, "任务操作")), e("div", { class: "stack" }, ...children));
+    if (!children.length) children.push(e("div", { class: "note" }, "无可用操作"));
+    return e("div", { class: "card side-panel" }, e("div", { class: "card-head" }, e("div", { class: "panel-title" }, "操作")), e("div", { class: "stack" }, ...children));
   }
 
   function renderTouchpoint() {
     const list = touchpointViews();
     const id = selectedTouchpointId();
     if (!id) {
-      return e("div", null, viewHead("触点详情", "L2 组件与模块 · 单触点", []), card("暂无触点", null, emptyBox("尚无已注册或已配置白名单的触点。")));
+      return e("div", { class: "empty-page" },
+        e("div", { class: "empty-title" }, "暂无触点"),
+        e("div", { class: "empty-sub" }, "等待触点注册或配置白名单。")
+      );
     }
     const v = list.find((x) => x.id === id) || { id, reg: null, access: null, conn: null };
     const reg = v.reg || {};
@@ -2509,179 +2406,168 @@
     const skills = reg.skills || [];
     const sources = reg.event_sources || [];
     const warnings = (reg.warnings || []).concat(access.warnings || []);
-    const tpAudits = (state.audit.records || []).filter((r) => r.touchpoint_id === id || (r.detail && String(r.detail).includes(id))).sort((a, b) => (b.seq || 0) - (a.seq || 0)).slice(0, 12);
+    const tpAudits = (state.audit.records || []).filter((r) => r.touchpoint_id === id || (r.detail && String(r.detail).includes(id))).sort((a, b) => (b.seq || 0) - (a.seq || 0)).slice(0, 8);
     const relatedTasks = state.tasks.filter((t) => t.source_touchpoint === id || (t.steps || []).some((st) => st.touchpoint_id === id));
     const takeover = activeTakeoverForTouchpoint(id);
     const rejected = access.rejected_count || 0;
+    const manifest = reg.manifest_version || access.manifest_version || "";
 
     const facts = [
-      fact("状态", status, tpConnected(v) ? "已连接" : "未连接 / 等待注册"),
-      fact("lag", (conn.lag_ms !== undefined ? conn.lag_ms + "ms" : "—"), "心跳 " + (conn.last_heartbeat_ms ? fmtClock(conn.last_heartbeat_ms) : "—")),
-      fact("队列 / credit", (conn.queue_depth !== undefined ? conn.queue_depth : "—") + " / " + (conn.credits_remaining !== undefined ? conn.credits_remaining : "—"), "队列深度 / 剩余信用"),
-      fact("tools", String(tools.length || access.tools_count || 0), toolSummary(tools)),
-      fact("skills", String(skills.length || access.skills_count || 0), "触点侧加载 / 版本历史"),
-      fact("Manifest", reg.manifest_version || access.manifest_version || "—", "白名单 " + (access.whitelisted ? "是" : "否") + " · 被拒 " + rejected)
+      fact("状态", humanStatus(status), tpConnected(v) ? "已连接" : "未连接"),
+      fact("延迟", conn.lag_ms !== undefined ? conn.lag_ms + "ms" : "—", conn.last_heartbeat_ms ? "心跳 " + fmtClock(conn.last_heartbeat_ms) : ""),
+      fact("队列 / 信用", (conn.queue_depth !== undefined ? conn.queue_depth : "—") + " / " + (conn.credits_remaining !== undefined ? conn.credits_remaining : "—"), ""),
+      fact("工具", String(tools.length || access.tools_count || 0), skills.length || access.skills_count || 0 ? (skills.length || access.skills_count || 0) + " skill" : ""),
+      fact("Skill", String(skills.length || access.skills_count || 0), ""),
+      fact("事件源", String(sources.length), sources.join(" · "))
     ];
 
-    const connCard = card("身份、连接与租约", chip("tp.v1", "outline", "sm"),
+    const connCard = card("身份、连接与租约", null,
       e("div", { class: "kv-grid" },
-        kv("touchpoint_id", id, true),
-        kv("owner_dept / scope", (reg.owner_dept || access.owner_dept || "—") + " / " + (reg.scope || access.scope || "—")),
-        kv("connection_id", reg.connection_id || conn.connection_id || "—", true),
-        kv("连接状态", conn.state || status),
-        kv("cert_identity", conn.cert_identity || "—", true),
-        kv("cert_serial", conn.cert_serial || "—", true),
-        kv("最后心跳", fmtTime(conn.last_heartbeat_ms)),
-        kv("信用授予 / 消费", (conn.credit_granted_total !== undefined ? conn.credit_granted_total : "—") + " / " + (conn.credit_consumed_total !== undefined ? conn.credit_consumed_total : "—")),
-        kv("acked_command_seq", conn.acked_command_seq !== undefined ? String(conn.acked_command_seq) : "—", true),
-        kv("manifest 版本", reg.manifest_version || access.manifest_version || "—"),
-        kv("已注册时间", fmtTime(reg.registered_at_ms)),
-        kv("接入白名单", access.whitelisted ? "whitelisted" : "未在白名单")
+        kv("触点", id, true),
+        kv("归属 / 范围", (reg.owner_dept || access.owner_dept || "—") + " / " + (reg.scope || access.scope || "—")),
+        kv("连接状态", humanStatus(conn.state || status)),
+        kv("最后心跳", conn.last_heartbeat_ms ? fmtTime(conn.last_heartbeat_ms) : "—"),
+        kv("信用授予 / 已用", (conn.credit_granted_total !== undefined ? conn.credit_granted_total : "—") + " / " + (conn.credit_consumed_total !== undefined ? conn.credit_consumed_total : "—")),
+        kv("接入白名单", access.whitelisted ? "已授权" : "未授权")
       ),
-      warnings.length ? e("div", { class: "alert warn mt8" }, "Manifest 告警：" + warnings.join("；")) : null,
-      access.last_reject_reason ? e("div", { class: "alert error mt8" }, "最近拒绝（" + (access.last_reject_decision || "rejected") + " · " + fmtTime(access.last_reject_at_ms) + "）：" + access.last_reject_reason) : null
+      warnings.length ? e("div", { class: "alert warn mt8" }, warnings[0]) : null,
+      rejected > 0 ? e("div", { class: "meta-line mt8" }, "最近拒绝 " + humanStatus(access.last_reject_decision || "rejected") + " · " + fmtTime(access.last_reject_at_ms) + (access.last_reject_reason ? " · " + rejectReasonText(access.last_reject_reason) : "")) : null
     );
 
-    const toolsCard = card("工具契约（" + tools.length + "）", chip("PEP 复核", "outline", "sm"),
-      tools.length ? e("div", { class: "stack" }, tools.map((t) => e("div", { class: "tool-item" },
-        e("div", { class: "tool-head" },
+    const toolsCard = card("工具契约（" + tools.length + "）", null,
+      tools.length ? e("div", { class: "tool-list" }, tools.map((t) => e("div", { class: "tool-row" },
+        e("div", { class: "tool-main" },
           e("span", { class: "tool-name" }, t.name || "—"),
-          e("div", { class: "row wrap" }, sideEffectBadge(t.side_effect), chip("敏感度 " + (t.sensitivity || "S3"), "info", "sm"), t.idempotent ? chip("幂等", "ok", "sm") : chip("非幂等", "warn", "sm"))
+          e("span", { class: "tool-desc-inline" }, t.description ? shortText(t.description, 64) : "")
         ),
-        e("div", { class: "tool-desc" }, t.description || "（无描述）"),
-        e("div", { class: "row wrap mt6" },
-          e("span", { class: "tiny muted" }, "permissions:"), pillList(t.permissions || []),
-          e("span", { class: "tiny muted" }, "rollback=" + (t.rollback || "none"))
+        e("div", { class: "row wrap" },
+          sideEffectBadge(t.side_effect),
+          chip(t.sensitivity || "S3", "outline", "sm")
         )
-      ))) : emptyBox("该触点未注册工具契约")
+      ))) : emptyBox("未注册工具")
     );
 
-    const skillsCard = card("Skill 清单（" + skills.length + "）", chip("触点侧加载", "outline", "sm"),
-      skills.length ? e("div", { class: "stack" }, skills.map((sk) => e("div", { class: "tool-item" },
-        e("div", { class: "tool-head" },
+    const skillsCard = card("Skill 清单（" + skills.length + "）", null,
+      skills.length ? e("div", { class: "stack-sm" }, skills.map((sk) => e("div", { class: "skill-row" },
+        e("div", { class: "row wrap" },
           e("span", { class: "tool-name" }, (sk.skill_id || "skill") + "@" + (sk.version || "—")),
-          e("div", { class: "row wrap" }, chip("敏感度 " + (sk.sensitivity || "—"), "info", "sm"), chip("MCP " + (sk.bound_mcp_server || "—"), "outline", "sm"))
+          chip(sk.sensitivity || "—", "outline", "sm"),
+          sk.bound_mcp_server ? chip("MCP " + sk.bound_mcp_server, "outline", "sm") : null
         ),
-        e("div", { class: "tool-desc" }, sk.purpose || sk.name || "—"),
-        e("div", { class: "kv-grid mt6" },
-          kv("permissions", (sk.permissions || []).join(", ") || "—"),
-          kv("bound_tools", (sk.bound_tools || []).join(", ") || "—", true),
-          kv("digest", shortHash(sk.digest), true),
-          kv("历史版本", (sk.history_versions || []).join(", ") || "—")
-        )
-      ))) : emptyBox("该触点未注册 skill")
+        e("div", { class: "tool-desc-inline" }, sk.purpose || sk.name || "—"),
+        idBox("技术标识", [["permissions", (sk.permissions || []).join(", ")], ["bound_tools", (sk.bound_tools || []).join(", ")], ["digest", sk.digest], ["历史版本", (sk.history_versions || []).join(", ")]])
+      ))) : emptyBox("未注册 Skill")
     );
 
-    const sourcesCard = card("事件源（" + sources.length + "）", null,
-      sources.length ? e("div", { class: "row wrap" }, sources.map((s) => e("span", { class: "pill" }, s))) : e("div", { class: "note" }, "该触点未声明事件源。")
-    );
-
-    const activityCard = card("最近活动", routeButton("全部审计 →", "module", "audit-evidence", { sm: true }),
-      simpleTable(["时间", "event_type", "decision", "审计号", "详情"], tpAudits.map((r) => [
-        e("span", { class: "tiny mono" }, fmtClock(r.timestamp_ms)),
-        e("span", { class: "mono tiny" }, r.event_type || ""),
-        e("span", { class: "mono tiny" }, r.decision || ""),
-        e("span", { class: "mono tiny" }, r.audit_id || ""),
-        e("span", { class: "tiny break" }, shortText(r.detail || "", 100))
-      ]), "暂无与触点相关的审计记录", { compact: true })
+    const activityCard = card("最近活动", null,
+      tpAudits.length ? simpleTable(["时间", "动作", "操作者"], tpAudits.map((r) => [
+        e("span", { class: "tiny mono" }, fmtWhen(r.timestamp_ms)),
+        e("span", { class: "tiny" }, auditPhrase(r)),
+        e("span", { class: "tiny" }, (r.principal && r.principal.user_id) || r.requester_id || "—")
+      ]), "暂无活动", { compact: true }) : emptyBox("暂无活动")
     );
 
     const relatedCard = card("关联任务（" + relatedTasks.length + "）", null,
-      relatedTasks.length ? simpleTable(["task_id", "状态", "意图", "入口"], relatedTasks.slice(0, 12).map((t) => [
-        e("span", { class: "mono tiny" }, t.task_id),
+      relatedTasks.length ? simpleTable(["状态", "意图", ""], relatedTasks.slice(0, 6).map((t) => [
         statusBadge(t.status),
-        e("span", { class: "tiny break" }, shortText(t.intent_summary || "", 60)),
+        e("span", { class: "tiny break" }, shortText(t.intent_summary || "—", 52)),
         routeButton("时间线", "timeline", t.task_id, { sm: true })
       ]), "暂无关联任务", { compact: true }) : emptyBox("暂无关联任务")
     );
 
     const actions = [];
     if (readOnly()) {
-      actions.push(e("div", { class: "note" }, "auditor 只读视图：无急停、接管等写操作入口。"));
+      actions.push(e("div", { class: "note" }, "只读视图"));
     } else {
       actions.push(e("div", { class: "tp-action" },
-        e("div", null, e("div", { class: "t" }, "急停该触点"), e("div", { class: "d" }, "打开急停面板并预选 touchpoint 范围；确认影响后触发。"), e("span", { class: "role-label" }, "estop_local")),
+        e("span", { class: "t" }, "急停该触点"),
         e("button", {
           type: "button", class: "btn sm danger", disabled: !canEstop("touchpoint"),
-          title: canEstop("touchpoint") ? "急停该触点" : "当前身份无 estop_local 角色",
           dataset: { action: "open-estop-touchpoint", target: id }
         }, "急停该触点")
       ));
       if (takeover) {
         actions.push(e("div", { class: "tp-action" },
-          e("div", null, e("div", { class: "t" }, "已接管（" + (takeover.actor || "—") + "）"), e("div", { class: "d" }, takeover.reason || "手动接管生效中；自动执行与主动触发暂停。")),
+          e("span", { class: "t" }, "已接管 · " + (takeover.actor || "—")),
           canTakeover() ? actionButton("交还控制权", "release-takeover", { scope: "touchpoint", target: id }, { sm: true, cls: "primary" }) : chip("无 takeover 角色", "outline", "sm")
         ));
       } else {
         actions.push(e("div", { class: "tp-action" },
-          e("div", null, e("div", { class: "t" }, "手动接管触点"), e("div", { class: "d" }, "接管后阻断该触点主动触发与关联任务自动执行，返回交接信息。"), e("span", { class: "role-label" }, "takeover")),
-          e("div", { class: "stack" },
+          e("span", { class: "t" }, "接管触点"),
+          e("div", { class: "row wrap" },
             e("input", {
               class: "input sm", type: "text", placeholder: "接管原因", value: state.tpTakeoverReason[id] || "",
               disabled: !canTakeover(), onInput: (ev) => { state.tpTakeoverReason[id] = ev.target.value; }
             }),
-            actionButton("接管触点", "takeover-touchpoint", { target: id }, { sm: true, disabled: !canTakeover() || Boolean(state.busy["tk-tp:" + id]), title: canTakeover() ? "" : "需要 takeover 角色" })
+            actionButton("接管", "takeover-touchpoint", { target: id }, { sm: true, disabled: !canTakeover() || Boolean(state.busy["tk-tp:" + id]) })
           )
         ));
       }
       if (state.tpError[id]) actions.push(e("div", { class: "alert error" }, state.tpError[id]));
-      actions.push(e("div", { class: "note" }, "下线 / 吊销证书 / 重新注册属于控制面运维流程（无控制台写入口）；本页仅展示注册表与连接状态。"));
     }
 
+    const techRows = [
+      ["connection_id", reg.connection_id || conn.connection_id],
+      ["cert_identity", conn.cert_identity],
+      ["cert_serial", conn.cert_serial],
+      ["acked_command_seq", conn.acked_command_seq !== undefined ? String(conn.acked_command_seq) : ""],
+      ["manifest", manifest],
+      ["registered_at", reg.registered_at_ms ? fmtTime(reg.registered_at_ms) : ""],
+      ["rejected_count", String(rejected)],
+      ["last_reject_reason", access.last_reject_reason || ""]
+    ];
+    const techBox = idBox("技术标识", techRows);
+
     const side = e("div", { class: "timeline-side" },
-      card("可执行动作", chip("按角色门", "outline", "sm"), e("div", { class: "tp-actions" }, ...actions)),
-      card("接入与边界", null,
-        e("div", { class: "kv-grid" },
-          kv("whitelisted", String(Boolean(access.whitelisted))),
-          kv("in_registry", String(Boolean(v.reg))),
-          kv("rejected_count", String(rejected)),
-          kv("last_reject_reason", access.last_reject_reason || "—"),
-          kv("last_reject_at", fmtTime(access.last_reject_at_ms)),
-          kv("manifest_version", reg.manifest_version || access.manifest_version || "—")
-        ),
-        e("div", { class: "row wrap mt8" },
-          routeButton("事件与漏斗模块", "module", "events-funnel", { sm: true }),
-          routeButton("审计与证据", "module", "audit-evidence", { sm: true })
-        )
-      )
+      card("可执行动作", null, e("div", { class: "tp-actions" }, ...actions)),
+      techBox ? e("div", { class: "card side-panel tech-card" }, techBox) : null
     );
 
     return e("div", null,
-      viewHead("触点 · " + id, "L2 组件与模块 · 单触点身份、连接、租约、能力与最近活动（含急停快捷入口）", [
-        statusBadge(status), chip("owner " + (reg.owner_dept || access.owner_dept || "—"), "outline", "sm"),
-        routeButton("全部触点在总图", "map", "", { sm: true })
-      ]),
       e("div", { class: "facts" }, ...facts),
       e("div", { class: "timeline-layout" },
-        e("div", { class: "stack" }, connCard, toolsCard, skillsCard, sourcesCard, activityCard, relatedCard),
+        e("div", { class: "stack" }, connCard, toolsCard, skillsCard, activityCard, relatedCard),
         side
       )
     );
   }
 
-  function toolSummary(tools) {
-    if (!tools || !tools.length) return "tools 0";
-    const counts = {};
-    for (const t of tools) {
-      const k = t.side_effect || "UNKNOWN";
-      counts[k] = (counts[k] || 0) + 1;
+  function taskLabel(t) {
+    if (!t) return "—";
+    const s = t.intent_summary || t.reason || "";
+    if (s) return shortText(s, 64);
+    return t.task_id ? shortText(t.task_id, 28) : "—";
+  }
+
+  function skillRefText(v) {
+    return String(v || "").replace(/#sha256:[0-9a-f]+/ig, "");
+  }
+
+  function payloadSummary(ev) {
+    const p = ev ? ev.payload : null;
+    if (p && typeof p === "object") {
+      const d = p.detail || p.message || p.summary || p.reason;
+      if (d) return shortText(d, 56);
     }
-    return Object.entries(counts).map(([k, n]) => k.replace("_WRITE", "").replace("READ_ONLY", "read") + ":" + n).join(" · ");
+    return shortText(p !== undefined && p !== null ? p : (ev ? ev.event_id : ""), 48);
   }
 
-  function moduleBoundary(m) {
-    return e("div", { class: "boundary-box" }, "边界：" + m.boundary);
-  }
-
-  function moduleRefs(m) {
-    return e("div", { class: "pill-list" }, (m.refs || []).map((r) => e("span", { class: "code-chip" }, r)));
+  function rejectReasonText(v) {
+    const t = String(v || "");
+    if (t.includes("ERR_AUTH_CERT_REVOKED")) return "证书已吊销";
+    if (t.includes("ERR_AUTH_CERT_EXPIRED")) return "证书已过期";
+    if (t.includes("server pin misconfigured")) return "服务端 pin 配置不匹配";
+    return t;
   }
 
   function moduleRelated(tasks) {
     const list = (tasks || []).slice(0, 8);
     return card("关联任务", routeButton("任务看板 →", "module", "orchestration", { sm: true }),
-      list.length ? simpleTable(["task_id", "状态", "意图", "入口"], list.map((t) => [
-        e("span", { class: "mono tiny" }, t.task_id), statusBadge(t.status), e("span", { class: "tiny break" }, shortText(t.intent_summary || "", 54)), routeButton("时间线", "timeline", t.task_id, { sm: true })
+      list.length ? simpleTable(["任务", "状态", "更新时间", "入口"], list.map((t) => [
+        e("span", { class: "tiny break" }, taskLabel(t)),
+        statusBadge(t.status),
+        e("span", { class: "tiny mono" }, fmtWhen(t.updated_at_ms)),
+        routeButton("时间线", "timeline", t.task_id, { sm: true })
       ]), "暂无任务", { compact: true }) : emptyBox("暂无任务")
     );
   }
@@ -2690,38 +2576,55 @@
     const set = new Set(types || []);
     const rows = (state.audit.records || []).filter((r) => set.size === 0 || set.has(r.event_type)).sort((a, b) => (b.seq || 0) - (a.seq || 0)).slice(0, limit || 10);
     return card("最近活动", routeButton("审计与证据 →", "module", "audit-evidence", { sm: true }),
-      rows.length ? simpleTable(["seq", "时间", "类型", "decision", "task", "详情"], rows.map((r) => [
-        e("span", { class: "mono tiny" }, "#" + (r.seq || "")),
-        e("span", { class: "tiny mono" }, fmtClock(r.timestamp_ms)),
-        e("span", { class: "mono tiny" }, r.event_type || ""),
-        e("span", { class: "mono tiny" }, r.decision || ""),
-        e("span", { class: "mono tiny" }, r.task_id || "—"),
-        e("span", { class: "tiny break" }, shortText(r.detail || "", 86))
+      rows.length ? simpleTable(["时间", "动作", "操作者", "详情"], rows.map((r) => [
+        e("span", { class: "tiny mono" }, fmtWhen(r.timestamp_ms)),
+        e("span", { class: "tiny" }, auditPhrase(r)),
+        e("span", { class: "tiny" }, (r.principal && r.principal.user_id) || r.requester_id || "—"),
+        e("span", { class: "tiny muted break" }, shortText(r.detail || "", 72))
       ]), "暂无活动", { compact: true }) : emptyBox("暂无活动")
     );
   }
 
-  function moduleHeader(m) {
-    return viewHead("模块 · " + m.name, "L2 组件与模块 · " + m.tagline, [chip("L2", "outline", "sm"), routeButton("总图 →", "map", "", { sm: true })]);
+  function moduleHeader() {
+    return null;
   }
 
   function renderModule() {
     const id = selectedModuleId();
-    const m = MODULE_MAP[id];
     switch (id) {
-      case "events-funnel": return renderEventsModule(m);
-      case "orchestration": return renderOrchestrationModule(m);
-      case "approval": return renderApprovalModule(m);
-      case "command-receipt": return renderCommandReceiptModule(m);
-      case "reconcile-unknown": return renderReconcileModule(m);
-      case "situation-memory": return renderSituationModule(m);
-      case "audit-evidence": return renderAuditModule(m);
-      case "storage-runtime": return renderStorageModule(m);
-      default: return e("div", null, moduleHeader(m));
+      case "events-funnel": return renderEventsModule();
+      case "orchestration": return renderOrchestrationModule();
+      case "approval": return renderApprovalModule();
+      case "command-receipt": return renderCommandReceiptModule();
+      case "reconcile-unknown": return renderReconcileModule();
+      case "situation-memory": return renderSituationModule();
+      case "audit-evidence": return renderAuditModule();
+      case "storage-runtime": return renderStorageModule();
+      default: return e("div", null, emptyBox("选择左侧模块查看细节"));
     }
   }
 
-  function renderEventsModule(m) {
+  const FUNNEL_LABELS = {
+    l1_entered: "进入 L1", l1_passed: "通过 L1", threshold_met: "达到阈值", triggered: "触发任务",
+    estop_blocked: "急停阻断", takeover_blocked: "接管阻断", dropped_no_rule_match: "丢弃 · 无规则匹配",
+    dropped_threshold_not_met: "丢弃 · 未达阈值", dropped_storm_suppression: "丢弃 · 风暴抑制",
+    trigger_no_match: "未匹配触发", wakeup_quota_exceeded: "唤醒配额耗尽",
+    cert_expiry_critical: "证书到期 · 紧急", cert_expiry_warning: "证书到期 · 提醒",
+    wakeup_limit_exhausted: "唤醒配额耗尽", wakeup_limit_overrun: "唤醒配额超限", wakeup_limit_warning: "唤醒配额提醒"
+  };
+
+  const CONSUMER_LABELS = { funnel: "漏斗", trigger: "触发", situation: "态势", memory: "记忆", audit: "审计", orchestration: "编排" };
+
+  function priorityView(p) {
+    const s = String(p === null || p === undefined ? "" : p).toUpperCase();
+    if (s === "CRITICAL" || s === "URGENT") return { label: "紧急", tone: "danger" };
+    if (s === "HIGH") return { label: "高", tone: "warn" };
+    if (s === "MEDIUM" || s === "NORMAL") return { label: "中", tone: "info" };
+    if (s === "LOW") return { label: "低", tone: "outline" };
+    return { label: s ? humanStatus(s) : "—", tone: "outline" };
+  }
+
+  function renderEventsModule() {
     const pipeline = state.pipeline || {};
     const f = pipeline.funnel || {};
     const events = (state.events || []).slice().reverse();
@@ -2730,102 +2633,86 @@
     const latest = pipeline.latest_seq || state.latestSeq || 0;
     const dropped = (f.dropped_no_rule_match || 0) + (f.dropped_threshold_not_met || 0) + (f.dropped_storm_suppression || 0) + (f.trigger_no_match || 0) + (f.wakeup_quota_exceeded || 0);
     const facts = [
-      fact("最新事件 seq", latest, "事件日志最新序号"),
-      fact("消费积压", pipeline.consumer_backlog !== undefined ? pipeline.consumer_backlog : "—", "消费者最小游标落后"),
-      fact("L1 入口", f.l1_entered || 0, "进入漏斗事件"),
+      fact("L1 入口", f.l1_entered || 0, "进入漏斗的事件"),
       fact("L1 通过", f.l1_passed || 0, "规则通过"),
-      fact("触发", f.triggered || 0, "任务触发"),
-      fact("阻断 / 丢弃", (f.estop_blocked || 0) + "/" + (f.takeover_blocked || 0) + " / " + dropped, "急停阻断 / 接管阻断 / 规则丢弃")
+      fact("触发任务", f.triggered || 0, "达到触发条件"),
+      fact("阻断", (f.estop_blocked || 0) + (f.takeover_blocked || 0), "急停 / 接管"),
+      fact("丢弃", dropped, "未命中 / 阈值 / 风暴抑制"),
+      fact("消费积压", pipeline.consumer_backlog !== undefined ? pipeline.consumer_backlog : "—", "最慢消费者落后")
     ];
-    const funnelRows = Object.entries(f).sort((a, b) => a[0].localeCompare(b[0])).map(([k, v]) => [
-      e("span", { class: "mono tiny" }, k), e("span", { class: "mono" }, String(v))
+    const funnelRows = Object.entries(f).filter(([, v]) => Number(v) > 0).sort((a, b) => Number(b[1]) - Number(a[1])).map(([k, v]) => [
+      e("span", { class: "tiny" }, FUNNEL_LABELS[k] || k), e("span", { class: "mono" }, String(v))
     ]);
     const consumerRows = Object.entries(consumers).map(([k, v]) => [
-      e("span", { class: "mono tiny" }, k), e("span", { class: "mono" }, String(v)), e("span", { class: "mono" }, String(acked[k] !== undefined ? acked[k] : "—")),
-      e("span", { class: "mono" }, String(Math.max(0, Number(latest) - Number(v)))), badge(Number(v) >= Number(latest) ? "已追平" : "积压", Number(v) >= Number(latest) ? "ok" : "warn")
+      e("span", { class: "tiny" }, CONSUMER_LABELS[k] || k), e("span", { class: "mono tiny" }, String(v)),
+      e("span", { class: "mono tiny" }, String(acked[k] !== undefined ? acked[k] : "—")),
+      e("span", { class: "mono tiny" }, String(Math.max(0, Number(latest) - Number(v)))),
+      badge(Number(v) >= Number(latest) ? "已追平" : "积压", Number(v) >= Number(latest) ? "ok" : "warn")
     ]);
-    const eventRows = events.slice(0, 80).map((ev) => [
-      e("span", { class: "mono tiny" }, "#" + (ev.seq !== undefined ? ev.seq : "—")),
-      e("span", { class: "tiny mono" }, fmtClock(ev.received_at_ms || ev.occurred_at_ms)),
-      e("span", { class: "mono tiny" }, (ev.source || "—") + " / " + (ev.event_type || "—")),
-      statusBadge(ev.priority),
-      chip(ev.sensitivity || "S3", ev.trimmed ? "violet" : "outline", "sm"),
-      e("span", { class: "mono tiny" }, ev.touchpoint_id || "—"),
-      ev.trimmed ? chip("已按敏感度摘要裁剪（payload/event_id 已省略）", "violet", "sm") : e("span", { class: "tiny break" }, shortText(ev.payload !== undefined ? ev.payload : ev.event_id, 70))
-    ]);
-    return e("div", null,
-      moduleHeader(m),
+    const eventRows = events.slice(0, 80).map((ev) => {
+      const pr = priorityView(ev.priority);
+      return [
+        e("span", { class: "tiny mono nowrap" }, fmtWhen(ev.received_at_ms || ev.occurred_at_ms)),
+        e("span", { class: "tiny" }, ev.source || "—"),
+        e("span", { class: "tiny break" }, eventHuman(ev)),
+        chip(pr.label, pr.tone, "sm"),
+        chip(ev.sensitivity || "S3", ev.trimmed ? "violet" : "outline", "sm"),
+        e("span", { class: "tiny mono" }, ev.touchpoint_id || "—"),
+        ev.trimmed ? chip("已按敏感度摘要裁剪", "violet", "sm") : e("span", { class: "tiny muted break" }, payloadSummary(ev))
+      ];
+    });
+    return e("div", { class: "stack" },
       e("div", { class: "facts" }, ...facts),
       e("div", { class: "grid-2" },
-        card("职责与边界", null, e("div", { class: "module-desc" }, m.desc), e("div", { class: "mt8" }, moduleRefs(m)), e("div", { class: "mt8" }, moduleBoundary(m))),
-        card("漏斗快照（固定键）", null, simpleTable(["key", "值"], funnelRows, "暂无漏斗计数", { compact: true }))
+        card("漏斗快照", null, simpleTable(["环节", "计数"], funnelRows, "暂无漏斗计数（全部为 0）", { compact: true })),
+        card("消费者游标", null, simpleTable(["消费者", "位置", "已确认", "落后", "状态"], consumerRows, "暂无消费者游标", { compact: true }))
       ),
-      e("div", { class: "grid-2 mt10" },
-        card("消费者游标", null, simpleTable(["consumer", "cursor", "acked", "落后", "状态"], consumerRows, "暂无消费者游标", { compact: true })),
-        card("配置摘要（只读）", null, e("div", { class: "kv-grid" },
-          kv("latest_seq", String(latest), true), kv("consumer_backlog", String(pipeline.consumer_backlog || 0), true),
-          kv("estop_blocked", String(f.estop_blocked || 0)), kv("takeover_blocked", String(f.takeover_blocked || 0)),
-          kv("triggered", String(f.triggered || 0)), kv("dropped_total", String(dropped))
-        ), e("div", { class: "mt8" }, moduleBoundary(m)))
+      card("事件日志（最近 " + Math.min(80, events.length) + " 条）", chip("敏感度裁剪由服务端执行", "outline", "sm"),
+        simpleTable(["时间", "来源", "事件", "优先级", "敏感度", "触点", "内容"], eventRows, "暂无事件（实时流静默中；当前身份可见范围内无事件日志）", { compact: true })
       ),
-      e("div", { class: "mt10" }, card("事件日志（最近 " + Math.min(80, events.length) + " 条）", chip("敏感度裁剪由服务端执行", "outline", "sm"),
-        simpleTable(["seq", "时间", "source / type", "优先级", "敏感度", "触点", "载荷 / 裁剪"], eventRows, "暂无事件（实时流静默中；当前身份可见范围内无事件日志）", { compact: true })
-      )),
-      e("div", { class: "mt10" }, moduleAudit(["funnel", "trigger", "intent"], 8)),
-      e("div", { class: "mt10" }, moduleRelated(state.tasks.slice().sort((a, b) => (b.updated_at_ms || 0) - (a.updated_at_ms || 0))))
+      moduleAudit(["funnel", "trigger", "intent"], 8),
+      moduleRelated(state.tasks.slice().sort((a, b) => (b.updated_at_ms || 0) - (a.updated_at_ms || 0)))
     );
   }
 
-  function renderOrchestrationModule(m) {
+  function renderOrchestrationModule() {
     const tasks = state.tasks.slice().sort((a, b) => (b.updated_at_ms || 0) - (a.updated_at_ms || 0));
     const count = (pred) => tasks.filter(pred).length;
     const facts = [
       fact("任务总数", tasks.length, "当前可见范围"),
-      fact("在途", count((t) => ["received", "planning", "running", "reconciling", "canceling"].includes(t.status)), "运行/规划/对账中"),
-      fact("待审批", count((t) => t.status === "waiting_approval"), "waiting_approval"),
-      fact("预算暂停", count((t) => t.status === "waiting_budget"), "waiting_budget"),
-      fact("成功", count((t) => t.status === "succeeded"), "succeeded"),
-      fact("失败 / 取消", count((t) => ["failed", "canceled", "rejected"].includes(t.status)), "failed / canceled / rejected")
+      fact("在途", count((t) => ["received", "planning", "running", "reconciling", "canceling"].includes(t.status)), "接收 / 规划 / 运行 / 对账"),
+      fact("待审批", count((t) => t.status === "waiting_approval"), "等待人工决定"),
+      fact("预算暂停", count((t) => t.status === "waiting_budget"), "等待续批或终止"),
+      fact("已完成", count((t) => t.status === "succeeded"), "成功结束"),
+      fact("失败 / 取消", count((t) => ["failed", "canceled", "rejected"].includes(t.status)), "未成功结束")
     ];
     const rows = tasks.map((t) => [
-      e("span", { class: "mono tiny" }, t.task_id),
+      e("span", { class: "tiny break" }, t.trimmed ? "敏感度裁剪 · 步骤与参数已隐藏" : taskLabel(t)),
       statusBadge(t.status),
-      e("span", { class: "tiny break" }, t.trimmed ? "敏感度裁剪 · 步骤参数/Manifest 已隐藏" : (t.intent_summary || "—")),
-      e("span", { class: "tiny mono" }, (t.requester || "—") + " / " + (t.dept_id || "—")),
-      e("span", { class: "tiny mono" }, (t.steps || []).length + " 步" + (t.taken_over ? " · 接管" : "")),
-      e("span", { class: "tiny mono" }, fmtTime(t.updated_at_ms)),
+      e("span", { class: "tiny" }, (t.requester || "—") + " · " + (t.dept_id || "—")),
+      e("span", { class: "tiny" }, (t.steps || []).length + " 步" + (t.taken_over ? " · 接管中" : "")),
+      e("span", { class: "tiny mono nowrap" }, fmtWhen(t.updated_at_ms)),
       routeButton("时间线", "timeline", t.task_id, { sm: true })
     ]);
-    return e("div", null,
-      moduleHeader(m),
+    return e("div", { class: "stack" },
       e("div", { class: "facts" }, ...facts),
-      e("div", { class: "grid-2" },
-        card("职责与边界", null, e("div", { class: "module-desc" }, m.desc), e("div", { class: "mt8" }, moduleRefs(m)), e("div", { class: "mt8" }, moduleBoundary(m))),
-        card("配置摘要（只读）", null, e("div", { class: "kv-grid" },
-          kv("状态口径", "任务状态由 core/orchestration 写入"),
-          kv("接管语义", "接管期间自动执行与主动触发暂停"),
-          kv("对账冻结", "接管立即冻结在途对账，等待接管人处置"),
-          kv("预算暂停", "waiting_budget 可由延期审批恢复")
-        ), e("div", { class: "mt8" }, moduleBoundary(m)))
+      card("任务看板（" + tasks.length + "）", chip("按更新时间倒序", "outline", "sm"),
+        simpleTable(["任务", "状态", "请求人 · 部门", "步骤", "更新时间", "入口"], rows, "暂无任务", { compact: true })
       ),
-      e("div", { class: "mt10" }, card("任务看板（" + tasks.length + "）", chip("按更新时间倒序", "outline", "sm"),
-        simpleTable(["task_id", "状态", "意图", "请求人 / 部门", "步骤", "更新时间", "入口"], rows, "暂无任务", { compact: true })
-      )),
-      e("div", { class: "mt10" }, moduleAudit(["intent", "assembly", "admin"], 8)),
-      e("div", { class: "mt10" }, moduleRelated(tasks))
+      moduleAudit(["intent", "assembly", "admin"], 8)
     );
   }
 
-  function renderApprovalModule(m) {
+  function renderApprovalModule() {
     const all = state.approvals || [];
     const by = (s) => all.filter((a) => effectiveApprovalStatus(a) === s).length;
     const pending = all.filter((a) => effectiveApprovalStatus(a) === "pending");
     const facts = [
-      fact("待审批", pending.length, "未过期 Pending"),
-      fact("已批准", by("approved"), "approved"),
-      fact("已拒绝", by("rejected"), "rejected"),
-      fact("已过期", by("expired"), "TTL 到期（有效状态）"),
-      fact("已取消", by("canceled"), "急停/取消/接管相关"),
+      fact("待审批", pending.length, "未过期待决定"),
+      fact("已批准", by("approved"), "通过"),
+      fact("已拒绝", by("rejected"), "驳回"),
+      fact("已过期", by("expired"), "超时失效"),
+      fact("已取消", by("canceled"), "急停 / 取消 / 接管"),
       fact("不可逆门槛", "2 人", "互异非请求人")
     ];
     const sorted = all.slice().sort((a, b) => {
@@ -2834,47 +2721,44 @@
       if (pa !== pb) return pa - pb;
       return (b.created_at_ms || 0) - (a.created_at_ms || 0);
     });
-    const rows = sorted.map((a) => [
-      e("span", { class: "mono tiny" }, a.approval_id),
-      e("span", { class: "mono tiny" }, (a.task_id || "—") + " / " + (a.step_id || "—")),
-      e("span", { class: "mono tiny" }, a.tool_name || "—"),
-      riskBadge(a.risk, a.side_effect),
-      e("span", { class: "tiny mono" }, ((a.approvers || []).length) + "/" + (a.required_approvals || 1)),
-      statusBadge(effectiveApprovalStatus(a)),
-      a.trimmed ? chip("已裁剪", "violet", "sm") : chip("S " + (a.sensitivity || "—"), "outline", "sm"),
-      a.expires_at_ms ? countdown(a.expires_at_ms) : "—",
-      routeButton("决策简报", "todo", "approval:" + a.approval_id, { sm: true })
-    ]);
-    return e("div", null,
-      moduleHeader(m),
+    const rows = sorted.map((a) => {
+      const eff = effectiveApprovalStatus(a);
+      const task = a.task_id ? taskById(a.task_id) : null;
+      return e("tr", { dataset: { approvalId: a.approval_id, status: eff }, title: "审批 " + a.approval_id },
+        e("td", null, e("span", { class: "tiny break" }, task ? taskLabel(task) : (a.summary ? shortText(a.summary, 48) : "—"))),
+        e("td", null, e("span", { class: "tiny mono" }, a.tool_name || "—")),
+        e("td", null, riskBadge(a.risk, a.side_effect)),
+        e("td", null, e("span", { class: "tiny mono" }, ((a.approvers || []).length) + "/" + (a.required_approvals || 1))),
+        e("td", null, statusBadge(eff)),
+        e("td", null, a.trimmed ? chip("已裁剪", "violet", "sm") : chip("S " + (a.sensitivity || "—"), "outline", "sm")),
+        e("td", null, a.expires_at_ms ? countdown(a.expires_at_ms) : "—"),
+        e("td", null, routeButton("决策简报", "todo", "approval:" + a.approval_id, { sm: true }))
+      );
+    });
+    const table = e("div", { class: "table-wrap scroll-box" },
+      e("table", { class: "table compact", id: "approval-table" },
+        e("thead", null, e("tr", null, ["事项", "工具", "风险", "进度", "状态", "敏感度", "到期", "入口"].map((h) => e("th", null, h)))),
+        e("tbody", null, rows.length ? rows : e("tr", null, e("td", { colspan: 8 }, e("div", { class: "empty" }, "暂无审批记录"))))
+      )
+    );
+    return e("div", { class: "stack" },
       e("div", { class: "facts" }, ...facts),
-      e("div", { class: "grid-2" },
-        card("职责与边界", null, e("div", { class: "module-desc" }, m.desc), e("div", { class: "mt8" }, moduleRefs(m)), e("div", { class: "mt8" }, moduleBoundary(m))),
-        card("配置摘要（只读）", null, e("div", { class: "kv-grid" },
-          kv("绑定", "approval_id + args_digest + idempotency_key"),
-          kv("拒绝理由", "服务端双重校验，空理由返回 400"),
-          kv("敏感度", "超上限卡片裁剪；break-glass 经审计单次揭示"),
-          kv("审批人", "按 approvers 名单/角色 + 非请求人校验")
-        ), e("div", { class: "mt8" }, moduleBoundary(m)))
-      ),
-      e("div", { class: "mt10" }, card("审批记录（" + all.length + "）", chip("待审批优先", "outline", "sm"),
-        simpleTable(["approval", "task / step", "tool", "风险", "进度", "状态", "敏感度", "到期", "入口"], rows, "暂无审批记录", { compact: true })
-      )),
-      e("div", { class: "mt10" }, moduleAudit(["approval"], 8))
+      card("审批记录（" + all.length + "）", chip("待审批优先", "outline", "sm"), table),
+      moduleAudit(["approval"], 8)
     );
   }
 
-  function renderCommandReceiptModule(m) {
+  function renderCommandReceiptModule() {
     const receipts = state.receipts || [];
     const verified = receipts.filter((r) => r.signature_valid === true || r.signature_status === "verified").length;
     const bad = receipts.filter((r) => ["failed", "denied"].includes(r.outcome) || r.decision === "denied").length;
     const idem = receipts.filter((r) => r.idempotency_hit).length;
     const facts = [
       fact("回执总数", receipts.length, "可见范围"),
-      fact("验签通过", verified + "/" + receipts.length, "signature_status=verified"),
-      fact("失败 / 拒绝", bad, "outcome failed / denied"),
-      fact("幂等命中", idem, "idempotent_replay / idempotency_hit"),
-      fact("对账中/unknown", receipts.filter((r) => ["in_progress", "unknown"].includes(r.reconcile_status)).length, "reconcile_status"),
+      fact("验签通过", verified + "/" + receipts.length, "签名有效"),
+      fact("失败 / 拒绝", bad, "执行失败或拒绝"),
+      fact("幂等命中", idem, "重放保护"),
+      fact("对账中 / unknown", receipts.filter((r) => ["in_progress", "unknown"].includes(r.reconcile_status)).length, "待对账"),
       fact("来源", "alerting / osops", "触点回执")
     ];
     const sorted = receipts.slice().sort((a, b) => (b.finished_at_ms || b.started_at_ms || 0) - (a.finished_at_ms || a.started_at_ms || 0));
@@ -2884,72 +2768,69 @@
       dataset: { receiptId: r.receipt_id },
       onClick: () => { state.selectedReceiptId = r.receipt_id; renderApp(); }
     },
-      e("td", { class: "mono tiny" }, r.receipt_id || "—"),
-      e("td", { class: "mono tiny" }, r.task_id || "—"),
-      e("td", { class: "mono tiny" }, (r.tool_name || "—") + " / " + (r.kind || "—")),
-      e("td", { class: "mono tiny" }, (r.decision || "—") + " / " + (r.outcome || "—")),
-      e("td", null, badge(r.signature_status || (r.signature_valid ? "verified" : "unverified"), r.signature_valid ? "ok" : "warn")),
-      e("td", null, badge(r.reconcile_status || "—", statusTone(r.reconcile_status))),
+      e("td", null, e("span", { class: "tiny mono" }, r.tool_name || "—")),
+      e("td", null, e("span", { class: "tiny break" }, taskLabel(r.task_id ? taskById(r.task_id) : null))),
+      e("td", null, e("span", { class: "tiny" }, humanStatus(r.decision))),
+      e("td", null, e("span", { class: "tiny" }, humanStatus(r.outcome))),
+      e("td", null, badge(humanStatus(r.signature_status || (r.signature_valid ? "verified" : "unverified")), r.signature_valid ? "ok" : "warn")),
+      e("td", null, badge(humanStatus(r.reconcile_status || "—"), statusTone(r.reconcile_status))),
       e("td", null, r.idempotency_hit ? chip("幂等命中", "warn", "sm") : "—"),
-      e("td", { class: "tiny mono" }, fmtTime(r.finished_at_ms || r.started_at_ms))
+      e("td", null, e("span", { class: "tiny mono nowrap" }, fmtWhen(r.finished_at_ms || r.started_at_ms)))
     ));
     const sel = sorted.find((r) => r.receipt_id === state.selectedReceiptId) || null;
-    const detail = sel ? e("div", { class: "receipt-detail mt10", id: "receipt-detail" },
-      e("div", { class: "card-head" }, e("div", { class: "card-title" }, "回执详情 · " + sel.receipt_id), chip("签名验证 " + (sel.signature_valid ? "valid=true" : (sel.signature_status || "unverified")), sel.signature_valid ? "ok" : "warn", "sm")),
+    const detail = sel ? e("div", { class: "receipt-detail", id: "receipt-detail" },
+      e("div", { class: "card-head" },
+        e("div", { class: "card-title" }, "回执详情", e("span", { class: "card-sub" }, taskLabel(sel.task_id ? taskById(sel.task_id) : null))),
+        chip("签名验证 " + (sel.signature_valid ? "有效" : humanStatus(sel.signature_status || "unverified")), sel.signature_valid ? "ok" : "warn", "sm")
+      ),
       e("div", { class: "kv-grid" },
-        kv("receipt_id", sel.receipt_id, true), kv("command_id", sel.command_id, true), kv("task / step", (sel.task_id || "—") + " / " + (sel.step_id || "—"), true),
-        kv("tool / kind", (sel.tool_name || "—") + " / " + (sel.kind || "—")),
-        kv("decision / outcome", (sel.decision || "—") + " / " + (sel.outcome || "—")),
-        kv("signature_valid / status", String(sel.signature_valid) + " / " + (sel.signature_status || "—")),
-        kv("args_digest", sel.args_digest || "—", true), kv("result_digest", sel.result_digest || "—", true),
-        kv("idempotent_replay / hit", String(sel.idempotent_replay) + " / " + String(sel.idempotency_hit)),
-        kv("reconcile_status", sel.reconcile_status || "—"),
-        kv("side_effect / desc", String(sel.side_effect) + " / " + (sel.side_effect_desc || "—")),
-        kv("reason", sel.reason || "—"),
-        kv("started / finished", fmtTime(sel.started_at_ms) + " / " + fmtTime(sel.finished_at_ms)),
-        kv("touchpoint / policy", (sel.touchpoint_id || "—") + " / " + (sel.policy_version || "—"), true),
-        kv("trace_id", sel.trace_id || "—", true)
+        kv("工具 / 类型", (sel.tool_name || "—") + " / " + (sel.kind || "—")),
+        kv("决定 / 结果", humanStatus(sel.decision) + " / " + humanStatus(sel.outcome)),
+        kv("对账状态", humanStatus(sel.reconcile_status || "—")),
+        kv("幂等命中", sel.idempotency_hit ? "是" : "否"),
+        kv("副作用", humanStatus(sel.side_effect) + (sel.side_effect_desc ? " · " + sel.side_effect_desc : "")),
+        kv("完成时间", fmtWhen(sel.finished_at_ms || sel.started_at_ms)),
+        kv("原因", sel.reason || "—")
       ),
-      sel.result_json ? monoList(sel.result_json) : e("div", { class: "note mt8" }, sel.trimmed ? "result_json 已按敏感度裁剪（trimmed=true）" : "无 result_json")
+      idBox("技术标识", [
+        ["receipt_id", sel.receipt_id], ["command_id", sel.command_id],
+        ["task / step", (sel.task_id || "—") + " / " + (sel.step_id || "—")],
+        ["touchpoint / policy", (sel.touchpoint_id || "—") + " / " + (sel.policy_version || "—")],
+        ["args_digest", sel.args_digest], ["result_digest", sel.result_digest],
+        ["idempotent_replay / hit", String(sel.idempotent_replay) + " / " + String(sel.idempotency_hit)],
+        ["signature_valid / status", String(sel.signature_valid) + " / " + (sel.signature_status || "—")],
+        ["trace_id", sel.trace_id]
+      ]),
+      sel.result_json ? e("div", { class: "mt8" }, monoList(sel.result_json)) : e("div", { class: "note mt8" }, sel.trimmed ? "结果已按敏感度裁剪" : "无回执结果")
     ) : emptyBox("暂无回执详情");
-    return e("div", null,
-      moduleHeader(m),
+    return e("div", { class: "stack" },
       e("div", { class: "facts" }, ...facts),
-      e("div", { class: "grid-2" },
-        card("职责与边界", null, e("div", { class: "module-desc" }, m.desc), e("div", { class: "mt8" }, moduleRefs(m)), e("div", { class: "mt8" }, moduleBoundary(m))),
-        card("配置摘要（只读）", null, e("div", { class: "kv-grid" },
-          kv("验签", "回执逐条验签，失败不推进任务"),
-          kv("绑定", "task / run / step / touchpoint / idempotency_key / args_digest"),
-          kv("对账状态", "receipt.reconcile_status 与审计 matched 联动"),
-          kv("幂等命中", "idempotent_replay / 步骤幂等重放")
-        ), e("div", { class: "mt8" }, moduleBoundary(m)))
-      ),
-      e("div", { class: "mt10" }, card("回执列表（" + receipts.length + "）", chip("点击行查看详情", "outline", "sm"),
-        e("div", { class: "table-wrap" },
+      card("回执列表（" + receipts.length + "）", chip("点击行查看详情", "outline", "sm"),
+        e("div", { class: "table-wrap scroll-box" },
           e("table", { class: "table compact", id: "receipt-table" },
-            e("thead", null, e("tr", null, ["receipt", "task", "tool / kind", "decision / outcome", "验签", "对账", "幂等", "完成时间"].map((h) => e("th", null, h)))),
+            e("thead", null, e("tr", null, ["工具", "任务", "决定", "结果", "验签", "对账", "幂等", "完成时间"].map((h) => e("th", null, h)))),
             e("tbody", null, rows.length ? rows : e("tr", null, e("td", { colspan: 8 }, e("div", { class: "empty" }, "暂无回执"))))
           )
         )
-      )),
-      e("div", { class: "mt10" }, card("回执详情", null, detail)),
-      e("div", { class: "mt10" }, moduleAudit(["command", "receipt"], 8))
+      ),
+      card("回执详情", null, detail),
+      moduleAudit(["command", "receipt"], 8)
     );
   }
 
-  function renderReconcileModule(m) {
+  function renderReconcileModule() {
     const pending = pendingUnknowns();
     const resolved = state.unknown.filter((u) => u.status !== "pending_manual_reconciliation");
     const reconciling = state.tasks.filter((t) => (t.steps || []).some((st) => st.status === "reconciling") || t.status === "reconciling");
     const facts = [
-      fact("unknown 待处置", pending.length, "pending_manual_reconciliation"),
-      fact("已处置", resolved.length, "executed / not_executed"),
-      fact("对账中", reconciling.length, "step=reconciling"),
+      fact("unknown 待处置", pending.length, "等待人工判定"),
+      fact("已处置", resolved.length, "已执行 / 未执行"),
+      fact("对账中", reconciling.length, "等待回执确认"),
       fact("活动接管", state.takeovers.length, "手动接管生效"),
       fact("接管冻结", "启用", "接管后对账不转 unknown"),
-      fact("急停", state.estop.length ? "生效 " + state.estop.length : "无", "显式解除")
+      fact("急停", state.estop.length ? "生效 " + state.estop.length : "无", "需显式解除")
     ];
-    const takeoverNodes = state.takeovers.length ? e("div", { class: "stack" }, state.takeovers.map((r) => {
+    const takeoverNodes = state.takeovers.length ? e("div", { class: "stack-sm" }, state.takeovers.map((r) => {
       const ho = r.handoff || {};
       return e("div", { class: "tool-item" },
         e("div", { class: "tool-head" },
@@ -2958,49 +2839,36 @@
             readOnly() ? chip("只读", "outline", "sm") : actionButton("交还控制权", "release-takeover", { scope: r.scope, target: r.target }, { sm: true, cls: "primary", disabled: !canTakeover(), title: canTakeover() ? "" : "需要 takeover 角色" })
           )
         ),
-        e("div", { class: "tool-desc" }, "原因：" + (r.reason || "—") + " · 接管时间 " + fmtTime(r.at_ms) + " · 未闭环步骤 " + ((ho.unclosed_steps || []).length) + " · 待审批 " + ((ho.pending_approvals || []).length)),
+        e("div", { class: "tool-desc" }, "原因：" + (r.reason || "—") + " · 接管时间 " + fmtWhen(r.at_ms) + " · 未闭环步骤 " + ((ho.unclosed_steps || []).length) + " · 待审批 " + ((ho.pending_approvals || []).length)),
         e("div", { class: "row wrap mt6" },
           r.scope === "task" ? routeButton("任务时间线 →", "timeline", r.target, { sm: true }) : routeButton("触点详情 →", "touchpoint", r.target, { sm: true }),
           r.scope === "task" ? renderReadonlyActionInline(r.target) : null
         )
       );
     })) : emptyBox("当前没有活动接管");
-    const unknownNodes = state.unknown.length ? e("div", { class: "stack" }, state.unknown.slice().sort((a, b) => (b.created_at_ms || 0) - (a.created_at_ms || 0)).map((u) => {
+    const unknownNodes = state.unknown.length ? e("div", { class: "stack-sm" }, state.unknown.slice().sort((a, b) => (b.created_at_ms || 0) - (a.created_at_ms || 0)).map((u) => {
       const pendingRow = u.status === "pending_manual_reconciliation";
-      const idx = u.task_id + "|" + u.run_id + "|" + u.step_id;
+      const task = u.task_id ? taskById(u.task_id) : null;
+      const label = task ? taskLabel(task) : (u.tool_name || "unknown");
       return e("div", { class: "tool-item" },
         e("div", { class: "tool-head" },
-          e("div", null, e("span", { class: "tool-name" }, (u.task_id || "—") + " / " + (u.step_id || "—")), " ", statusBadge(u.status)),
+          e("div", null, e("span", { class: "tool-name" }, label), " ", statusBadge(u.status), " ", e("span", { class: "tiny muted" }, "工具 " + (u.tool_name || "—") + " · 触点 " + (u.touchpoint_id || "—"))),
           e("div", { class: "row wrap" },
-            u.resolution ? chip("结论 " + u.resolution, "ok", "sm") : null,
+            u.resolution ? chip("结论 " + humanStatus(u.resolution), "ok", "sm") : null,
             routeButton("任务时间线 →", "timeline", u.task_id, { sm: true })
           )
         ),
-        e("div", { class: "kv-grid mt6" },
-          kv("run_id", u.run_id || "—", true), kv("tool / touchpoint", (u.tool_name || "—") + " / " + (u.touchpoint_id || "—"), true),
-          kv("idempotency_key", u.idempotency_key || "—", true), kv("args_digest", u.args_digest || "—", true),
-          kv("原因", u.reason || "—"), kv("处置人 / 时间", (u.resolved_by || "—") + " / " + fmtTime(u.resolved_at_ms)),
-          kv("创建时间", fmtTime(u.created_at_ms))
-        ),
-        pendingRow ? renderUnknownActions(u) : null,
-        pendingRow ? null : e("div", { class: "note mt6" }, "记录已处置；可前往审计与证据查看 resolved_" + (u.resolution || "") + " 审计记录。")
+        e("div", { class: "meta-line mt6" }, "原因：" + (u.reason || "—") + (u.resolved_at_ms ? " · 处置人 " + (u.resolved_by || "—") + " · " + fmtWhen(u.resolved_at_ms) + "（" + fmtWhen(u.created_at_ms) + " 创建）" : " · 创建于 " + fmtWhen(u.created_at_ms))),
+        idBox("技术标识", [["task / run / step", [u.task_id, u.run_id, u.step_id].join(" / ")], ["idempotency_key", u.idempotency_key], ["args_digest", u.args_digest]]),
+        pendingRow ? renderUnknownActions(u) : (readOnly() ? e("div", { class: "note mt6" }, "只读视图") : null),
+        pendingRow ? null : e("div", { class: "note mt6" }, "记录已处置；可前往审计与证据查看对应审计记录。")
       );
     })) : emptyBox("unknown 队列为空");
-    return e("div", null,
-      moduleHeader(m),
+    return e("div", { class: "stack" },
       e("div", { class: "facts" }, ...facts),
-      e("div", { class: "grid-2" },
-        card("职责与边界", null, e("div", { class: "module-desc" }, m.desc), e("div", { class: "mt8" }, moduleRefs(m)), e("div", { class: "mt8" }, moduleBoundary(m))),
-        card("配置摘要（只读）", null, e("div", { class: "kv-grid" },
-          kv("对账等待", "ReconcileStep 轮询 executed / not_executed / in_progress"),
-          kv("接管冻结", "takeover 信号/状态命中即暂停窗口，不转 unknown"),
-          kv("unknown 处置", "ops 角色；先写审计再更新记录与步骤"),
-          kv("合并操作", "终态 unknown 任务：takeover → resolve → release")
-        ), e("div", { class: "mt8" }, moduleBoundary(m)))
-      ),
-      e("div", { class: "mt10" }, card("活动接管（" + state.takeovers.length + "）", chip("HandoffView", "outline", "sm"), takeoverNodes)),
-      e("div", { class: "mt10" }, card("unknown 队列（" + state.unknown.length + "）", chip("待处置优先", "outline", "sm"), unknownNodes)),
-      e("div", { class: "mt10" }, moduleAudit(["reconcile", "takeover", "estop"], 10))
+      card("活动接管（" + state.takeovers.length + "）", null, takeoverNodes),
+      card("unknown 队列（" + state.unknown.length + "）", chip("待处置优先", "outline", "sm"), unknownNodes),
+      moduleAudit(["reconcile", "takeover", "estop"], 10)
     );
   }
 
@@ -3010,98 +2878,78 @@
     return actionButton("只读核对 get_ticket", "readonly-check", { taskId }, { sm: true, disabled: !allowed || Boolean(state.busy["ro:" + taskId]), title: allowed ? "只读工具；不落任务与记忆；写审计" : "需要值班/运维角色" });
   }
 
-  function renderSituationModule(m) {
+  function renderSituationModule() {
     const d = state.situationDetail || {};
     const legacy = state.situation || {};
     const legacyRows = Object.entries(legacy).map(([k, v]) => {
       const rec = v || {};
       return [
-        e("span", { class: "mono tiny" }, k),
-        e("span", { class: "mono tiny" }, rec.source || "—"),
-        e("span", { class: "mono tiny" }, rec.entity_id || "—"),
+        e("span", { class: "tiny" }, rec.source || "—"),
+        e("span", { class: "mono tiny" }, rec.entity_id || k),
         rec.trimmed ? chip("已摘要化", "violet", "sm") : chip("完整", "ok", "sm"),
-        e("span", { class: "tiny" }, rec.trimmed ? "仅元数据（sensitivity " + (rec.sensitivity || "—") + "）" : shortText(rec.last_event_type || rec.detail || rec, 70)),
-        e("span", { class: "tiny mono" }, fmtTime(rec.last_seen_ms))
+        e("span", { class: "tiny" }, rec.trimmed ? "仅元数据（敏感度 " + (rec.sensitivity || "—") + "）" : shortText(rec.last_event_type ? eventHuman({ event_type: rec.last_event_type }) : (rec.detail || rec), 64)),
+        e("span", { class: "tiny mono nowrap" }, fmtWhen(rec.last_seen_ms))
       ];
     });
     const sitRows = (arr, fields) => (arr || []).map((x) => fields.map((f) => e("td", { class: "tiny" + (f.mono ? " mono" : "") }, f.get(x))));
     const renderList = (title, arr, fields, emptyText) => card(title, chip(String((arr || []).length), "outline", "sm"), (arr || []).length ? simpleTable(fields.map((f) => f.label), sitRows(arr, fields), emptyText, { compact: true }) : emptyBox(emptyText));
     const trimmedCount = d.trimmed_count || 0;
     const facts = [
-      fact("revision", d.revision !== undefined ? d.revision : "—", "态势快照版本"),
-      fact("系统", (d.systems || []).length, "Systems"),
-      fact("实体", (d.entities || []).length, "Entities"),
-      fact("异常", (d.anomalies || []).length, "Anomalies"),
-      fact("依赖边", (d.edges || []).length, "Edges"),
+      fact("修订", d.revision !== undefined ? d.revision : "—", "态势快照版本"),
+      fact("系统", (d.systems || []).length, "可见系统"),
+      fact("实体", (d.entities || []).length, "可见实体"),
+      fact("异常", (d.anomalies || []).length, "未闭环异常"),
+      fact("依赖边", (d.edges || []).length, "系统依赖"),
       fact("已裁剪", trimmedCount, "超敏感度摘要化")
     ];
     const fieldsSystems = [
-      { label: "system_id", mono: true, get: (x) => x.system_id || "—" },
-      { label: "name", get: (x) => x.name || "—" },
-      { label: "owner", get: (x) => (x.owner_dept || x.owner || "—") },
-      { label: "health", get: (x) => statusBadge(x.health || x.status || "—") },
-      { label: "sensitivity", get: (x) => chip(x.sensitivity || "—", "outline", "sm") },
-      { label: "stale", get: (x) => String(Boolean(x.stale)) }
+      { label: "系统", mono: true, get: (x) => x.system_id || "—" },
+      { label: "名称", get: (x) => x.name || "—" },
+      { label: "负责部门", get: (x) => (x.owner_dept || x.owner || "—") },
+      { label: "健康", get: (x) => statusBadge(x.health || x.status || "—") },
+      { label: "数据陈旧", get: (x) => (x.stale ? chip("陈旧", "warn", "sm") : "—") }
     ];
     const fieldsEntities = [
-      { label: "entity", mono: true, get: (x) => (x.entity_id || "—") },
-      { label: "type", get: (x) => x.entity_type || "—" },
-      { label: "system", mono: true, get: (x) => x.system_id || "—" },
-      { label: "state / anomalies", get: (x) => statusBadge(x.health || x.status || "—") },
-      { label: "anomaly_count", get: (x) => String(x.anomaly_count !== undefined ? x.anomaly_count : "—") },
-      { label: "sensitivity", get: (x) => chip(x.sensitivity || "—", "outline", "sm") }
+      { label: "实体", mono: true, get: (x) => (x.entity_id || "—") },
+      { label: "类型", get: (x) => x.entity_type || "—" },
+      { label: "所属系统", mono: true, get: (x) => x.system_id || "—" },
+      { label: "状态", get: (x) => statusBadge(x.health || x.status || "—") },
+      { label: "异常数", get: (x) => String(x.anomaly_count !== undefined ? x.anomaly_count : "—") }
     ];
     const fieldsAnomalies = [
-      { label: "anomaly", mono: true, get: (x) => x.anomaly_id || "—" },
-      { label: "entity", mono: true, get: (x) => (x.entity_id || x.entity_type || "—") },
-      { label: "status", get: (x) => statusBadge(x.status || "—") },
-      { label: "summary", get: (x) => shortText(x.summary || x.title || "—", 60) },
-      { label: "sensitivity", get: (x) => chip(x.sensitivity || "—", "outline", "sm") }
+      { label: "对象", mono: true, get: (x) => (x.entity_id || x.entity_type || x.anomaly_id || "—") },
+      { label: "状态", get: (x) => statusBadge(x.status || "—") },
+      { label: "摘要", get: (x) => shortText(x.summary || x.title || "—", 64) }
     ];
     const fieldsEdges = [
-      { label: "from", mono: true, get: (x) => x.from || x.from_ref || "—" },
-      { label: "to", mono: true, get: (x) => x.to || x.to_ref || "—" },
-      { label: "type", get: (x) => x.edge_type || x.type || "—" },
-      { label: "sensitivity", get: (x) => chip(x.sensitivity || "—", "outline", "sm") }
+      { label: "起点", mono: true, get: (x) => x.from || x.from_ref || "—" },
+      { label: "终点", mono: true, get: (x) => x.to || x.to_ref || "—" },
+      { label: "类型", get: (x) => x.edge_type || x.type || "—" }
     ];
-    const memRows = state.memories.map((mm) => [
-      e("span", { class: "mono tiny" }, (mm.kind || mm.memory_kind || "—") + " / " + (mm.category || "—")),
-      e("span", { class: "tiny break" }, shortText(mm.summary || mm.text || "—", 90)),
-      e("span", { class: "tiny mono" }, mm.scope || "—"),
-      chip(mm.sensitivity || "—", "info", "sm"),
-      statusBadge(mm.status || mm.admission || mm.state || "—"),
-      e("span", { class: "tiny mono" }, mm.source_ref || mm.ref || mm.memory_id || "—")
-    ]);
-    return e("div", null,
-      moduleHeader(m),
+    const memRows = state.memories.map((mm) => {
+      const kind = String(mm.kind || mm.memory_kind || "—");
+      const kindLabel = { procedural: "程序", semantic: "语义", episodic: "情景" }[kind] || kind;
+      return [
+        e("span", { class: "tiny" }, kindLabel + (mm.category ? " · " + mm.category : "")),
+        e("span", { class: "tiny break" }, shortText(mm.summary || mm.text || "—", 84)),
+        e("span", { class: "tiny mono" }, mm.scope || "—"),
+        chip(mm.sensitivity || "—", "info", "sm"),
+        statusBadge(mm.status || mm.admission || mm.state || "—"),
+        e("span", { class: "tiny break" }, shortText(mm.source_ref || mm.ref || mm.memory_id || "—", 40))
+      ];
+    });
+    return e("div", { class: "stack" },
       e("div", { class: "facts" }, ...facts),
-      trimmedCount > 0 ? e("div", { class: "alert warn mb10" }, "敏感度裁剪：当前视图有 " + trimmedCount + " 条对象超敏感度上限，已按服务端规则摘要化（仅保留存在/健康/异常计数）。") : null,
-      e("div", { class: "grid-2" },
-        card("职责与边界", null, e("div", { class: "module-desc" }, m.desc), e("div", { class: "mt8" }, moduleRefs(m)), e("div", { class: "mt8" }, moduleBoundary(m))),
-        card("查询口径（只读）", null, e("div", { class: "kv-grid" },
-          kv("generated_at", fmtTime(d.generated_at)),
-          kv("counts", jsonText(d.counts || {})),
-          kv("anomaly_counts", jsonText(d.anomaly_counts || {})),
-          kv("stale_count", String(d.stale_count !== undefined ? d.stale_count : "—")),
-          kv("trimmed_count", String(trimmedCount)),
-          kv("dept", (state.identity && state.identity.dept_id) || "—")
-        ), e("div", { class: "mt8" }, moduleBoundary(m)))
+      trimmedCount > 0 ? e("div", { class: "alert warn" }, "敏感度裁剪：当前视图有 " + trimmedCount + " 条对象超敏感度上限，已按服务端规则摘要化。") : null,
+      card("态势对象", chip("服务端裁剪为准", "outline", "sm"),
+        legacyRows.length ? simpleTable(["来源", "对象", "状态", "详情", "最近更新"], legacyRows, "暂无态势映射", { compact: true }) : emptyBox("暂无态势对象")
       ),
-      e("div", { class: "mt10" }, card("态势对象（裁剪后映射）", chip("服务端裁剪为准", "outline", "sm"),
-        legacyRows.length ? simpleTable(["key", "source", "entity", "状态", "详情", "last_seen"], legacyRows, "暂无态势映射", { compact: true }) : emptyBox("暂无态势对象")
-      )),
-      e("div", { class: "grid-2 mt10" },
-        renderList("系统", d.systems, fieldsSystems, "暂无系统"),
-        renderList("实体", d.entities, fieldsEntities, "暂无实体")
+      e("div", { class: "grid-2" }, renderList("系统", d.systems, fieldsSystems, "暂无系统"), renderList("实体", d.entities, fieldsEntities, "暂无实体")),
+      e("div", { class: "grid-2" }, renderList("异常", d.anomalies, fieldsAnomalies, "暂无异常"), renderList("依赖边", d.edges, fieldsEdges, "暂无依赖边")),
+      card("记忆（" + state.memories.length + "）", chip("候选不参与检索 · 不含自由文本原文", "outline", "sm"),
+        memRows.length ? simpleTable(["类型", "摘要", "范围", "敏感度", "状态", "来源引用"], memRows, "暂无记忆", { compact: true }) : emptyBox("当前视图无记忆记录或已裁剪")
       ),
-      e("div", { class: "grid-2 mt10" },
-        renderList("异常", d.anomalies, fieldsAnomalies, "暂无异常"),
-        renderList("依赖边", d.edges, fieldsEdges, "暂无依赖边")
-      ),
-      e("div", { class: "mt10" }, card("记忆（" + state.memories.length + "）", chip("候选不参与检索 · 不含自由文本原文", "outline", "sm"),
-        memRows.length ? simpleTable(["kind / category", "摘要", "scope", "敏感度", "状态", "来源引用"], memRows, "暂无记忆", { compact: true }) : emptyBox("当前视图无记忆记录或已裁剪")
-      )),
-      e("div", { class: "mt10" }, moduleAudit(["situation", "memory"], 8))
+      moduleAudit(["situation", "memory"], 8)
     );
   }
 
@@ -3111,116 +2959,133 @@
     return (state.audit.records || []).filter((r) => {
       if (f.event_type && r.event_type !== f.event_type) return false;
       if (f.task_id && !String(r.task_id || "").includes(f.task_id.trim())) return false;
+      if (r.event_type === "degradation" && !state.auditFilter.show_degradation && f.event_type !== "degradation") return false;
       if (kw) {
-        const hay = [r.audit_id, r.event_type, r.decision, r.task_id, r.touchpoint_id, r.detail, r.principal && r.principal.user_id, r.requester_id].join(" ").toLowerCase();
+        const hay = [r.audit_id, r.event_type, r.decision, auditPhrase(r), r.task_id, r.touchpoint_id, r.detail, r.principal && r.principal.user_id, r.requester_id].join(" ").toLowerCase();
         if (!hay.includes(kw)) return false;
       }
       return true;
     }).sort((a, b) => (b.seq || 0) - (a.seq || 0));
   }
 
-  function renderAuditModule(m) {
+  function renderAuditModule() {
     const chain = state.audit.chain || {};
     const all = state.audit.records || [];
     const types = Array.from(new Set(all.map((r) => r.event_type).filter(Boolean))).sort();
-    const ifType = new Set(["intent", "approval", "command", "receipt", "reconcile", "takeover", "estop", "admin", "auth", "funnel", "situation", "memory"]);
-    for (const t of types) ifType.add(t);
     const rows = filteredAudit();
     if (!state.auditFocus && rows.length) state.auditFocus = rows[0].audit_id;
     const selected = all.find((r) => r.audit_id === state.auditFocus) || rows[0] || null;
     const valid = chain.valid === true;
-    const chainBar = e("div", { class: "card", dataset: { chainValid: valid ? "true" : "false" } },
+    const chainBar = e("div", { class: "card chain-bar", dataset: { chainValid: valid ? "true" : "false" } },
       e("div", { class: "row wrap" },
-        e("span", { class: "chain-valid " + (valid ? "ok" : "danger") }, "valid=" + String(valid)),
-        e("span", { class: "mono tiny" }, "count " + (chain.count !== undefined ? chain.count : all.length)),
-        e("span", { class: "mono tiny" }, "broken_seq " + (chain.broken_seq !== undefined ? chain.broken_seq : "—")),
-        e("span", { class: "mono tiny break" }, "last_hash " + shortHash(chain.last_hash || chain.last_record_hash || "")),
+        e("span", { class: "chain-valid " + (valid ? "ok" : "danger") }, valid ? "哈希链正常 valid=true" : "哈希链异常 valid=false"),
+        e("span", { class: "meta-line" }, "共 " + (chain.count !== undefined ? chain.count : all.length) + " 条" + (chain.broken_seq !== undefined ? " · 断裂序号 " + chain.broken_seq : "")),
         e("span", { class: "spacer" }),
-        chip("链校验以服务端 /audit Verify 为准", "outline", "sm")
+        chip("校验以服务端为准", "outline", "sm")
       )
     );
-    const filterBar = e("div", { class: "toolbar mb10" },
-      e("label", { class: "field-label-sm", for: "audit-filter-type" }, "event_type"),
+    const filterBar = e("div", { class: "toolbar" },
+      e("label", { class: "field-label-sm", for: "audit-filter-type" }, "类型"),
       e("select", {
-        id: "audit-filter-type", class: "select",
+        id: "audit-filter-type", class: "select sm",
         onChange: (ev) => { state.auditFilter.event_type = ev.target.value; renderApp(); }
-      }, [["", "全部类型"]].concat(Array.from(ifType).sort().map((t) => [t, t])).map(([val, label]) => {
+      }, [["", "全部类型"]].concat(Array.from(new Set(types)).sort().map((t) => [t, eventLabel(t) + " · " + t])).map(([val, label]) => {
         const o = e("option", { value: val }, label); o.selected = state.auditFilter.event_type === val; return o;
       })),
-      e("label", { class: "field-label-sm", for: "audit-filter-task" }, "task_id"),
+      e("label", { class: "field-label-sm", for: "audit-filter-task" }, "任务"),
       e("input", {
-        id: "audit-filter-task", class: "input sm", type: "text", placeholder: "按 task_id 过滤", value: state.auditFilter.task_id,
+        id: "audit-filter-task", class: "input sm", type: "text", placeholder: "任务标识片段", value: state.auditFilter.task_id,
         onChange: (ev) => { state.auditFilter.task_id = ev.target.value; renderApp(); }
       }),
       e("label", { class: "field-label-sm", for: "audit-filter-keyword" }, "关键词"),
       e("input", {
-        id: "audit-filter-keyword", class: "input sm", type: "text", placeholder: "decision / detail / principal", value: state.auditFilter.keyword,
+        id: "audit-filter-keyword", class: "input sm", type: "text", placeholder: "动作 / 详情 / 操作者", value: state.auditFilter.keyword,
         onChange: (ev) => { state.auditFilter.keyword = ev.target.value; renderApp(); }
       }),
+      e("label", { class: "toggle" },
+        e("input", {
+          id: "audit-filter-degradation", type: "checkbox", checked: Boolean(state.auditFilter.show_degradation),
+          onChange: (ev) => { state.auditFilter.show_degradation = ev.target.checked; renderApp(); }
+        }),
+        e("span", null, "含系统降级")
+      ),
       actionButton("清空筛选", "clear-audit-filters", null, { sm: true })
     );
-    const tableRows = rows.slice(0, 150).map((r) => e("tr", {
-      class: "clickable" + (selected && selected.audit_id === r.audit_id ? " selected" : ""),
-      dataset: { auditId: r.audit_id },
-      onClick: () => { state.auditFocus = r.audit_id; renderApp(); }
-    },
-      e("td", { class: "mono tiny" }, "#" + (r.seq || "")),
-      e("td", { class: "mono tiny" }, fmtTime(r.timestamp_ms)),
-      e("td", { class: "mono tiny" }, r.audit_id || "—"),
-      e("td", { class: "mono tiny" }, (r.event_type || "—") + " / " + (r.decision || "—")),
-      e("td", { class: "mono tiny break" }, r.task_id || "—"),
-      e("td", { class: "mono tiny" }, r.touchpoint_id || "—"),
-      e("td", { class: "tiny break" }, (r.principal && r.principal.user_id) || r.requester_id || "—"),
-      e("td", { class: "tiny break" }, shortText(r.detail || "", 70))
-    ));
-    const evidence = selected ? card("证据详情 · " + selected.audit_id, chip("已选中", "info", "sm"),
+    const tableRows = rows.slice(0, 150).map((r) => {
+      const task = r.task_id ? taskById(r.task_id) : null;
+      const target = task ? taskLabel(task) : (r.touchpoint_id || (r.task_id ? shortText(r.task_id, 28) : "—"));
+      return e("tr", {
+        class: "clickable" + (selected && selected.audit_id === r.audit_id ? " selected" : ""),
+        dataset: { auditId: r.audit_id },
+        onClick: () => { state.auditFocus = r.audit_id; renderApp(); }
+      },
+        e("td", null, e("span", { class: "tiny mono nowrap" }, fmtWhen(r.timestamp_ms))),
+        e("td", null, e("div", { class: "audit-action" }, e("span", { class: "audit-phrase" }, auditPhrase(r)), e("code", { class: "audit-token" }, (r.event_type || "—") + "/" + (r.decision || "—")))),
+        e("td", null, e("span", { class: "tiny break" }, target)),
+        e("td", null, e("span", { class: "tiny" }, (r.principal && r.principal.user_id) || r.requester_id || "—")),
+        e("td", null, e("span", { class: "tiny muted break" }, shortText(r.detail || "", 56)))
+      );
+    });
+    const side = selected ? {
+      target: selected.task_id ? (taskById(selected.task_id) ? taskLabel(taskById(selected.task_id)) : shortText(selected.task_id, 28)) : (selected.touchpoint_id || "—"),
+      actor: (selected.principal && selected.principal.user_id) || selected.requester_id || "—",
+      tech: [
+        ["audit_id", selected.audit_id], ["seq", String(selected.seq)],
+        ["dept_id / requester_id", (selected.dept_id || "—") + " / " + (selected.requester_id || "—")],
+        ["task / run / step", (selected.task_id || "—") + " / " + (selected.run_id || "—") + " / " + (selected.step_id || "—")],
+        ["touchpoint_id", selected.touchpoint_id],
+        ["principal", selected.principal ? [(selected.principal.user_id || ""), (selected.principal.agent_id || ""), (selected.principal.client_id || "")].filter(Boolean).join(" · ") : ""],
+        ["jti / act_chain", (selected.jti || "—") + " / " + ((selected.act_chain || []).join(" → ") || "—")],
+        ["args_digest", selected.args_digest], ["result_digest", selected.result_digest],
+        ["idempotency_key", selected.idempotency_key], ["receipt_id", selected.receipt_id],
+        ["approval_ticket_id", selected.approval_ticket_id], ["policy_version", selected.policy_id_version],
+        ["trace_id", selected.trace_id], ["model_profile", selected.model_profile],
+        ["token_usage / cost_usd", (selected.token_usage || 0) + " / " + (selected.cost_usd || 0)],
+        ["prev_hash", selected.prev_hash], ["record_hash", selected.record_hash],
+        ["archived", String(Boolean(selected.archived))]
+      ]
+    } : null;
+    const evidence = selected ? card("证据详情", chip("已选中", "info", "sm"),
+      e("div", { class: "evidence-head" },
+        e("b", null, auditPhrase(selected)),
+        e("code", { class: "audit-token" }, (selected.event_type || "—") + "/" + (selected.decision || "—"))
+      ),
       e("div", { class: "kv-grid" },
-        kv("audit_id", selected.audit_id, true), kv("seq", String(selected.seq), true), kv("timestamp", fmtTime(selected.timestamp_ms)),
-        kv("event_type / decision", (selected.event_type || "—") + " / " + (selected.decision || "—")),
-        kv("dept_id / requester_id", (selected.dept_id || "—") + " / " + (selected.requester_id || "—")),
-        kv("task / run / step", (selected.task_id || "—") + " / " + (selected.run_id || "—") + " / " + (selected.step_id || "—"), true),
-        kv("touchpoint_id", selected.touchpoint_id || "—", true),
-        kv("principal", selected.principal ? [(selected.principal.user_id || ""), (selected.principal.agent_id || ""), (selected.principal.client_id || "")].filter(Boolean).join(" · ") : "—"),
-        kv("jti / act_chain", (selected.jti || "—") + " / " + ((selected.act_chain || []).join(" → ") || "—"), true),
-        kv("args_digest", selected.args_digest || "—", true), kv("result_digest", selected.result_digest || "—", true),
-        kv("idempotency_key", selected.idempotency_key || "—", true),
-        kv("receipt_id", selected.receipt_id || "—", true), kv("approval_ticket_id", selected.approval_ticket_id || "—", true),
-        kv("policy_version", selected.policy_id_version || "—", true), kv("trace_id", selected.trace_id || "—", true),
-        kv("model_profile", selected.model_profile || "—", true), kv("token_usage / cost_usd", (selected.token_usage || 0) + " / " + (selected.cost_usd || 0)),
-        kv("prev_hash", selected.prev_hash || "—", true), kv("record_hash", selected.record_hash || "—", true),
-        kv("archived", String(Boolean(selected.archived)))
+        kv("时间", fmtWhen(selected.timestamp_ms)),
+        kv("对象", side.target),
+        kv("操作者", side.actor),
+        kv("部门", selected.dept_id || "—")
       ),
-      e("div", { class: "q-label mt10" }, "DETAIL"),
-      monoList(selected.detail || "—")
+      e("div", { class: "section-k mt10" }, "详情"),
+      monoList(selected.detail || "—"),
+      idBox("技术标识与哈希", side.tech)
     ) : card("证据详情", null, emptyBox("选择一条审计记录查看证据"));
-    return e("div", null,
-      moduleHeader(m),
+    return e("div", { class: "stack" },
       chainBar,
-      e("div", { class: "mt10" }, filterBar),
-      e("div", { class: "stack" },
-        card("审计记录（" + rows.length + " 条匹配 / 共 " + all.length + " 条）", chip("点击行选中证据", "outline", "sm"),
-          e("div", { class: "table-wrap" },
-            e("table", { class: "table compact", id: "audit-table" },
-              e("thead", null, e("tr", null, ["seq", "时间", "audit_id", "event / decision", "task", "touchpoint", "principal", "detail"].map((h) => e("th", null, h)))),
-              e("tbody", { id: "audit-table-body" }, tableRows.length ? tableRows : e("tr", null, e("td", { colspan: 8 }, e("div", { class: "empty" }, "没有符合条件的审计记录"))))
-            )
+      filterBar,
+      card("审计记录（" + rows.length + " 条匹配 / 共 " + all.length + " 条）", chip("点击行查看证据", "outline", "sm"),
+        e("div", { class: "table-wrap scroll-box" },
+          e("table", { class: "table compact", id: "audit-table" },
+            e("thead", null, e("tr", null, ["时间", "动作", "对象", "操作者", "摘要"].map((h) => e("th", null, h)))),
+            e("tbody", { id: "audit-table-body" }, tableRows.length ? tableRows : e("tr", null, e("td", { colspan: 5 }, e("div", { class: "empty" }, "没有符合条件的审计记录"))))
           )
-        ),
-        evidence
+        )
       ),
-      e("div", { class: "mt10" }, card("回执证据摘要", routeButton("命令与回执模块 →", "module", "command-receipt", { sm: true }),
-        simpleTable(["receipt", "task", "tool", "decision/outcome", "验签", "对账", "幂等"], (state.receipts || []).slice(0, 8).map((r) => [
-          e("span", { class: "mono tiny" }, r.receipt_id || "—"), e("span", { class: "mono tiny" }, r.task_id || "—"), e("span", { class: "mono tiny" }, r.tool_name || "—"),
-          e("span", { class: "mono tiny" }, (r.decision || "—") + "/" + (r.outcome || "—")),
-          badge(r.signature_status || (r.signature_valid ? "verified" : "unverified"), r.signature_valid ? "ok" : "warn"),
-          badge(r.reconcile_status || "—", statusTone(r.reconcile_status)),
+      evidence,
+      card("回执证据摘要", routeButton("命令与回执模块 →", "module", "command-receipt", { sm: true }),
+        simpleTable(["工具", "任务", "决定 / 结果", "验签", "对账", "幂等"], (state.receipts || []).slice(0, 8).map((r) => [
+          e("span", { class: "tiny mono" }, r.tool_name || "—"),
+          e("span", { class: "tiny break" }, taskLabel(r.task_id ? taskById(r.task_id) : null)),
+          e("span", { class: "tiny" }, humanStatus(r.decision) + " / " + humanStatus(r.outcome)),
+          badge(humanStatus(r.signature_status || (r.signature_valid ? "verified" : "unverified")), r.signature_valid ? "ok" : "warn"),
+          badge(humanStatus(r.reconcile_status || "—"), statusTone(r.reconcile_status)),
           r.idempotency_hit ? chip("幂等命中", "warn", "sm") : "—"
         ]), "暂无回执", { compact: true })
-      ))
+      )
     );
   }
 
-  function renderStorageModule(m) {
+  function renderStorageModule() {
     const p = state.pipeline || {};
     const connections = p.connections || [];
     const consumers = p.consumers || {};
@@ -3230,49 +3095,38 @@
     const facts = [
       fact("传输模式", p.transport_mode || "—", "南向 gRPC 绑定"),
       fact("身份提供方", p.identity_provider || "—", "北向 IdP / 控制面"),
-      fact("冷启动", p.cold_start ? "进行中" : "已结束", "forced " + String(Boolean(p.cold_start_forced))),
+      fact("冷启动", p.cold_start ? "进行中" : "已结束", "强制 " + (p.cold_start_forced ? "是" : "否")),
       fact("连接", connections.length, "活跃 gRPC 连接"),
-      fact("信用 / backlog", (p.credit !== undefined ? p.credit : "—") + " / " + (p.backlog !== undefined ? p.backlog : "—"), p.credit_action || "—"),
-      fact("吊销证书", p.revoked_certs !== undefined ? p.revoked_certs : 0, "CRL/吊销表")
+      fact("信用 / 积压", (p.credit !== undefined ? p.credit : "—") + " / " + (p.backlog !== undefined ? p.backlog : "—"), p.credit_action || "—"),
+      fact("吊销证书", p.revoked_certs !== undefined ? p.revoked_certs : 0, "证书吊销表")
     ];
-    const statRows = Object.entries(stats).sort((a, b) => a[0].localeCompare(b[0])).map(([k, v]) => [e("span", { class: "mono tiny" }, k), e("span", { class: "mono" }, String(v))]);
-    const consumerRows = Object.entries(consumers).map(([k, v]) => [
-      e("span", { class: "mono tiny" }, k), e("span", { class: "mono" }, String(v)), e("span", { class: "mono" }, String(acked[k] !== undefined ? acked[k] : "—")),
-      e("span", { class: "mono" }, String(Math.max(0, Number(latest) - Number(v))))
-    ]);
     const connRows = connections.map((c) => [
-      e("span", { class: "mono tiny" }, c.touchpoint_id || "—"), statusBadge(c.state || "—"),
-      e("span", { class: "mono tiny" }, c.connection_id || "—"),
-      e("span", { class: "mono tiny" }, String(c.lag_ms !== undefined ? c.lag_ms + "ms" : "—")),
-      e("span", { class: "mono tiny" }, String(c.queue_depth !== undefined ? c.queue_depth : "—") + " / " + String(c.credits_remaining !== undefined ? c.credits_remaining : "—")),
-      e("span", { class: "mono tiny" }, fmtClock(c.last_heartbeat_ms)),
-      e("span", { class: "mono tiny" }, String(c.acked_command_seq !== undefined ? c.acked_command_seq : "—")),
-      e("span", { class: "tiny break" }, c.cert_identity || "—")
+      e("span", { class: "mono tiny" }, c.touchpoint_id || "—"),
+      statusBadge(c.state || "—"),
+      e("span", { class: "mono tiny" }, c.lag_ms !== undefined ? c.lag_ms + "ms" : "—"),
+      e("span", { class: "mono tiny" }, (c.queue_depth !== undefined ? c.queue_depth : "—") + " / " + (c.credits_remaining !== undefined ? c.credits_remaining : "—")),
+      e("span", { class: "mono tiny" }, fmtClock(c.last_heartbeat_ms))
     ]);
-    const access = state.registry.touchpoint_access || {};
-    const expected = access.expected_touchpoints || [];
-    return e("div", null,
-      moduleHeader(m),
+    const consumerRows = Object.entries(consumers).map(([k, v]) => [
+      e("span", { class: "tiny" }, CONSUMER_LABELS[k] || k),
+      e("span", { class: "mono tiny" }, String(v)),
+      e("span", { class: "mono tiny" }, String(acked[k] !== undefined ? acked[k] : "—")),
+      e("span", { class: "mono tiny" }, String(Math.max(0, Number(latest) - Number(v))))
+    ]);
+    const statRows = Object.entries(stats).sort((a, b) => a[0].localeCompare(b[0])).map(([k, v]) => [["统计项", k], String(v)]);
+    const connTech = connections.map((c) => ["连接 " + (c.touchpoint_id || "—"), [c.connection_id || "", c.cert_identity || "", c.acked_command_seq !== undefined ? "acked " + c.acked_command_seq : ""].filter(Boolean).join(" · ")]);
+    return e("div", { class: "stack" },
       e("div", { class: "facts" }, ...facts),
-      e("div", { class: "grid-2" },
-        card("职责与边界", null, e("div", { class: "module-desc" }, m.desc), e("div", { class: "mt8" }, moduleRefs(m)), e("div", { class: "mt8" }, moduleBoundary(m))),
-        card("运行时配置（只读快照）", null, e("div", { class: "kv-grid" },
-          kv("transport_mode", p.transport_mode || "—", true),
-          kv("identity_provider", p.identity_provider || "—", true),
-          kv("cold_start / forced", String(Boolean(p.cold_start)) + " / " + String(Boolean(p.cold_start_forced)), true),
-          kv("expected_touchpoints", (p.expected_touchpoints || []).join(", ") || "—", true),
-          kv("credit / credit_action", (p.credit !== undefined ? p.credit : "—") + " / " + (p.credit_action || "—"), true),
-          kv("revoked_certs", String(p.revoked_certs !== undefined ? p.revoked_certs : 0)),
-          kv("latest_seq / backlog", latest + " / " + (p.consumer_backlog || 0), true),
-          kv("白名单 / 已发现", expected.length + " / " + (state.registry.touchpoints || []).length)
-        ), e("div", { class: "mt8" }, moduleBoundary(m)))
+      card("触点连接（" + connections.length + "）", routeButton("部署与运维配置 →", "manage", "ops-config", { sm: true }),
+        simpleTable(["触点", "状态", "延迟", "队列 / 信用", "心跳"], connRows, "暂无连接", { compact: true })
       ),
-      e("div", { class: "mt10" }, card("触点连接（" + connections.length + "）", routeButton("部署与运维配置 →", "manage", "ops-config", { sm: true }),
-        simpleTable(["touchpoint", "state", "connection_id", "lag", "queue / credit", "心跳", "acked_seq", "cert_identity"], connRows, "暂无连接", { compact: true })
-      )),
-      e("div", { class: "grid-2 mt10" },
-        card("消费者游标", null, simpleTable(["consumer", "cursor", "acked", "落后"], consumerRows, "暂无消费者", { compact: true })),
-        card("网关统计（只读）", null, simpleTable(["metric", "value"], statRows, "暂无统计", { compact: true }))
+      e("div", { class: "grid-2" },
+        card("消费者游标", null, simpleTable(["消费者", "位置", "已确认", "落后"], consumerRows, "暂无消费者", { compact: true })),
+        card("运行明细", null,
+          e("div", { class: "note" }, "运行时配置：" + [p.transport_mode || "—", p.identity_provider || "—", "expected " + ((p.expected_touchpoints || []).join(", ") || "—")].join(" · ")),
+          idBox("连接标识", connTech),
+          idBox("网关统计", statRows)
+        )
       )
     );
   }
@@ -3294,27 +3148,22 @@
   function gateSideCard(pageId) {
     const children = [];
     children.push(e("div", { class: "gate-card" },
-      e("div", { class: "card-title" }, "eval.Gate · 策略/变更受控入口", chip("受控", "outline", "sm")),
-      e("div", { class: "card-sub mt6" }, "控制台只读预览门禁步骤与候选摘要；策略、模型档位、预算与资产发布必须由 platform_ops 经控制面强制过 eval.Gate 执行，控制台不直接写运行时。"),
+      e("div", { class: "card-title" }, "eval.Gate · 受控入口", chip("受控", "outline", "sm")),
+      e("div", { class: "card-sub mt6" }, "控制台只读预览；策略、模型、预算与资产变更由 platform_ops 在控制面过门禁执行。"),
       e("div", { class: "gate-steps" },
-        [["1", "候选提交", "草稿/候选摘要与变更绑定"], ["2", "eval.Gate 评测", "用例通过率 + 零容忍失败检查"], ["3", "版本化下发", "仅 platform_ops 受控执行"]].map(([n, t, d]) => e("div", { class: "gate-step" }, e("span", { class: "gate-num" }, n), e("div", null, e("b", null, t), d)))
+        [["1", "提交候选", "摘要与版本绑定"], ["2", "eval.Gate 评测", "通过率 + 零容忍失败"], ["3", "版本化下发", "仅 platform_ops 执行"]].map(([n, t, d]) => e("div", { class: "gate-step" }, e("span", { class: "gate-num" }, n), e("div", null, e("b", null, t), d)))
       )
     ));
     if (readOnly()) {
-      children.push(e("div", { class: "note mt8" }, "auditor 只读视图：不提供 Gate 受控入口按钮。"));
+      children.push(e("div", { class: "note mt8" }, "auditor 只读视图：不提供 Gate 受控入口。"));
     } else if (canOps()) {
       children.push(e("div", { class: "row wrap mt10" },
         actionButton("打开 Gate 弹窗", "open-gate", { gate: pageId }, { cls: "primary", sm: true }),
         e("span", { class: "tiny muted" }, "ops 受控入口（只读核对）")
       ));
     } else {
-      children.push(e("div", { class: "alert info mt8" }, "只读可见：L3 管理页对 security_oncall / domain_owner 等角色只读展示；Gate 弹窗受控入口仅具备 ops 角色可打开。"));
+      children.push(e("div", { class: "alert info mt8" }, "只读可见：Gate 受控入口仅具备 ops 角色可打开。"));
     }
-    children.push(e("div", { class: "row wrap mt8" },
-      routeButton("策略与触发", "manage", "policy", { sm: true }),
-      routeButton("资产与发布门禁", "manage", "assets", { sm: true }),
-      routeButton("部署与运维配置", "manage", "ops-config", { sm: true })
-    ));
     return card("受控入口", null, e("div", { class: "stack" }, ...children));
   }
 
@@ -3326,10 +3175,10 @@
   }
 
   function manageHeader(m, extra) {
-    return viewHead("管理 · " + m.name, "第三层 · 管理与配置 · " + m.desc + "（只读展示；变更经服务端受控门禁流程）", [
-      chip(readOnly() ? "只读视图" : (canOps() ? "ops · 受控入口可用" : "只读可见"), readOnly() ? "violet" : (canOps() ? "ok" : "outline"), "sm"),
-      routeButton("总图 →", "map", "", { sm: true })
-    ]);
+    const tags = [];
+    if (extra) tags.push(extra);
+    tags.push(chip(readOnly() ? "只读视图" : (canOps() ? "受控入口可用" : "只读可见"), readOnly() ? "violet" : (canOps() ? "ok" : "outline"), "sm"));
+    return viewHead("", "", tags);
   }
 
   function derivedTriggers() {
@@ -3351,37 +3200,28 @@
   function renderPolicyPage(m) {
     const triggers = derivedTriggers();
     const f = (state.pipeline && state.pipeline.funnel) || {};
+    const dropped = (f.dropped_no_rule_match || 0) + (f.dropped_threshold_not_met || 0) + (f.dropped_storm_suppression || 0) + (f.trigger_no_match || 0);
     const rows = triggers.map((g) => [
-      e("span", { class: "mono tiny" }, g.trigger_id), e("span", { class: "mono tiny" }, g.policy_version),
+      e("span", { class: "mono tiny" }, g.trigger_id),
       e("span", { class: "mono" }, String(g.count)),
-      e("span", { class: "tiny break" }, Array.from(g.skills).join(", ") || "—"),
-      e("span", { class: "tiny mono" }, Array.from(g.depts).join(", ") || "—"),
+      e("span", { class: "tiny break" }, Array.from(g.skills).map(skillRefText).join(", ") || "—"),
+      e("span", { class: "tiny nowrap" }, Array.from(g.depts).join(", ") || "—"),
       chip(g.max_sens || "—", "info", "sm"),
-      e("span", { class: "tiny" }, Object.entries(g.statuses).map(([k, v]) => k + ":" + v).join(" · ")),
-      e("span", { class: "tiny mono" }, fmtTime(g.last_ms))
+      e("span", { class: "tiny" }, Object.entries(g.statuses).map(([k, v]) => humanStatus(k) + " " + v).join(" · ")),
+      e("span", { class: "tiny mono nowrap" }, fmtWhen(g.last_ms))
     ]);
     const main = [
       card("触发策略（由真实任务观测派生）", chip("只读", "outline", "sm"),
-        simpleTable(["trigger_id", "policy_version", "任务数", "观测 skills", "部门", "最大敏感度", "状态分布", "最近触发"], rows, "暂无任务触发记录（触发策略由服务端 core.json 配置）", { compact: true })
+        simpleTable(["触发规则", "任务数", "使用 Skill", "部门", "最高敏感度", "状态分布", "最近触发"], rows, "暂无任务触发记录（触发策略由服务端配置）", { compact: true })
       ),
       card("漏斗与触发计数", null, e("div", { class: "facts" },
-        fact("l1_entered", f.l1_entered || 0, "L1 入口"), fact("l1_passed", f.l1_passed || 0, "L1 通过"),
-        fact("triggered", f.triggered || 0, "触发"), fact("estop_blocked", f.estop_blocked || 0, "急停阻断"),
-        fact("takeover_blocked", f.takeover_blocked || 0, "接管阻断"), fact("dropped", (f.dropped_no_rule_match || 0) + (f.dropped_threshold_not_met || 0) + (f.dropped_storm_suppression || 0) + (f.trigger_no_match || 0), "丢弃")
+        fact("L1 入口", f.l1_entered || 0, "进入漏斗"),
+        fact("L1 通过", f.l1_passed || 0, "规则通过"),
+        fact("触发任务", f.triggered || 0, "达到触发条件"),
+        fact("急停阻断", f.estop_blocked || 0, "急停期间拦截"),
+        fact("接管阻断", f.takeover_blocked || 0, "接管期间拦截"),
+        fact("规则丢弃", dropped, "未命中 / 阈值 / 风暴抑制")
       )),
-      card("策略字段与生命周期（只读口径）", null,
-        e("div", { class: "kv-grid" },
-          kv("dept_id / source", "触发作用域与事件源绑定"),
-          kv("target_skill", "目标 skill 与版本由服务端绑定"),
-          kv("wakeup_quota", "三层唤醒配额与预算上限"),
-          kv("max_sensitivity", "触发任务敏感度上限"),
-          kv("budget", "五维预算（tools / wall / tokens / cost / wakeups）"),
-          kv("policy_version", "策略版本化并写审计")
-        ),
-        e("div", { class: "row wrap mt8" },
-          chip("1 候选摘要", "outline", "sm"), chip("2 eval.Gate 评测", "outline", "sm"), chip("3 版本化下发", "outline", "sm"), chip("4 审计与回滚", "outline", "sm")
-        )
-      ),
       moduleAudit(["approval", "admin", "intent"], 8)
     ];
     return e("div", null, manageHeader(m), manageLayout(main, [gateSideCard("policy")]));
@@ -3403,25 +3243,23 @@
     const models = derivedModels();
     const id = state.identity || {};
     const caps = state.capabilities || {};
+    const degr = state.degradations || [];
     const main = [
-      card("已观测模型档位映射（由任务派生）", chip("只读", "outline", "sm"),
-        simpleTable(["tier → profile", "任务数", "skills", "示例任务"], models.map((g) => [
-          e("span", { class: "mono tiny" }, g.key), e("span", { class: "mono" }, String(g.count)),
-          e("span", { class: "tiny break" }, Array.from(g.skills).join(", ") || "—"),
-          e("span", { class: "tiny mono" }, g.tasks.slice(0, 3).join(", "))
+      card("已观测模型档位", chip("由任务派生", "outline", "sm"),
+        simpleTable(["档位 → 模型", "任务数", "使用 Skill"], models.map((g) => [
+          e("span", { class: "mono tiny break" }, g.key),
+          e("span", { class: "mono" }, String(g.count)),
+          e("span", { class: "tiny break" }, Array.from(g.skills).map(skillRefText).join(", ") || "—")
         ]), "暂无任务模型档位记录", { compact: true })
       ),
-      card("当前身份敏感度与能力协商", null, e("div", { class: "kv-grid" },
-        kv("subject / dept", (id.subject || "—") + " / " + (id.dept_id || "—")),
-        kv("roles", roles().join(" / ") || "无"),
-        kv("max_sensitivity", id.max_sensitivity || "S0", true),
-        kv("streaming / approval_ui / push", String(Boolean(caps.streaming)) + " / " + String(Boolean(caps.approval_ui)) + " / " + String(Boolean(caps.push))),
-        kv("max_message_bytes", String(caps.max_message_bytes || "—")),
-        kv("degradations", (state.degradations || []).length ? state.degradations.map((d) => d.capability + ":" + d.from + "→" + d.to).join("；") : "无")
-      )),
-      card("网关边界与合规口径（只读）", null,
-        e("div", { class: "module-desc" }, "模型提供方、允许主机白名单、DLP 守卫与出站凭证拦截均由服务端配置与执行；控制台只显示已观测映射与当前身份上限，不展示或修改密钥。"),
-        e("div", { class: "mt8" }, moduleBoundary({ boundary: "生产模式强制 provider=anspire、HTTPS 与主机白名单；S2/S3 默认摘要化；模型资产发布需过 eval.Gate。" }))
+      card("当前身份与能力", null,
+        e("div", { class: "meta-line" }, [id.subject || "—", id.dept_id || "—", (roles().join(" / ") || "无角色"), "敏感度上限 " + (id.max_sensitivity || "S0")].join(" · ")),
+        e("div", { class: "note mt6" }, "模型提供方、主机白名单与出站拦截由服务端执行；控制台不展示或修改密钥。"),
+        idBox("会话能力", [
+          ["streaming / approval_ui / push", String(Boolean(caps.streaming)) + " / " + String(Boolean(caps.approval_ui)) + " / " + String(Boolean(caps.push))],
+          ["max_message_bytes", String(caps.max_message_bytes || "—")],
+          ["degradations", degr.length ? degr.map((d) => d.capability + ":" + d.from + "→" + d.to).join("；") : "无"]
+        ])
       )
     ];
     return e("div", null, manageHeader(m), manageLayout(main, [gateSideCard("model")]));
@@ -3435,39 +3273,35 @@
     const rows = tasks.slice().sort((a, b) => (b.updated_at_ms || 0) - (a.updated_at_ms || 0)).map((t) => {
       const b = t.budget || {};
       return [
-        e("span", { class: "mono tiny" }, t.task_id), statusBadge(t.status),
-        e("span", { class: "mono tiny" }, (t.used_tool_calls || 0) + " / " + (b.max_tool_calls !== undefined ? b.max_tool_calls : "—")),
-        e("span", { class: "mono tiny" }, (t.token_usage || 0) + " / " + (b.max_tokens !== undefined ? b.max_tokens : "—")),
-        e("span", { class: "mono tiny" }, (t.cost_usd || 0) + " / " + (b.max_cost_usd !== undefined ? b.max_cost_usd : "—")),
-        e("span", { class: "mono tiny" }, b.max_wall_time_ms !== undefined ? b.max_wall_time_ms + "ms" : "—"),
+        e("span", { class: "tiny break" }, taskLabel(t)),
+        statusBadge(t.status),
+        e("span", { class: "tiny mono nowrap" }, (t.used_tool_calls || 0) + " / " + (b.max_tool_calls !== undefined ? b.max_tool_calls : "—")),
+        e("span", { class: "tiny mono nowrap" }, (t.token_usage || 0) + " / " + (b.max_tokens !== undefined ? b.max_tokens : "—")),
+        e("span", { class: "tiny mono nowrap" }, (t.cost_usd || 0) + " / " + (b.max_cost_usd !== undefined ? b.max_cost_usd : "—")),
+        e("span", { class: "tiny mono nowrap" }, b.max_wall_time_ms !== undefined ? b.max_wall_time_ms + "ms" : "—"),
         e("span", { class: "tiny break" }, t.budget_reason || "—"),
         routeButton("时间线", "timeline", t.task_id, { sm: true })
       ];
     });
     const main = [
-      card("预算概览", null, e("div", { class: "facts" },
-        fact("预算暂停任务", waiting.length, "waiting_budget"),
-        fact("累计 tokens", totalTokens.toLocaleString("en-US"), "可见任务"),
-        fact("累计成本 USD", totalCost.toFixed(4), "模型/推理计费"),
-        fact("超限策略", "pause", "默认暂停续批（配置可改）")
-      )),
-      waiting.length ? card("预算暂停任务", chip("等待延期审批 / 终止", "warn", "sm"),
-        e("div", { class: "stack" }, waiting.map((t) => e("div", { class: "tool-item" },
-          e("div", { class: "tool-head" }, e("span", { class: "tool-name" }, t.task_id), statusBadge(t.status)),
-          e("div", { class: "tool-desc" }, (t.budget_reason || "预算超限") + " · 暂停于 " + fmtTime(t.budget_paused_at_ms) + " · 已延期 " + (t.budget_extension_count || 0) + " 次")
-        )))
-      ) : card("预算暂停任务", null, emptyBox("当前没有 waiting_budget 任务")),
-      card("任务预算与用量（只读）", chip("按任务展示", "outline", "sm"),
-        simpleTable(["task_id", "状态", "tool_calls", "tokens", "cost_usd", "max_wall_time", "暂停原因", "入口"], rows, "暂无任务预算记录", { compact: true })
+      card("预算概览", null,
+        e("div", { class: "facts" },
+          fact("预算暂停", waiting.length, "等待延期或终止"),
+          fact("累计 tokens", totalTokens.toLocaleString("en-US"), "可见任务"),
+          fact("累计成本 USD", totalCost.toFixed(4), "模型 / 推理计费"),
+          fact("超限策略", "暂停", "默认暂停续批（配置可改）")
+        ),
+        e("div", { class: "note mt8" }, "五维上限：工具调用 · 墙钟时间 · tokens · 成本 · 唤醒配额；超限默认暂停并等待续批或终止。")
       ),
-      card("五维预算口径（只读）", null, e("div", { class: "kv-grid" },
-        kv("max_tool_calls", "任务工具调用上限"),
-        kv("max_wall_time_ms", "任务墙钟时间上限"),
-        kv("max_tokens", "模型 token 上限"),
-        kv("max_cost_usd", "成本上限（USD）"),
-        kv("max_wakeups", "唤醒配额上限"),
-        kv("on_exceeded", "默认 pause：暂停并等待续批/终止")
-      ))
+      waiting.length ? card("预算暂停任务", chip("等待延期 / 终止", "warn", "sm"),
+        e("div", { class: "stack-sm" }, waiting.map((t) => e("div", { class: "tool-item" },
+          e("div", { class: "tool-head" }, e("span", { class: "tool-name" }, taskLabel(t)), statusBadge(t.status)),
+          e("div", { class: "tool-desc" }, (t.budget_reason || "预算超限") + " · 暂停于 " + fmtWhen(t.budget_paused_at_ms) + " · 已延期 " + (t.budget_extension_count || 0) + " 次")
+        )))
+      ) : card("预算暂停任务", null, emptyBox("当前没有预算暂停任务")),
+      card("任务预算与用量", chip("按任务展示", "outline", "sm"),
+        simpleTable(["任务", "状态", "工具调用", "tokens", "成本 USD", "时限", "暂停原因", "入口"], rows, "暂无任务预算记录", { compact: true })
+      )
     ];
     return e("div", null, manageHeader(m), manageLayout(main, [gateSideCard("budget")]));
   }
@@ -3477,18 +3311,22 @@
     const currentRoles = roles();
     const p = perms();
     const rows = ROLE_MATRIX.map((r) => [
-      e("span", { class: "mono tiny" }, r.role), " ",
+      e("span", { class: "mono tiny" }, r.role),
       e("span", { class: "tiny break" }, r.scope),
       e("span", { class: "tiny break" }, r.actions),
       e("span", { class: "tiny" }, r.estop),
       e("span", { class: "tiny" }, r.gate),
       currentRoles.includes(r.role) ? chip("当前身份", "ok", "sm") : e("span", { class: "muted tiny" }, "—")
-    ]).map((r) => r.filter((c) => c !== " "));
+    ]);
     const ladder = e("div", { class: "sens-ladder" }, SENS_LEVELS.map((lv) => e("div", { class: "sens-step" + (state.identity && state.identity.max_sensitivity === lv.code ? " current" : "") },
       e("b", null, lv.code), e("span", null, lv.desc)
     )));
+    const permCells = [
+      ["全局急停", p.estop_global], ["本地急停", p.estop_local], ["接管", p.takeover],
+      ["运维 ops", p.ops], ["审批", p.approver], ["审计只读", p.auditor || p.read_only]
+    ].map(([k, v]) => e("div", { class: "perm-item" }, e("span", { class: "perm-k" }, k), v ? chip("允许", "ok", "sm") : chip("不允许", "outline", "sm")));
     const main = [
-      e("div", { class: "readonly-banner" }, chip("角色只读", "violet"), e("span", null, "角色从 IdP 令牌重建，服务端按 core.json 的 security.control.roles 与 approvers 校验；控制台不提供角色写入口。auditor 为只读角色，无任何业务写操作与急停权限。")),
+      e("div", { class: "readonly-banner" }, chip("角色只读", "violet"), e("span", null, "角色从 IdP 令牌重建，服务端校验；控制台不提供角色写入口，auditor 无任何写操作与急停权限。")),
       card("角色矩阵（6 角色）", chip("只读", "outline", "sm"),
         e("div", { class: "table-wrap" },
           e("table", { class: "matrix" },
@@ -3498,13 +3336,12 @@
         )
       ),
       e("div", { class: "grid-2" },
-        card("敏感度阶梯 S0–S3", null, ladder, e("div", { class: "note mt8" }, "当前身份 " + me + " 上限 " + ((state.identity && state.identity.max_sensitivity) || "S0") + "；超限对象由服务端摘要化（trimmed=true）。")),
-        card("当前身份权限（server.welcome.permissions）", null, e("div", { class: "kv-grid" },
-          kv("subject", me), kv("roles", currentRoles.join(" / ") || "无"), kv("dept", (state.identity && state.identity.dept_id) || "—"),
-          kv("estop_global", String(Boolean(p.estop_global))), kv("estop_local", String(Boolean(p.estop_local))),
-          kv("takeover", String(Boolean(p.takeover))), kv("ops", String(Boolean(p.ops))),
-          kv("approver", String(Boolean(p.approver))), kv("auditor / read_only", String(Boolean(p.auditor)) + " / " + String(Boolean(p.read_only)))
-        ), e("div", { class: "alert info mt8" }, "全局急停安全优先：任何已认证的非 auditor 身份均可触发全局急停并写审计；解除仍需急停角色。"))
+        card("敏感度阶梯 S0–S3", null, ladder, e("div", { class: "note mt8" }, "当前身份 " + me + " 上限 " + ((state.identity && state.identity.max_sensitivity) || "S0") + "；超限对象由服务端摘要化。")),
+        card("当前身份权限", null,
+          e("div", { class: "meta-line" }, [me, (state.identity && state.identity.dept_id) || "—", currentRoles.join(" / ") || "无角色"].join(" · ")),
+          e("div", { class: "perm-grid mt8" }, ...permCells),
+          e("div", { class: "note mt8" }, "全局急停安全优先：任何已认证的非 auditor 身份均可触发全局急停并写审计；解除仍需急停角色。")
+        )
       )
     ];
     return e("div", null, manageHeader(m), manageLayout(main, [gateSideCard("roles")]));
@@ -3514,57 +3351,48 @@
     const tps = state.registry.touchpoints || [];
     const skillRows = [];
     const toolRows = [];
+    const techRows = [];
     for (const tp of tps) {
       for (const sk of (tp.skills || [])) {
         skillRows.push([
-          e("span", { class: "mono tiny" }, (sk.skill_id || "skill") + "@" + (sk.version || "—")),
-          e("span", { class: "mono tiny" }, tp.touchpoint_id || "—"),
-          e("span", { class: "tiny break" }, sk.purpose || sk.name || "—"),
+          e("span", { class: "mono tiny nowrap" }, (sk.skill_id || "skill") + "@" + (sk.version || "—")),
+          e("span", { class: "mono tiny nowrap" }, tp.touchpoint_id || "—"),
+          e("span", { class: "tiny break" }, shortText(sk.purpose || sk.name || "—", 80)),
           pillList(sk.permissions || []),
           chip("S " + (sk.sensitivity || "—"), "info", "sm"),
-          e("span", { class: "tiny break mono" }, (sk.bound_tools || []).join(", ") || "—"),
-          e("span", { class: "mono tiny" }, shortHash(sk.digest)),
-          stringOrDash((sk.history_versions || []).join(", "))
+          e("span", { class: "tiny break mono" }, (sk.bound_tools || []).join(", ") || "—")
         ]);
+        const extra = [sk.digest ? shortHash(sk.digest) : "", (sk.history_versions || []).length ? "历史 " + (sk.history_versions || []).join(", ") : ""].filter(Boolean).join(" · ");
+        if (extra) techRows.push(["skill " + (sk.skill_id || "—"), extra]);
       }
       for (const tl of (tp.tools || [])) {
         toolRows.push([
-          e("span", { class: "mono tiny" }, tl.name || "—"),
-          e("span", { class: "mono tiny" }, tp.touchpoint_id || "—"),
+          e("span", { class: "mono tiny nowrap" }, tl.name || "—"),
+          e("span", { class: "mono tiny nowrap" }, tp.touchpoint_id || "—"),
           sideEffectBadge(tl.side_effect),
           chip("S " + (tl.sensitivity || "—"), "info", "sm"),
           pillList(tl.permissions || []),
-          String(Boolean(tl.idempotent)),
-          e("span", { class: "tiny break" }, shortDescription(tl.description))
+          tl.idempotent ? chip("幂等", "outline", "sm") : "—",
+          e("span", { class: "tiny break" }, shortText(tl.description || "—", 70))
         ]);
       }
     }
     const main = [
-      card("资产概览（注册表驱动）", chip("只读", "outline", "sm"), e("div", { class: "facts" },
+      card("资产概览", chip("只读", "outline", "sm"), e("div", { class: "facts" },
         fact("触点", tps.length, "运行时注册表"),
-        fact("skills", skillRows.length, "触点侧加载"),
-        fact("tools", toolRows.length, "工具契约"),
-        fact("whitelist", ((state.registry.touchpoint_access || {}).expected_touchpoints || []).length, "expected_touchpoints")
+        fact("Skill", skillRows.length, "触点侧加载"),
+        fact("工具", toolRows.length, "工具契约"),
+        fact("白名单", ((state.registry.touchpoint_access || {}).expected_touchpoints || []).length, "expected_touchpoints")
       )),
-      card("触点侧 Skill 摘要（" + skillRows.length + "）", chip("发布必经 eval.Gate", "outline", "sm"),
-        simpleTable(["skill", "touchpoint", "用途", "permissions", "敏感度", "bound_tools", "digest", "历史版本"], skillRows, "注册表暂无 skill", { compact: true })
+      card("触点侧 Skill（" + skillRows.length + "）", chip("发布必经 eval.Gate", "outline", "sm"),
+        simpleTable(["Skill", "触点", "用途", "权限", "敏感度", "绑定工具"], skillRows, "注册表暂无 Skill", { compact: true })
       ),
-      card("工具契约摘要（" + toolRows.length + "）", null,
-        simpleTable(["tool", "touchpoint", "side_effect", "敏感度", "permissions", "幂等", "描述"], toolRows, "注册表暂无 tool", { compact: true })
+      card("工具契约（" + toolRows.length + "）", null,
+        simpleTable(["工具", "触点", "副作用", "敏感度", "权限", "幂等", "说明"], toolRows, "注册表暂无工具", { compact: true })
       ),
-      card("eval.Gate 受控发布说明", null, e("div", { class: "gate-steps" },
-        [["1", "候选提交", "资产登记草稿与候选摘要"], ["2", "eval.Gate 评测", "通过率与零容忍失败检查"], ["3", "版本化发布", "仅 platform_ops 受控执行，失败写审计"]].map(([n, t, d]) => e("div", { class: "gate-step" }, e("span", { class: "gate-num" }, n), e("div", null, e("b", null, t), d)))
-      ), e("div", { class: "note mt8" }, "控制台不直接登记/提交/发布资产；受控入口用于查看门禁说明与当前注册表资产。"))
+      idBox("摘要与历史版本", techRows)
     ];
     return e("div", null, manageHeader(m), manageLayout(main, [gateSideCard("assets")]));
-  }
-
-  function stringOrDash(v) {
-    return v ? e("span", { class: "tiny mono" }, v) : e("span", { class: "muted" }, "—");
-  }
-
-  function shortDescription(v) {
-    return shortText(v || "—", 70);
   }
 
   function renderOpsConfigPage(m) {
@@ -3581,67 +3409,83 @@
     const connectedCount = entries.filter((x) => x.connected).length;
     const facts = [
       fact("接入白名单", expectedCount, "expected_touchpoints"),
-      fact("已连接", connectedCount, entries.filter((x) => x.status === "active").length ? "注册表状态 active" : "等待注册"),
+      fact("已连接", connectedCount, entries.some((x) => x.status === "active") ? "注册表状态在线" : "等待注册"),
       fact("注册表触点", (state.registry.touchpoints || []).length, "运行时注册"),
-      fact("被拒总数", access.rejected_total !== undefined ? access.rejected_total : 0, "hello/register/mtls 拒绝"),
+      fact("被拒总数", access.rejected_total !== undefined ? access.rejected_total : 0, "hello / register / mTLS 拒绝"),
       fact("连接数", connections.length, "南向 gRPC 连接"),
       fact("吊销证书", p.revoked_certs !== undefined ? p.revoked_certs : 0, "证书吊销表")
     ];
     const accessRows = entries.map((x) => [
       e("span", { class: "mono tiny" }, x.touchpoint_id || "—"),
-      e("span", { class: "tiny mono" }, x.owner_dept || "—"),
-      e("span", { class: "tiny mono" }, x.scope || "—"),
-      x.whitelisted ? chip("白名单", "ok", "sm") : chip("未在白名单", "danger", "sm"),
-      x.in_registry ? chip("已注册", "info", "sm") : chip("未注册", "outline", "sm"),
+      e("span", { class: "tiny" }, x.owner_dept || "—"),
+      e("span", { class: "tiny" }, x.scope || "—"),
+      e("div", { class: "row wrap" },
+        x.whitelisted ? chip("白名单", "ok", "sm") : chip("未在白名单", "danger", "sm"),
+        x.in_registry ? chip("已注册", "info", "sm") : chip("未注册", "outline", "sm"),
+        x.warnings && x.warnings.length ? chip("告警 " + x.warnings.length, "warn", "sm") : null
+      ),
       statusBadge(x.status || "—"),
-      e("span", { class: "mono tiny" }, (x.tools_count || 0) + " tools / " + (x.skills_count || 0) + " skills"),
-      e("span", { class: "mono tiny" }, (x.manifest_version || "—") + (x.warnings && x.warnings.length ? " · warn " + x.warnings.length : "")),
-      e("span", { class: "mono tiny" }, String(x.rejected_count || 0)),
-      e("span", { class: "tiny break" }, x.last_reject_reason ? ((x.last_reject_decision || "") + " · " + x.last_reject_reason + (x.last_reject_at_ms ? " · " + fmtClock(x.last_reject_at_ms) : "")) : "—")
+      e("span", { class: "tiny" }, (x.tools_count || 0) + " 工具 / " + (x.skills_count || 0) + " Skill"),
+      e("span", { class: "tiny mono" }, String(x.rejected_count || 0)),
+      e("span", { class: "tiny break" }, x.last_reject_reason ? shortText(rejectReasonText(x.last_reject_reason) + (x.last_reject_at_ms ? " · " + fmtWhen(x.last_reject_at_ms) : ""), 40) : "—")
     ]);
-    const rejectRows = rejections.map((r) => [
-      e("span", { class: "tiny mono" }, fmtTime(r.timestamp_ms)),
-      e("span", { class: "mono tiny" }, r.touchpoint_id || "（未绑定触点）"),
-      e("span", { class: "mono tiny" }, r.decision || "—"),
-      e("span", { class: "tiny break" }, r.reason || "—"),
-      e("span", { class: "mono tiny" }, r.audit_id || "—")
+    const rejGroups = [];
+    const rejMap = new Map();
+    for (const r of rejections) {
+      const reason = rejectReasonText(r.reason || "—");
+      const key = (r.touchpoint_id || "—") + "|" + (r.decision || "—") + "|" + reason;
+      const cur = rejMap.get(key);
+      if (cur) {
+        cur.count += 1;
+        if ((r.timestamp_ms || 0) > cur.ts) cur.ts = r.timestamp_ms || 0;
+      } else {
+        const g = { tp: r.touchpoint_id || "（未绑定触点）", decision: humanStatus(r.decision || "—"), reason, count: 1, ts: r.timestamp_ms || 0 };
+        rejMap.set(key, g);
+        rejGroups.push(g);
+      }
+    }
+    rejGroups.sort((a, b) => (b.ts || 0) - (a.ts || 0));
+    const rejectRows = rejGroups.slice(0, 8).map((g) => [
+      e("span", { class: "tiny mono nowrap" }, fmtWhen(g.ts)),
+      e("span", { class: "mono tiny" }, g.tp),
+      e("span", { class: "tiny" }, g.decision),
+      e("span", { class: "tiny break" }, shortText(g.reason, 48)),
+      e("span", { class: "mono tiny" }, "×" + g.count)
     ]);
     const connRows = connections.map((c) => [
-      e("span", { class: "mono tiny" }, c.touchpoint_id || "—"), statusBadge(c.state || "—"), e("span", { class: "mono tiny" }, c.connection_id || "—"),
-      e("span", { class: "mono tiny" }, String(c.lag_ms !== undefined ? c.lag_ms + "ms" : "—")),
-      e("span", { class: "mono tiny" }, String(c.queue_depth !== undefined ? c.queue_depth : "—") + " / " + String(c.credits_remaining !== undefined ? c.credits_remaining : "—")),
-      e("span", { class: "mono tiny" }, fmtClock(c.last_heartbeat_ms)),
-      e("span", { class: "tiny break" }, c.cert_identity || "—")
+      e("span", { class: "mono tiny" }, c.touchpoint_id || "—"),
+      statusBadge(c.state || "—"),
+      e("span", { class: "mono tiny" }, c.lag_ms !== undefined ? c.lag_ms + "ms" : "—"),
+      e("span", { class: "mono tiny" }, (c.queue_depth !== undefined ? c.queue_depth : "—") + " / " + (c.credits_remaining !== undefined ? c.credits_remaining : "—")),
+      e("span", { class: "mono tiny" }, fmtClock(c.last_heartbeat_ms))
     ]);
-    const statRows = Object.entries(stats).sort((a, b) => a[0].localeCompare(b[0])).map(([k, v]) => [e("span", { class: "mono tiny" }, k), e("span", { class: "mono" }, String(v))]);
-    const consumerRows = Object.entries(consumers).map(([k, v]) => [e("span", { class: "mono tiny" }, k), e("span", { class: "mono" }, String(v)), e("span", { class: "mono" }, String(acked[k] !== undefined ? acked[k] : "—")), e("span", { class: "mono" }, String(Math.max(0, Number(latest) - Number(v))))]);
+    const techRows = [
+      ["transport_mode / identity_provider", (p.transport_mode || "—") + " / " + (p.identity_provider || "—")],
+      ["cold_start / forced", String(Boolean(p.cold_start)) + " / " + String(Boolean(p.cold_start_forced))],
+      ["expected_touchpoints", (p.expected_touchpoints || []).join(", ")],
+      ["credit / action / backlog", (p.credit !== undefined ? p.credit : "—") + " / " + (p.credit_action || "—") + " / " + (p.backlog !== undefined ? p.backlog : "—")],
+      ["consumer_backlog", String(p.consumer_backlog || 0)],
+      ["revoked_certs", String(p.revoked_certs !== undefined ? p.revoked_certs : 0)]
+    ];
+    for (const [k, v] of Object.entries(consumers)) techRows.push(["消费者 " + (CONSUMER_LABELS[k] || k), "位置 " + v + " · 已确认 " + (acked[k] !== undefined ? acked[k] : "—") + " · 落后 " + Math.max(0, Number(latest) - Number(v))]);
+    for (const c of connections) techRows.push(["连接 " + (c.touchpoint_id || "—"), [c.connection_id || "", c.cert_identity || ""].filter(Boolean).join(" · ")]);
+    for (const [k, v] of Object.entries(stats).sort((a, b) => a[0].localeCompare(b[0]))) techRows.push(["统计 " + k, String(v)]);
     const main = [
       e("div", { class: "facts" }, ...facts),
-      card("触点接入（expected_touchpoints 白名单，注册表驱动）", chip("只读", "outline", "sm"),
-        e("div", { class: "module-desc" }, "白名单来自 core.json 的 expected_touchpoints；每个触点的注册/连接状态由运行时注册表驱动；被拒原因来自网关审计（hello_rejected / register_rejected / mtls_rejected 等）。"),
-        e("div", { class: "mt8" }, e("div", { class: "table-wrap" },
+      card("触点接入 · expected_touchpoints 白名单", chip("只读", "outline", "sm"),
+        e("div", { class: "note mb8" }, "白名单来自服务端配置；状态来自运行时注册表；被拒记录来自网关审计。"),
+        e("div", { class: "table-wrap" },
           e("table", { class: "table compact", id: "touchpoint-access-table" },
-            e("thead", null, e("tr", null, ["touchpoint_id", "owner_dept", "scope", "白名单", "注册表", "状态", "能力", "Manifest / 告警", "被拒次数", "最近被拒原因"].map((h) => e("th", null, h)))),
-            e("tbody", null, accessRows.length ? accessRows.map((r) => e("tr", null, r.map((c) => e("td", null, c)))) : e("tr", null, e("td", { colspan: 10 }, e("div", { class: "empty" }, "暂无触点接入配置"))))
+            e("thead", null, e("tr", null, ["触点", "部门", "范围", "准入", "状态", "能力", "被拒", "最近被拒", "最近被拒原因"].map((h) => e("th", null, h)))),
+            e("tbody", null, accessRows.length ? accessRows.map((r) => e("tr", null, r.map((c) => e("td", null, c)))) : e("tr", null, e("td", { colspan: 9 }, e("div", { class: "empty" }, "暂无触点接入配置"))))
           )
-        )),
-        e("div", { class: "section-title mt12" }, e("h3", null, "最近拒绝记录（" + rejections.length + "）")),
-        simpleTable(["时间", "touchpoint_id", "decision", "原因", "audit_id"], rejectRows, "暂无被拒记录", { compact: true })
-      ),
-      card("运行时配置与连接", chip("只读快照", "outline", "sm"),
-        e("div", { class: "kv-grid" },
-          kv("transport_mode / identity_provider", (p.transport_mode || "—") + " / " + (p.identity_provider || "—")),
-          kv("cold_start / forced", String(Boolean(p.cold_start)) + " / " + String(Boolean(p.cold_start_forced))),
-          kv("expected_touchpoints", (p.expected_touchpoints || []).join(", ") || "—", true),
-          kv("credit / action / backlog", (p.credit !== undefined ? p.credit : "—") + " / " + (p.credit_action || "—") + " / " + (p.backlog !== undefined ? p.backlog : "—")),
-          kv("consumer_backlog", String(p.consumer_backlog || 0)),
-          kv("revoked_certs", String(p.revoked_certs !== undefined ? p.revoked_certs : 0))
         ),
-        e("div", { class: "mt8" }, simpleTable(["touchpoint", "state", "connection_id", "lag", "queue / credit", "心跳", "cert_identity"], connRows, "暂无连接", { compact: true }))
+        e("div", { class: "section-k mt12" }, "最近拒绝记录（共 " + rejections.length + " 次，同类合并）"),
+        simpleTable(["最近时间", "触点", "决定", "原因", "次数"], rejectRows, "暂无被拒记录", { compact: true })
       ),
-      e("div", { class: "grid-2" },
-        card("消费者游标", null, simpleTable(["consumer", "cursor", "acked", "落后"], consumerRows, "暂无消费者", { compact: true })),
-        card("网关统计", null, simpleTable(["metric", "value"], statRows, "暂无统计", { compact: true }))
+      card("连接与运行时", chip("只读快照", "outline", "sm"),
+        simpleTable(["触点", "状态", "延迟", "队列 / 信用", "心跳"], connRows, "暂无连接", { compact: true }),
+        idBox("运行时配置与统计", techRows)
       )
     ];
     return e("div", null, manageHeader(m), manageLayout(main, [gateSideCard("ops-config")]));
@@ -3756,10 +3600,10 @@
     const pendingApprovals = (state.approvals || []).filter((a) => effectiveApprovalStatus(a) === "pending" && affected.some((t) => t.task_id === a.task_id));
     const already = findEstop(sc, sc === "global" ? "" : f.target);
     const scopeMeta = [
-      { scope: "global", label: "全局急停", desc: "所有域、所有触点、所有在途任务、未决审批与全部触发策略", role: "estop_global" },
-      { scope: "dept", label: "域急停", desc: "按 dept_id 取消/阻断该部门的在途任务、未决审批与触发", role: "estop_local" },
-      { scope: "touchpoint", label: "触点急停", desc: "取消/阻断该触点相关任务、主动触发与命令执行", role: "estop_local" },
-      { scope: "task", label: "任务急停", desc: "取消指定在途任务及其未决审批", role: "estop_local" }
+      { scope: "global", label: "全局急停", desc: "所有域、所有触点、所有在途任务与未决审批", role: "estop_global" },
+      { scope: "dept", label: "域急停", desc: "按部门取消在途任务与未决审批", role: "estop_local" },
+      { scope: "touchpoint", label: "触点急停", desc: "该触点相关任务、主动触发与命令执行", role: "estop_local" },
+      { scope: "task", label: "任务急停", desc: "指定在途任务及其未决审批", role: "estop_local" }
     ];
     const scopeCards = scopeMeta.map((x) => {
       const ok = scopeAllowed(x.scope);
@@ -3768,14 +3612,13 @@
       return e("button", {
         type: "button", class: "scope-card" + (x.scope === sc ? " selected" : "") + (ok ? "" : " disabled") + (active ? " active-estop" : ""),
         dataset: { action: "estop-scope", scope: x.scope }, disabled: !ok,
-        title: ok ? "选择 " + x.label : "当前身份无此范围权限"
+        title: ok ? "选择" + x.label : "当前身份无此范围权限"
       },
         e("div", { class: "scope-top" },
-          e("span", null, e("span", { class: "scope-name" }, x.label), e("span", { class: "scope-code" }, x.scope)),
+          e("span", { class: "scope-name" }, x.label),
           ok ? (active ? chip("已生效", "danger", "sm") : chip("可用", "ok", "sm")) : chip("无权限", "outline", "sm")
         ),
-        e("div", { class: "scope-target" }, x.scope === "global" ? "全部范围 · 无目标" : (x.scope === sc ? (targetVal || "未选择目标") : (x.scope === "dept" ? "按 dept_id" : (x.scope === "touchpoint" ? "选择触点" : "选择在途任务")))),
-        e("div", { class: "scope-foot" }, e("span", { class: "scope-role" }, x.role), e("span", { class: "tiny muted" }, x.role === "estop_global" ? "非 auditor 安全回退" : "local 角色"))
+        e("div", { class: "scope-target" }, x.scope === "global" ? "全部范围 · 无目标" : (x.scope === sc ? (targetVal || "未选择目标") : (x.scope === "dept" ? "按部门选择" : (x.scope === "touchpoint" ? "选择触点" : "选择在途任务"))))
       );
     });
     let targetControl;
@@ -3788,27 +3631,27 @@
       const options = touchpointViews().map((x) => x.id);
       if (f.target && !options.includes(f.target)) options.push(f.target);
       targetControl = e("div", { class: "field" },
-        e("label", { class: "field-label-sm", for: "estop-target" }, "目标触点 touchpoint_id"),
+        e("label", { class: "field-label-sm", for: "estop-target" }, "目标触点"),
         e("select", {
           id: "estop-target", class: "select wide", disabled: !allowed,
           onChange: (ev) => { f.target = ev.target.value; state.estopForm.target = ev.target.value; renderModal(); }
         }, options.length ? options.map((id) => { const o = e("option", { value: id }, id); o.selected = f.target === id; return o; }) : [e("option", { value: "" }, "暂无触点")])
       );
     } else if (sc === "task") {
-      const options = state.tasks.filter((t) => !["succeeded", "failed", "canceled", "rejected"].includes(t.status)).map((t) => t.task_id);
-      if (f.target && !options.includes(f.target)) options.push(f.target);
+      const options = state.tasks.filter((t) => !["succeeded", "failed", "canceled", "rejected"].includes(t.status));
+      if (f.target && !options.some((t) => t.task_id === f.target)) options.push({ task_id: f.target, intent_summary: "", status: "" });
       targetControl = e("div", { class: "field" },
-        e("label", { class: "field-label-sm", for: "estop-target" }, "目标任务 task_id"),
+        e("label", { class: "field-label-sm", for: "estop-target" }, "目标任务"),
         e("select", {
           id: "estop-target", class: "select wide", disabled: !allowed,
           onChange: (ev) => { f.target = ev.target.value; state.estopForm.target = ev.target.value; renderModal(); }
-        }, options.length ? options.map((id) => { const o = e("option", { value: id }, id); o.selected = f.target === id; return o; }) : [e("option", { value: "" }, "暂无在途任务")])
+        }, options.length ? options.map((t) => { const o = e("option", { value: t.task_id }, taskLabel(t) + (t.status ? " · " + humanStatus(t.status) : "")); o.selected = f.target === t.task_id; return o; }) : [e("option", { value: "" }, "暂无在途任务")])
       );
     } else {
       const depts = Array.from(new Set(state.tasks.map((t) => t.dept_id).filter(Boolean)));
-      if (f.target) depts.push(f.target);
+      if (f.target && !depts.includes(f.target)) depts.push(f.target);
       targetControl = e("div", { class: "field" },
-        e("label", { class: "field-label-sm", for: "estop-target" }, "目标部门 dept_id"),
+        e("label", { class: "field-label-sm", for: "estop-target" }, "目标部门"),
         e("select", {
           id: "estop-target", class: "select wide", disabled: !allowed,
           onChange: (ev) => { f.target = ev.target.value; state.estopForm.target = ev.target.value; renderModal(); }
@@ -3817,22 +3660,22 @@
     }
     const activeList = state.estop.length ? e("div", { class: "active-estop-list" }, state.estop.map((r) => {
       const canRelease = scopeAllowed(r.scope);
+      const scopeName = (scopeMeta.find((x) => x.scope === r.scope) || { label: r.scope }).label;
       return e("div", { class: "active-estop" },
-        e("span", null, e("b", null, r.scope + (r.target ? " · " + r.target : "")), " · " + (r.reason || "") + " · " + (r.actor || "") + " · " + fmtClock(r.engaged_at_ms)),
+        e("span", null, e("b", null, scopeName + (r.target ? " · " + r.target : "")), " · " + (r.reason || "") + " · " + (r.actor || "") + " · " + fmtClock(r.engaged_at_ms)),
         canRelease ? actionButton("解除", "release-estop", { scope: r.scope, target: r.target || "" }, { sm: true, cls: "danger" }) : chip("无解除权限", "outline", "sm")
       );
     })) : null;
     const meta = scopeMeta.find((x) => x.scope === sc) || scopeMeta[0];
     const targetLabel = sc === "global" ? "全部范围" : (f.target || "未选择");
     const globalBox = sc === "global" ? e("div", { class: "estop-global-confirm" },
-      e("b", null, "二次确认 · 范围明示：全局急停"),
-      e("div", { class: "tiny" }, "触发后将立即取消全部在途任务与未决审批，并阻断所有新任务触发；影响范围：全部域 / 全部触点 / 全部任务。解除需具备急停角色并显式操作。"),
+      e("b", null, "二次确认 · 全局急停"),
+      e("div", { class: "tiny" }, "将立即取消全部在途任务与未决审批，并阻断新任务触发；解除需急停角色并显式操作。"),
       e("label", { class: "field-label-sm", for: "estop-confirm-phrase" }, "请输入确认语“" + ESTOP_PHRASE + "”"),
       e("input", {
         id: "estop-confirm-phrase", class: "input wide", type: "text", placeholder: ESTOP_PHRASE, value: f.phrase, autocomplete: "off",
         onInput: (ev) => { f.phrase = ev.target.value; updateEstopConfirmState(); }
-      }),
-      e("div", { class: "tiny muted" }, "当前输入：" + (f.phrase || "（空）"))
+      })
     ) : null;
     const modal = e("div", { class: "estop-modal modal", role: "dialog", "aria-modal": "true", "aria-label": "急停控制" },
       e("div", { class: "modal-head estop-head" },
@@ -3840,7 +3683,7 @@
           e("div", { class: "estop-emblem" }, "!"),
           e("div", null,
             e("h2", { class: "modal-title" }, "急停控制"),
-            e("div", { class: "modal-sub" }, "常驻控件 · 任何画面可触发 · 范围 global | dept | touchpoint | task · 全局强确认 + 范围明示")
+            e("div", { class: "modal-sub" }, "常驻安全控件 · 范围：全局 / 域 / 触点 / 任务")
           )
         ),
         actionButton("×", "close-modal", null, { cls: "modal-close", title: "关闭急停面板" })
@@ -3852,23 +3695,22 @@
         ),
         e("span", { class: "estop-rolebox" },
           "当前身份 ", e("b", null, (state.identity && state.identity.subject) || "—"),
-          " · ", chip("roles " + (roles().join("/") || "无"), "outline", "sm"),
-          chip("estop_global " + (scopeAllowed("global") ? "可用" : "不可用"), scopeAllowed("global") ? "ok" : "outline", "sm"),
-          chip("estop_local " + (scopeAllowed("touchpoint") ? "可用" : "不可用"), scopeAllowed("touchpoint") ? "ok" : "outline", "sm")
+          chip("全局急停 " + (scopeAllowed("global") ? "可用" : "不可用"), scopeAllowed("global") ? "ok" : "outline", "sm"),
+          chip("本地急停 " + (scopeAllowed("touchpoint") ? "可用" : "不可用"), scopeAllowed("touchpoint") ? "ok" : "outline", "sm")
         )
       ),
       e("div", { class: "estop-body" },
         e("div", { class: "estop-scopes" },
           e("div", { class: "estop-section-kicker" }, "选择急停范围"),
           ...scopeCards,
-          e("div", { class: "note mt6" }, "全局急停安全优先：任何已认证的非 auditor 身份均可触发并写审计（global_fallback 标记）；域/触点/任务急停仍按 estop_local 角色门校验。auditor 严格只读，不含急停。"),
+          e("div", { class: "note mt6" }, "全局急停对任何已认证的非 auditor 身份开放（写审计）；域 / 触点 / 任务急停需本地急停角色；auditor 严格只读。"),
           activeList ? e("div", { class: "estop-section-kicker mt8" }, "当前活动急停") : null,
           activeList
         ),
         e("div", { class: "estop-preview" },
           e("div", { class: "row between wrap" },
             e("div", null,
-              e("div", { class: "estop-section-kicker" }, "影响预览 · " + sc),
+              e("div", { class: "estop-section-kicker" }, "影响预览"),
               e("h3", { class: "preview-title" }, meta.label + " · " + targetLabel)
             ),
             !allowed ? chip("当前身份无此域权限", "outline", "sm") : already ? chip("已生效", "danger", "sm") : chip("待确认", "ok", "sm")
@@ -3880,10 +3722,10 @@
             e("div", { class: "preview-metric" }, e("div", { class: "k" }, "已有活动急停"), e("div", { class: "v" }, String(state.estop.length), e("small", null, "条")))
           ),
           e("div", null,
-            e("div", { class: "card-sub" }, "受影响在途任务（按 scope / dept_id / touchpoint / task 匹配）"),
+            e("div", { class: "card-sub" }, "受影响在途任务"),
             e("div", { class: "affected-list" }, affected.length ? affected.slice(0, 8).map((t) => e("div", { class: "affected-row" },
-              e("span", { class: "id" }, t.task_id + " · " + (t.dept_id || "—")),
-              e("span", null, statusBadge(t.status), " ", e("span", { class: "tiny muted" }, shortText(t.intent_summary || "", 40)))
+              e("span", { class: "id" }, taskLabel(t) + " · " + (t.dept_id || "—")),
+              e("span", null, statusBadge(t.status))
             )) : e("div", { class: "affected-row" }, e("span", { class: "tiny muted" }, "无匹配在途任务")))
           ),
           e("div", { class: "estop-form" },
@@ -3892,12 +3734,12 @@
               e("div", { class: "preview-metric" },
                 e("div", { class: "k" }, "所需角色"),
                 e("div", { class: "v mono" }, meta.role),
-                e("div", { class: "tiny muted" }, meta.role === "estop_global" ? "非 auditor 安全回退 + 审计" : "estop_local 名单")
+                e("div", { class: "tiny muted" }, meta.role === "estop_global" ? "非 auditor 安全回退 + 审计" : "本地急停名单")
               )
             ),
             globalBox,
             e("div", { class: "field" },
-              e("label", { class: "field-label-sm", for: "estop-reason" }, "急停原因（必填；不得包含令牌、密钥或凭据）"),
+              e("label", { class: "field-label-sm", for: "estop-reason" }, "急停原因（必填，不得包含令牌或凭据）"),
               e("input", {
                 id: "estop-reason", class: "input wide", type: "text", placeholder: "例：写操作异常扩散，先停止自动执行", value: f.reason, disabled: !allowed,
                 onInput: (ev) => { f.reason = ev.target.value; updateEstopConfirmState(); }
@@ -3905,7 +3747,7 @@
             ),
             e("label", { class: "ack-line" },
               e("input", { id: "estop-ack", type: "checkbox", checked: f.ack, disabled: !allowed, onChange: (ev) => { f.ack = ev.target.checked; updateEstopConfirmState(); } }),
-              e("span", null, "我已核对范围、目标、影响任务与解除方式；确认触发真实急停（写审计，不自动恢复）")
+              e("span", null, "我已核对范围、目标与影响任务；确认触发真实急停（写审计，不自动恢复）")
             ),
             f.error ? e("div", { class: "alert error" }, f.error) : null,
             e("div", { class: "estop-actions" },
@@ -3919,8 +3761,7 @@
         )
       ),
       e("div", { class: "estop-foot" },
-        e("span", null, "急停是常驻安全控件：入口常驻顶栏；触点详情页提供“急停该触点”快捷入口。"),
-        e("span", null, "急停不删除事件/审计/态势/记忆，不自动重放；解除需显式操作。")
+        e("span", null, "急停不删除事件、审计、态势与记忆，也不自动重放；解除需显式操作。")
       )
     );
     return e("div", { class: "modal-backdrop", dataset: { action: "backdrop" } }, modal);
@@ -3937,10 +3778,10 @@
     let candidate;
     if (page === "policy") {
       candidate = e("div", { class: "kv-grid" },
-        kv("观测 trigger 数", String(triggers.length)),
-        kv("top trigger", triggers.length ? triggers[0].key + " · " + triggers[0].count + " 任务" : "—", true),
-        kv("funnel triggered", String(((state.pipeline || {}).funnel || {}).triggered || 0)),
-        kv("候选变更", "策略/触发变更仅通过 platform_ops 控制面提交")
+        kv("观测触发规则", String(triggers.length)),
+        kv("最活跃规则", triggers.length ? triggers[0].trigger_id + " · " + triggers[0].count + " 个任务" : "—", true),
+        kv("漏斗触发", String(((state.pipeline || {}).funnel || {}).triggered || 0)),
+        kv("候选变更", "策略 / 触发变更仅通过 platform_ops 控制面提交")
       );
     } else if (page === "model") {
       candidate = e("div", { class: "kv-grid" },
@@ -3949,14 +3790,14 @@
         kv("模型档位变更", "经 eval.Gate 评测后由 platform_ops 版本化下发")
       );
     } else if (page === "budget") {
-      candidate = e("div", { class: "kv-grid" }, kv("预算暂停任务", String(waiting)), kv("预算变更", "预算/续批经审批与门禁口径执行"));
+      candidate = e("div", { class: "kv-grid" }, kv("预算暂停任务", String(waiting)), kv("预算变更", "预算 / 续批经审批与门禁口径执行"));
     } else if (page === "assets") {
       candidate = e("div", { class: "kv-grid" },
-        kv("注册表触点", String(tps.length)), kv("skills", String(tps.reduce((s, t) => s + (t.skills || []).length, 0))), kv("tools", String(tps.reduce((s, t) => s + (t.tools || []).length, 0))),
-        kv("候选变更", "资产登记/提交/发布仅 platform_ops 受控执行")
+        kv("注册表触点", String(tps.length)), kv("Skill", String(tps.reduce((s, t) => s + (t.skills || []).length, 0))), kv("工具", String(tps.reduce((s, t) => s + (t.tools || []).length, 0))),
+        kv("候选变更", "资产登记 / 提交 / 发布仅 platform_ops 受控执行")
       );
     } else if (page === "roles") {
-      candidate = e("div", { class: "note" }, "角色来自 IdP 令牌与服务端配置，不通过 eval.Gate 发布；本页 Gate 入口仅作说明。");
+      candidate = e("div", { class: "note" }, "角色来自 IdP 令牌与服务端配置，不通过 eval.Gate 发布；本页入口仅作说明。");
     } else {
       candidate = e("div", { class: "kv-grid" },
         kv("白名单触点", String((access.expected_touchpoints || []).filter((x) => x.whitelisted).length)),
@@ -3968,22 +3809,22 @@
       e("div", { class: "modal card-modal", role: "dialog", "aria-modal": "true", "aria-label": "eval.Gate 受控入口" },
         e("div", { class: "modal-head" },
           e("div", { class: "modal-head-left" },
-            e("div", { class: "estop-emblem" }, "G"),
+            e("div", { class: "estop-emblem plain" }, "G"),
             e("div", null,
               e("h2", { class: "modal-title plain" }, "eval.Gate · 受控入口 · " + m.name),
-              e("div", { class: "modal-sub plain" }, "控制台只读预览：候选摘要 + 三步门禁说明；不直接发布或写运行时")
+              e("div", { class: "modal-sub plain" }, "只读预览：候选摘要与门禁步骤；不直接发布或写运行时")
             )
           ),
           actionButton("×", "close-modal", null, { cls: "modal-close plain", title: "关闭 Gate 弹窗" })
         ),
         e("div", { class: "modal-body" },
           e("div", { class: "gate-steps" },
-            [["1", "候选提交", "绑定候选摘要与资产/策略版本"], ["2", "eval.Gate 评测", "用例通过率 + 零容忍失败检查"], ["3", "版本化下发", "仅 platform_ops 控制面执行并写审计"]].map(([n, t, d]) => e("div", { class: "gate-step" }, e("span", { class: "gate-num" }, n), e("div", null, e("b", null, t), d)))
+            [["1", "提交候选", "绑定候选摘要与版本"], ["2", "eval.Gate 评测", "通过率 + 零容忍失败"], ["3", "版本化下发", "仅 platform_ops 控制面执行并写审计"]].map(([n, t, d]) => e("div", { class: "gate-step" }, e("span", { class: "gate-num" }, n), e("div", null, e("b", null, t), d)))
           ),
-          e("div", { class: "q-label" }, "当前候选 / 运行时摘要（真实数据派生）"),
+          e("div", { class: "section-k" }, "当前候选 / 运行时摘要"),
           candidate,
-          e("div", { class: "alert info" }, "受控入口说明：控制台不持有控制面管理员令牌；实际发布、预算/模型变更与资产发布须由 platform_ops 在控制面执行并强制过 eval.Gate。此弹窗不提供“模拟发布”按钮。"),
-          e("div", { class: "note" }, "L3 管理页对 security_oncall / domain_owner 等角色只读可见；受控入口仅 ops 角色可打开。")
+          e("div", { class: "alert info" }, "控制台不持有管理令牌；实际发布、预算 / 模型变更与资产发布须由 platform_ops 在控制面执行并强制过 eval.Gate。"),
+          e("div", { class: "note" }, "L3 管理页对 security_oncall / domain_owner 等角色只读；受控入口仅 ops 角色可打开。")
         ),
         e("div", { class: "modal-foot" },
           actionButton("关闭", "close-modal", null, { sm: true, cls: "primary" })
