@@ -3,6 +3,14 @@
 
   const $ = (id) => document.getElementById(id);
   const ESTOP_PHRASE = "确认全局急停";
+  function clearNode(el) { if (!el) return; while (el.firstChild) el.removeChild(el.firstChild); }
+  function appendChildren(el, ...nodes) {
+    clearNode(el);
+    for (const n of nodes) {
+      if (n === null || n === undefined || n === false) continue;
+      el.appendChild(n instanceof Node ? n : document.createTextNode(String(n)));
+    }
+  }
 
   class ApiError extends Error {
     constructor(status, data) {
@@ -84,6 +92,8 @@
     refreshSoonTimer: null,
     refreshing: false,
     pendingRefresh: false,
+    loaded: false,
+    loadErrors: [],
     events: [],
     latestSeq: 0,
     pipeline: {},
@@ -469,6 +479,54 @@
     return b;
   }
 
+  function resetDataState() {
+    state.events = [];
+    state.latestSeq = 0;
+    state.pipeline = {};
+    state.tasks = [];
+    state.approvals = [];
+    state.unknown = [];
+    state.audit = { records: [], chain: null };
+    state.receipts = [];
+    state.situation = {};
+    state.situationDetail = null;
+    state.memories = [];
+    state.estop = [];
+    state.takeovers = [];
+    state.registry = { touchpoints: [], touchpoint_access: null };
+    state.wsFeed = [];
+    state.wsFeedSeq = 0;
+    state.wsPushCount = 0;
+    state.wsLastPushAt = 0;
+    state.selectedReceiptId = "";
+    state.auditFocus = "";
+    state.auditFilter = { event_type: "", task_id: "", keyword: "" };
+    state.comments = {};
+    state.conflicts = {};
+    state.busy = {};
+    state.bgReason = {};
+    state.bgReveal = {};
+    state.bgError = {};
+    state.unknownResolution = {};
+    state.unknownReason = {};
+    state.unknownError = {};
+    state.readonlyResult = {};
+    state.readonlyError = {};
+    state.takeoverReason = {};
+    state.takeoverError = {};
+    state.cancelReason = {};
+    state.cancelError = {};
+    state.tpTakeoverReason = {};
+    state.tpError = {};
+    state.estopForm = { scope: "global", target: "", reason: "", ack: false, phrase: "", error: "" };
+    state.modal = null;
+    state.lastActionMessage = "";
+    state.loaded = false;
+    state.loadErrors = [];
+    state.refreshing = false;
+    state.pendingRefresh = false;
+  }
+
   function openSocket(base, token) {
     return new Promise((resolve, reject) => {
       let ws;
@@ -639,11 +697,7 @@
     state.degradations = welcome.degradations || [];
     state.wsAttempt = 0;
     if (initial) {
-      state.wsFeed = [];
-      state.wsPushCount = 0;
-      state.bgReveal = {};
-      state.modal = null;
-      state.estopForm = { scope: "global", target: "", reason: "", ack: false, phrase: "", error: "" };
+      resetDataState();
       const lv = $("login-view");
       const av = $("app-view");
       if (lv) lv.hidden = true;
@@ -670,11 +724,7 @@
     state.token = "";
     state.identity = null;
     state.permissions = {};
-    state.takeovers = [];
-    state.estop = [];
-    state.wsFeed = [];
-    state.bgReveal = {};
-    state.modal = null;
+    resetDataState();
     state.route = { view: "map", param: "" };
     if (state.ws) {
       try {
@@ -687,7 +737,7 @@
     updateWsStatus("", "未连接");
     setGlobalAlert("");
     const root = $("modal-root");
-    if (root) root.replaceChildren();
+    clearNode(root);
     const loginView = $("login-view");
     const appView = $("app-view");
     if (loginView) loginView.hidden = false;
@@ -713,11 +763,16 @@
       headers["Content-Type"] = "application/json";
       body = JSON.stringify(opts.body);
     }
+    const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timer = controller ? window.setTimeout(() => controller.abort(), 12000) : null;
     let resp;
     try {
-      resp = await fetch(state.base + path, { method: opts.method || "GET", headers, body, cache: "no-store" });
+      resp = await fetch(state.base + path, { method: opts.method || "GET", headers, body, cache: "no-store", signal: controller ? controller.signal : undefined });
     } catch (err) {
-      throw new ApiError(0, { code: "NETWORK_ERROR", message: "网络请求失败：" + err.message });
+      const aborted = Boolean(controller && controller.signal.aborted);
+      throw new ApiError(0, { code: aborted ? "TIMEOUT" : "NETWORK_ERROR", message: aborted ? "请求超时（12s）" : "网络请求失败：" + (err && err.message ? err.message : String(err)) });
+    } finally {
+      if (timer) window.clearTimeout(timer);
     }
     const text = await resp.text();
     let data = null;
@@ -765,11 +820,13 @@
       };
       const keys = Object.keys(paths);
       const results = await Promise.allSettled(keys.map((k) => api(paths[k])));
+      const failed = [];
       for (let i = 0; i < keys.length; i += 1) {
         const key = keys[i];
         const res = results[i];
         if (res.status !== "fulfilled") {
           if (res.reason && res.reason.status === 401) return;
+          failed.push(key + "(" + ((res.reason && (res.reason.code || res.reason.status)) || "ERR") + ")");
           continue;
         }
         const data = res.value || {};
@@ -797,6 +854,8 @@
         const ids = new Set(state.audit.records.map((r) => r.audit_id));
         if (state.auditFocus && !ids.has(state.auditFocus)) state.auditFocus = "";
       }
+      state.loaded = true;
+      state.loadErrors = failed;
       if (!isTyping()) renderApp();
     } finally {
       state.refreshing = false;
@@ -1115,20 +1174,46 @@
       taskId,
       auditId: r.audit_id || "",
       link,
-      nodes
+      nodes,
+      noise: ev === "degradation"
     };
   }
 
   function historyFeed() {
-    const recs = (state.audit.records || []).slice().sort((a, b) => (b.seq || 0) - (a.seq || 0)).slice(0, 18);
-    return recs.map((r) => auditToFeed(r, "hist"));
+    const recs = (state.audit.records || []).slice().sort((a, b) => (b.seq || 0) - (a.seq || 0)).slice(0, 30);
+    return recs.map((r) => auditToFeed(r, "hist")).filter((it) => !it.noise);
+  }
+
+  function eventsFeed() {
+    const list = (state.events || []).slice().sort((a, b) => (b.seq || 0) - (a.seq || 0)).slice(0, 12);
+    return list.map((ev) => {
+      const ts = ev.occurred_at_ms || ev.received_at_ms || 0;
+      const isHigh = String(ev.priority || "").toUpperCase() === "HIGH";
+      return {
+        id: "evt-" + (ev.seq || ev.event_id || ts),
+        ts,
+        kind: "事件",
+        type: ev.event_type || "event",
+        ref: (ev.entity_id ? ev.entity_id + " · " : "") + "seq " + (ev.seq !== undefined ? ev.seq : "—"),
+        from: (ev.source || "—") + " → " + (ev.touchpoint_id || "—"),
+        to: "星核 · 事件日志 → 漏斗",
+        status: (ev.priority || "—") + " · " + (ev.sensitivity || "—") + (ev.trimmed ? " · 已裁剪" : ""),
+        tone: isHigh ? "warn" : "info",
+        source: "event",
+        taskId: "",
+        link: { view: "module", param: "events-funnel" },
+        nodes: ["events-funnel"]
+      };
+    });
   }
 
   function feedItems() {
-    const live = state.wsFeed.slice(0, 40);
-    if (live.length >= 24) return live;
-    const hist = historyFeed().slice(0, 24 - live.length);
-    return live.concat(hist);
+    const live = state.wsFeed.filter((it) => !it.noise).slice(0, 40);
+    const hist = historyFeed();
+    const evts = eventsFeed();
+    const merged = live.concat(hist, evts);
+    merged.sort((a, b) => (b.ts || 0) - (a.ts || 0));
+    return merged.slice(0, 24);
   }
 
   function recordSubscriptionPush(p) {
@@ -1210,7 +1295,7 @@
     state.wsLastPushAt = item.ts;
     if (state.token && state.route.view === "map" && !isTyping()) {
       renderApp();
-      flashMapNodes(item.nodes || []);
+      if (!item.noise) flashMapNodes(item.nodes || []);
     }
   }
 
@@ -1272,7 +1357,7 @@
     const identity = state.identity;
     const chipEl = $("identity-chip");
     if (chipEl) {
-      chipEl.replaceChildren();
+      clearNode(chipEl);
       if (identity) {
         const subject = identity.subject || "unknown";
         chipEl.appendChild(e("div", { class: "avatar" }, subject.slice(0, 1).toUpperCase()));
@@ -1321,19 +1406,21 @@
     }
     const hint = $("session-hint");
     if (hint) {
-      hint.replaceChildren();
+      clearNode(hint);
       if (state.sessionId) {
         hint.appendChild(e("i", null));
         hint.appendChild(e("b", null, "会话 "));
         hint.appendChild(e("span", { class: "mono" }, state.sessionId.slice(0, 18)));
       }
     }
+    const homeBtn = $("map-home-btn");
+    if (homeBtn) homeBtn.hidden = state.route.view === "map";
     const cr = crumbForRoute();
     const titleEl = $("view-title");
     if (titleEl) titleEl.textContent = cr.title;
     const crumbEl = $("crumb");
     if (crumbEl) {
-      crumbEl.replaceChildren(document.createTextNode("运行控制台 / "), e("b", null, cr.layer));
+      appendChildren(crumbEl, document.createTextNode("运行控制台 / "), e("b", null, cr.layer));
     }
     updateWsStatusDom();
     updateNav();
@@ -1345,12 +1432,12 @@
     if (!banner) return;
     if (state.estop.length === 0 && state.takeovers.length === 0) {
       banner.hidden = true;
-      banner.replaceChildren();
+      clearNode(banner);
       return;
     }
     banner.hidden = false;
     banner.className = "estop-banner" + (state.estop.length === 0 ? " takeover" : "");
-    banner.replaceChildren();
+    clearNode(banner);
     const left = e("div", { class: "row wrap" });
     if (state.estop.length > 0) {
       left.appendChild(chip("急停生效中 " + state.estop.length, "danger"));
@@ -1369,7 +1456,7 @@
   function updateNav() {
     const tpWrap = $("nav-touchpoints");
     if (tpWrap) {
-      tpWrap.replaceChildren();
+      clearNode(tpWrap);
       const list = touchpointViews();
       if (!list.length) {
         tpWrap.appendChild(e("div", { class: "tiny muted" }, "暂无触点（等待注册）"));
@@ -1386,7 +1473,7 @@
     }
     const modWrap = $("nav-modules");
     if (modWrap) {
-      modWrap.replaceChildren();
+      clearNode(modWrap);
       for (const m of MODULES) {
         modWrap.appendChild(e("button", {
           type: "button", class: "nav-link", title: m.tagline, dataset: { route: "module", param: m.id }
@@ -1395,7 +1482,7 @@
     }
     const manWrap = $("nav-manage");
     if (manWrap) {
-      manWrap.replaceChildren();
+      clearNode(manWrap);
       for (const m of MANAGE_PAGES) {
         manWrap.appendChild(e("button", {
           type: "button", class: "nav-link", title: m.desc, dataset: { route: "manage", param: m.id }
@@ -1439,14 +1526,42 @@
     const sitDetail = state.situationDetail || {};
     const latestSeq = pipeline.latest_seq || state.latestSeq || 0;
     const consumerCount = Object.keys(pipeline.consumers || {}).length;
+    const loaded = Boolean(state.loaded);
+    const meaningfulLive = state.wsFeed.filter((it) => !it.noise);
+    const recentLive = meaningfulLive.filter((it) => it.ts && (Date.now() - it.ts) <= 300000);
+    const silent = loaded && recentLive.length === 0;
+    const sit = sitDetail || {};
+    const sitCounts = sit.counts || {};
+    const sysList = sit.systems || [];
+    const sysCount = sysList.length || sitCounts.systems || 0;
+    const entCount = (sit.entities || []).length || sitCounts.entities || 0;
+    const anomCount = (sit.anomalies || []).length || sitCounts.anomalies || 0;
+    const healthyCount = sysList.filter((x) => x && (x.health === "healthy" || x.health === "ok")).length;
+    const staleCount = sit.stale_count !== undefined ? sit.stale_count : (sitCounts.stale !== undefined ? sitCounts.stale : 0);
+    const trimmedCount = sit.trimmed_count !== undefined ? sit.trimmed_count : (sitCounts.trimmed !== undefined ? sitCounts.trimmed : 0);
+    const tpConnectedCount = tpViews.filter((v) => tpConnected(v)).length;
+    const tpActiveCount = tpViews.filter((v) => tpStatus(v) === "active").length;
+    const maxLag = connections.length ? Math.max(...connections.map((c) => Number(c.lag_ms || 0))) : null;
+    const backlog = pipeline.consumer_backlog !== undefined ? pipeline.consumer_backlog : (pipeline.backlog !== undefined ? pipeline.backlog : 0);
+    const sortedEvents = (state.events || []).slice().sort((a, b) => (b.occurred_at_ms || b.received_at_ms || 0) - (a.occurred_at_ms || a.received_at_ms || 0));
+    const latestEvent = sortedEvents[0] || null;
+    const latestEventTs = latestEvent ? (latestEvent.occurred_at_ms || latestEvent.received_at_ms || 0) : 0;
+    const meaningfulAudit = (state.audit.records || []).filter((r) => r.event_type !== "degradation").slice().sort((a, b) => (b.timestamp_ms || 0) - (a.timestamp_ms || 0));
+    const latestAudit = meaningfulAudit[0] || null;
+    const latestAuditTs = latestAudit ? (latestAudit.timestamp_ms || 0) : 0;
+    const dropCount = Number(funnel.dropped_no_rule_match || 0) + Number(funnel.dropped_threshold_not_met || 0) + Number(funnel.dropped_storm_suppression || 0);
+    const blockCount = Number(funnel.estop_blocked || 0) + Number(funnel.takeover_blocked || 0);
+    const items = feedItems();
 
-    const live = e("span", { class: "map-live" + (state.wsConnected ? "" : " off") },
-      e("i", null), state.wsConnected ? "WSS 实时事件流" : "WSS 重连中 · 轮询快照");
+    const live = e("span", { class: "map-live" + (state.wsConnected ? (silent ? " silent" : "") : " off") },
+      e("i", null), state.wsConnected ? (silent ? "WSS 实时事件流 · 静默" : "WSS 实时事件流") : "WSS 重连中 · 轮询快照");
     const hud = e("div", { class: "map-hud" },
       e("div", { class: "map-hud-left" },
         e("span", { class: "map-kicker" }, "L1 · 总图大屏"),
         e("span", { class: "map-title" }, "运行时事件流 · 从哪到哪"),
         live,
+        state.wsConnected && silent ? chip("实时流静默中，最近事件 ↓", "warn", "sm") : null,
+        !loaded ? chip("快照加载中…", "outline", "sm") : null,
         e("span", { class: "chip sm outline", id: "map-ws-count" }, "WSS 推送 " + state.wsPushCount + " 条")
       ),
       e("div", { class: "map-hud-right" },
@@ -1462,13 +1577,30 @@
       )
     );
 
-    const flowbar = e("div", { class: "flowbar" + (state.wsConnected ? "" : " paused") },
+    const flowbar = e("div", { class: "flowbar" + (state.wsConnected ? "" : " paused") + (silent ? " silent" : "") },
       e("div", { class: "flow-track" }),
       e("div", { class: "flow-dots" },
         e("span", { class: "flow-dot" }), e("span", { class: "flow-dot d2" }),
         e("span", { class: "flow-dot d3" }), e("span", { class: "flow-dot d4" })
       ),
-      e("span", { class: "flowbar-label" }, "事件 → 触点 → 漏斗 → 任务 → 审批 → 命令 → 回执 → 对账 → 审计")
+      e("span", { class: "flowbar-label" }, "事件 → 触点 → 漏斗 → 任务 → 审批 → 命令 → 回执 → 对账 → 审计" + (silent ? " · 静默快照" : ""))
+    );
+    const silentBanner = e("div", { class: "map-silent" + (silent ? "" : " hidden") },
+      chip(silent ? "实时流静默中" : "WSS 实时推送中", silent ? "warn" : "ok", "sm"),
+      e("span", null, silent
+        ? "当前无新 WSS 事件；以下保留态势快照、触点连接、漏斗状态与最近事件/审计回放（最近事件 " + (latestEventTs ? fmtClock(latestEventTs) : "—") + "）↓"
+        : "WSS 推送实时更新中；最近事件与审计回放持续保留 ↓")
+    );
+    const snapCard = (title, value, sub, right) => e("div", { class: "snap-card" },
+      e("div", { class: "snap-top" }, e("span", { class: "snap-k" }, title), right || null),
+      e("div", { class: "snap-v" }, value),
+      e("div", { class: "snap-s" }, sub)
+    );
+    const snapshotStrip = e("div", { class: "map-snapshot", id: "map-snapshot" },
+      snapCard("态势快照", loaded ? "系统 " + sysCount + " / 实体 " + entCount : "加载中…", loaded ? "健康 " + healthyCount + "/" + sysCount + " · 异常 " + anomCount + " · 陈旧 " + staleCount + " · 裁剪 " + trimmedCount + " · rev " + (sit.revision !== undefined ? sit.revision : "—") : "读取 /hub/v1/situation", routeButton("态势 →", "module", "situation-memory", { sm: true })),
+      snapCard("触点连接", loaded ? "在线 " + tpConnectedCount + " / " + tpViews.length : "加载中…", loaded ? "active " + tpActiveCount + " · lag " + (maxLag !== null ? maxLag + "ms" : "—") + " · 信用 " + (pipeline.credit !== undefined ? pipeline.credit : "—") + " · backlog " + backlog : "读取 /hub/v1/registry", tpViews.length ? routeButton("触点 →", "touchpoint", tpViews[0].id, { sm: true }) : null),
+      snapCard("漏斗状态", loaded ? "seq " + latestSeq : "加载中…", loaded ? "L1 " + (funnel.l1_passed || 0) + "/" + (funnel.l1_entered || 0) + " · 触发 " + (funnel.triggered || 0) + " · 阻断 " + blockCount + " · 丢弃 " + dropCount : "读取 /hub/v1/pipeline", routeButton("漏斗 →", "module", "events-funnel", { sm: true })),
+      snapCard("最近事件回放", loaded ? (latestEvent ? fmtClock(latestEventTs) + " · " + (latestEvent.event_type || "event") : "暂无历史事件") : "加载中…", loaded ? "审计 " + (latestAudit ? fmtClock(latestAuditTs) + " · " + latestAudit.event_type + "/" + (latestAudit.decision || "—") : "—") + " · 回放 " + items.length + " 条" : "读取 /hub/v1/events 与 /hub/v1/audit", e("button", { type: "button", class: "btn sm ghost", id: "map-jump-feed", onClick: () => { const t = $("map-feed-table"); if (t) t.scrollIntoView({ behavior: "smooth", block: "start" }); } }, "最近事件 ↓"))
     );
 
     const sourceMap = {};
@@ -1572,7 +1704,6 @@
       core
     );
 
-    const items = feedItems();
     const feedRows = items.length ? items.map((it) => {
       const linkBtn = actionButton("打开 →", "open-feed", {
         view: it.link && it.link.view ? it.link.view : "map",
@@ -1580,8 +1711,10 @@
         auditId: it.link && it.link.auditId ? it.link.auditId : "",
         auditFocus: it.link && it.link.auditId ? it.link.auditId : ""
       }, { sm: true, cls: "ghost" });
+      const srcKind = it.source === "ws" ? "ws" : (it.source === "event" ? "event" : "hist");
+      const srcLabel = it.source === "ws" ? "WSS 实时" : (it.source === "event" ? "事件回放" : "审计回放");
       return e("tr", {
-        class: "clickable", dataset: { feedRow: it.id, feedSource: it.source === "ws" ? "ws" : "hist" },
+        class: "clickable", dataset: { feedRow: it.id, feedSource: srcKind },
         onClick: () => {
           const link = it.link || { view: "map", param: "" };
           if (link.view === "module" && link.param === "audit-evidence" && link.auditId) state.auditFocus = link.auditId;
@@ -1590,7 +1723,7 @@
       },
         e("td", { class: "mono tiny" }, fmtClock(it.ts)),
         e("td", null, e("div", { class: "row wrap" },
-          e("span", { class: "feed-src" + (it.source === "ws" ? "" : " hist") }, it.source === "ws" ? "WSS 实时" : "审计回放"),
+          e("span", { class: "feed-src" + (srcKind === "ws" ? "" : srcKind === "event" ? " event" : " hist") }, srcLabel),
           chip(it.kind, it.tone || "", "sm")
         )),
         e("td", { class: "mono tiny break" }, it.ref || "—"),
@@ -1598,14 +1731,15 @@
         e("td", null, e("div", { class: "row wrap" }, chip(it.status || "—", it.tone || "", "sm"), e("span", { class: "mono tiny muted" }, it.type || ""))),
         e("td", null, linkBtn)
       );
-    }) : [e("tr", null, e("td", { colspan: 6 }, e("div", { class: "empty" }, "暂无事件流记录；WSS 推送到达后将实时显示“从哪到哪”")))];
+    }) : [e("tr", null, e("td", { colspan: 6 }, e("div", { class: "empty" }, silent ? "实时流静默中 · 暂无事件/审计回放；静默快照已展示态势、触点与漏斗状态" : "暂无事件流记录；WSS 推送到达后将实时显示“从哪到哪”")))];
 
-    const feedCard = e("div", { class: "card map-feed" },
+    const feedCard = e("div", { class: "card map-feed", id: "map-feed-card" },
       e("div", { class: "map-feed-head" },
-        e("div", { class: "card-title" }, "最近事件 · 从哪到哪", e("span", { class: "card-sub" }, "实时 WSS 推送优先，历史由审计回放补足 · 点击行跳转")),
+        e("div", { class: "card-title" }, "最近事件 · 从哪到哪", e("span", { class: "card-sub" }, silent ? "实时流静默中 · 以下为最近事件与审计回放（最近事件 " + (latestEventTs ? fmtClock(latestEventTs) : "—") + "）· 点击行跳转" : "实时 WSS 推送优先，历史由事件日志与审计回放补足 · 点击行跳转")),
         e("div", { class: "row wrap" },
+          silent ? chip("实时流静默中", "warn", "sm") : chip("WSS 实时", "ok", "sm"),
           chip("事件", "info", "sm"), chip("审批", "warn", "sm"), chip("命令/回执", "accent", "sm"), chip("对账/接管", "violet", "sm"),
-          e("span", { class: "tiny muted" }, "live " + state.wsFeed.length + " / " + items.length)
+          e("span", { class: "tiny muted" }, "live " + meaningfulLive.length + " / " + items.length)
         )
       ),
       e("div", { class: "table-wrap" },
@@ -1616,7 +1750,7 @@
       )
     );
 
-    return e("div", { class: "map-screen", dataset: { mapScreen: "1" } }, hud, flowbar, mapGrid, feedCard);
+    return e("div", { class: "map-screen", dataset: { mapScreen: "1" } }, e("div", { class: "map-board" }, hud, flowbar, silentBanner, snapshotStrip, mapGrid), feedCard);
   }
 
   function renderTodo() {
@@ -2610,7 +2744,7 @@
         ), e("div", { class: "mt8" }, moduleBoundary(m)))
       ),
       e("div", { class: "mt10" }, card("事件日志（最近 " + Math.min(80, events.length) + " 条）", chip("敏感度裁剪由服务端执行", "outline", "sm"),
-        simpleTable(["seq", "时间", "source / type", "优先级", "敏感度", "触点", "载荷 / 裁剪"], eventRows, "暂无事件", { compact: true })
+        simpleTable(["seq", "时间", "source / type", "优先级", "敏感度", "触点", "载荷 / 裁剪"], eventRows, "暂无事件（实时流静默中；当前身份可见范围内无事件日志）", { compact: true })
       )),
       e("div", { class: "mt10" }, moduleAudit(["funnel", "trigger", "intent"], 8)),
       e("div", { class: "mt10" }, moduleRelated(state.tasks.slice().sort((a, b) => (b.updated_at_ms || 0) - (a.updated_at_ms || 0))))
@@ -3504,19 +3638,19 @@
     const root = $("modal-root");
     if (!root) return;
     if (!state.modal) {
-      root.replaceChildren();
+      clearNode(root);
       return;
     }
     if (state.modal.type === "estop") {
-      root.replaceChildren(renderEstopModal());
+      appendChildren(root, renderEstopModal());
       updateEstopConfirmState();
       return;
     }
     if (state.modal.type === "gate") {
-      root.replaceChildren(renderGateModal());
+      appendChildren(root, renderGateModal());
       return;
     }
-    root.replaceChildren();
+    clearNode(root);
   }
 
   function scopeAllowed(scope) {
@@ -3835,15 +3969,38 @@
 
   function renderApp() {
     if (!state.token) return;
-    updateShell();
-    const root = $("view-root");
-    if (!root) return;
-    root.replaceChildren();
-    const ro = readOnlyBanner();
-    if (ro) root.appendChild(ro);
-    root.appendChild(renderCurrentView());
-    renderModal();
-    tickCountdowns();
+    try {
+      updateShell();
+      const root = $("view-root");
+      if (!root) return;
+      clearNode(root);
+      const ro = readOnlyBanner();
+      if (ro) root.appendChild(ro);
+      if (state.loadErrors && state.loadErrors.length) {
+        root.appendChild(e("div", { class: "alert warn", id: "load-error-banner" },
+          "部分数据加载失败（" + state.loadErrors.slice(0, 4).join("，") + (state.loadErrors.length > 4 ? "…" : "") + "）；当前已显示静态拓扑与可用快照，请确认网关地址与页面同源（控制台 REST 仅支持同源）并点击刷新重试。"));
+      }
+      root.appendChild(renderCurrentView());
+      renderModal();
+      tickCountdowns();
+    } catch (err) {
+      const msg = err && err.message ? err.message : String(err);
+      const root = $("view-root");
+      if (root) {
+        appendChildren(root,
+          e("div", { class: "card" },
+            e("div", { class: "card-title" }, "页面渲染异常（已保留会话）"),
+            e("div", { class: "alert error" }, "L1 总图与三层渲染遇到异常：" + msg + "；可点击重试或重新登录。"),
+            e("div", { class: "row mt8" },
+              e("button", { type: "button", class: "btn primary", onClick: () => { renderApp(); } }, "重试渲染"),
+              e("button", { type: "button", class: "btn", onClick: () => { if (state.token) refreshAll(); } }, "重新拉取快照")
+            ),
+            e("div", { class: "note mt8" }, "提示：静态拓扑与登录会话未丢失；若持续失败请查看浏览器控制台。")
+          )
+        );
+      }
+      setGlobalAlert("页面渲染异常：" + msg + "（会话保留，可重试）");
+    }
   }
 
   async function engageEstop() {
@@ -4269,6 +4426,11 @@
     const tokenInput = $("login-token");
     let base = (baseInput ? baseInput.value : "").trim();
     const token = (tokenInput ? tokenInput.value : "").trim();
+    const locOrigin = location.protocol === "http:" || location.protocol === "https:" ? location.origin : "";
+    if (locOrigin) {
+      base = locOrigin;
+      if (baseInput) baseInput.value = locOrigin;
+    }
     if (!base) {
       const origin = location.protocol === "http:" || location.protocol === "https:" ? location.origin : "";
       if (origin) base = origin;
@@ -4284,23 +4446,31 @@
     }
     const btn = $("login-btn");
     if (btn) btn.disabled = true;
+    let welcomed = false;
     try {
       state.base = base.replace(/\/+$/, "");
       state.token = token;
       const { ws, welcome } = await openSocket(state.base, state.token);
       applyWelcome(welcome, true);
+      welcomed = true;
       attachSocket(ws);
       updateWsStatus("connected", "WSS 已连接");
       subscribeAll();
       startTimers();
+      renderApp();
       await refreshAll();
       renderApp();
     } catch (err) {
-      state.token = "";
-      updateWsStatus("", "未连接");
       let msg = "登录失败：" + (err && err.message ? err.message : String(err));
       if (err && (err.code === "ERR_CN_AUTH_INVALID" || err.status === 401)) msg = "认证失败：令牌无效或已过期";
-      setLoginError(msg);
+      if (welcomed) {
+        setGlobalAlert("登录成功，但初始快照加载异常：" + msg + "；已显示静态拓扑，可点击刷新重试。");
+        renderApp();
+      } else {
+        state.token = "";
+        updateWsStatus("", "未连接");
+        setLoginError(msg);
+      }
     } finally {
       if (btn) btn.disabled = false;
     }
@@ -4332,11 +4502,16 @@
   function init() {
     bindStaticEvents();
     const baseInput = $("login-base");
-    if (baseInput && !baseInput.value && (location.protocol === "http:" || location.protocol === "https:")) {
+    if (baseInput && (location.protocol === "http:" || location.protocol === "https:")) {
       baseInput.value = location.origin;
+      baseInput.readOnly = true;
+      baseInput.title = "控制台经页面同源访问北向网关（CSP connect-src 'self'）";
     }
     const parsed = parseHash();
     state.route = { view: parsed.view, param: parsed.param };
+    if (!location.hash && (location.protocol === "http:" || location.protocol === "https:")) {
+      try { history.replaceState(null, "", location.pathname + location.search + "#/map"); } catch (err) { void err; }
+    }
     updateWsStatus("", "未连接");
     if (location.hash) applyRoute();
   }

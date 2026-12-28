@@ -409,7 +409,13 @@ async function run() {
   let mapTxt = await pageText("#view-root");
   assert.ok(mapTxt.includes("L1 · 总图大屏") && mapTxt.includes("运行时事件流"), "map L1 header");
   assert.ok(mapTxt.includes(TPID), "map must include registered touchpoint: " + mapTxt.slice(0, 800));
+  assert.ok(mapTxt.includes("系统边界") && mapTxt.includes("星核 CORE"), "map static topology must always render");
+  assert.ok(mapTxt.includes("态势快照") && mapTxt.includes("触点连接") && mapTxt.includes("漏斗状态") && mapTxt.includes("最近事件回放"), "map silent snapshot cards");
+  assert.equal(await evaluate("document.querySelectorAll('#map-snapshot .snap-card').length"), 4, "map must render 4 silent snapshot cards");
+  assert.ok(mapTxt.includes("实时流静默中") && mapTxt.includes("最近事件 ↓"), "map silent-state guidance");
+  assert.equal(await evaluate("location.hash"), "#/map", "default landing route must be L1 map");
   await clickRoute("module", "events-funnel");
+  assert.equal(await evaluate("document.getElementById('map-home-btn').hidden"), false, "map home shortcut visible off-map");
   await waitFor("document.getElementById('view-root').innerText.includes('已按敏感度摘要裁剪')", 15000, "alice S2 event trimmed notice");
   let txt = await pageText("#view-root");
   assert.ok(!txt.includes(FIX.eventSecret), "alice must not see S2 event secret");

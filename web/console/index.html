@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Agent OS 运行控制台</title>
-<link rel="stylesheet" href="styles.css">
-<script src="app.js" defer></script>
+<link rel="stylesheet" href="styles.css?v=20261228b">
+<script src="app.js?v=20261228b" defer></script>
 </head>
 <body>
 <div id="toast" class="toast" hidden></div>
@@ -73,6 +73,7 @@
         <div class="page-title" id="view-title">总图大屏</div>
       </div>
       <div class="topbar-meta">
+        <button type="button" class="btn sm primary" id="map-home-btn" data-route="map" title="返回第一层 · 总图大屏">← 总图大屏</button>
         <button type="button" class="todo-pill" id="todo-pill" data-route="todo" title="跨层常驻入口：待我处理"><span>待我处理</span><span class="n" id="todo-pill-count">0</span></button>
         <label class="toggle"><input id="auto-refresh" type="checkbox" checked><span>自动刷新</span></label>
         <button id="manual-refresh" type="button" class="btn sm">刷新</button>
