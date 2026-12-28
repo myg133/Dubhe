@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Agent OS MS-13 条件项评估：MCP 绑定评估与切换材料包</title>
+<style>
+:root{--bg:#f3f5f8;--panel:#fff;--ink:#1f2937;--ink-strong:#0f172a;--muted:#64748b;--line:#e2e8f0;--line-strong:#cfd8e3;--soft:#f8fafc;--accent:#1d4ed8;--accent-soft:#eff6ff;--th:#f1f5f9;--code-bg:#0f172a;--code-ink:#e2e8f0;--inline-bg:#eef2f7}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:18px}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC","Source Han Sans SC",sans-serif;font-size:15.5px;line-height:1.78;-webkit-font-smoothing:antialiased}
+a{color:var(--accent);text-decoration:none}
+a:hover{text-decoration:underline}
+.layout{display:grid;grid-template-columns:310px minmax(0,1fr);align-items:start;min-height:100vh}
+.sidebar{position:sticky;top:0;height:100vh;overflow-y:auto;background:var(--panel);border-right:1px solid var(--line);padding:20px 12px 46px}
+.sidebar::-webkit-scrollbar{width:8px}
+.sidebar::-webkit-scrollbar-thumb{background:#dbe2ea;border-radius:8px}
+.side-brand{padding:0 10px 12px;border-bottom:1px solid #eef2f7;margin-bottom:10px}
+.brand-title{display:block;font-size:15px;font-weight:700;color:var(--ink-strong);line-height:1.45}
+.brand-title:hover{text-decoration:none;color:var(--accent)}
+.brand-sub{font-size:12px;color:var(--muted);margin-top:4px}
+.pagenav{display:flex;gap:6px;padding:0 8px 10px;flex-wrap:wrap}
+.pagenav a{font-size:12.5px;padding:4px 10px;border:1px solid #dbe2ea;border-radius:999px;color:#475569;background:#fff}
+.pagenav a.active{background:#0f172a;color:#fff;border-color:#0f172a}
+.pagenav a:hover{text-decoration:none;border-color:#94a3b8}
+.toc{font-size:12.8px}
+.toc ul{list-style:none;margin:0;padding:0}
+.toc li{margin:0}
+.toc a{display:block;padding:4px 9px;color:#475569;border-left:2px solid transparent;border-radius:5px;line-height:1.5;word-break:break-word}
+.toc a:hover{background:#f1f5f9;color:var(--ink-strong);text-decoration:none}
+.toc .toc-h2 > a{font-weight:650;color:var(--ink-strong);font-size:13.1px;margin-top:6px}
+.toc .toc-h3 > a{padding-left:16px;font-size:12.4px}
+.toc a.active{background:var(--accent-soft);color:var(--accent);border-left-color:#2563eb;font-weight:600}
+.content-col{padding:24px 34px 80px;min-width:0}
+.topbar{max-width:1040px;margin:0 auto 14px;display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:12.5px;color:#475569;line-height:1.6}
+.chip{background:#fff;border:1px solid #dbe2ea;border-radius:999px;padding:3px 10px;white-space:nowrap}
+.chip.primary{background:#0f172a;color:#fff;border-color:#0f172a}
+.quick{margin-left:auto;color:var(--muted)}
+.page{max-width:1040px;margin:0 auto;background:var(--panel);border:1px solid var(--line);border-radius:14px;box-shadow:0 10px 32px rgba(15,23,42,.06);padding:44px 58px 56px}
+article{min-width:0}
+h1,h2,h3,h4{color:var(--ink-strong);line-height:1.42;font-weight:700}
+h1{font-size:29px;margin:0 0 16px;letter-spacing:.2px;padding-bottom:16px;border-bottom:1px solid var(--line)}
+h2{position:relative;font-size:22px;margin:40px 0 14px;padding-top:18px;border-top:2px solid var(--line);scroll-margin-top:14px}
+h3{position:relative;font-size:18px;margin:26px 0 10px;scroll-margin-top:14px}
+h4{position:relative;font-size:15.6px;margin:20px 0 8px;color:#172554;scroll-margin-top:14px}
+h2:first-of-type{margin-top:24px}
+.anchor{position:absolute;left:-1.05em;top:0;color:#94a3b8;font-weight:400;opacity:0;transition:opacity .15s;text-decoration:none}
+h2:hover .anchor,h3:hover .anchor,h4:hover .anchor{opacity:1}
+.anchor:hover{text-decoration:none;color:var(--accent)}
+p{margin:9px 0}
+strong{color:var(--ink-strong);font-weight:680}
+article ul,article ol{margin:8px 0 12px;padding-left:1.55em}
+article li{margin:5px 0}
+article li>ul,article li>ol{margin:4px 0 6px}
+article ul{list-style:disc}
+article ul ul{list-style:circle}
+article hr{border:0;border-top:1px solid var(--line);margin:32px 0}
+article blockquote{margin:14px 0 18px;padding:12px 18px;background:var(--soft);border-left:4px solid #64748b;border-radius:0 8px 8px 0;color:#334155}
+article blockquote p{margin:3px 0;font-size:14px;line-height:1.7}
+article blockquote:first-of-type{background:#f1f5f9;border-left-color:#334155}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono","Courier New",monospace;font-size:.88em;background:var(--inline-bg);color:#0f172a;padding:1px 5px;border-radius:4px;border:1px solid #e2e8f0;word-break:break-word}
+pre{margin:14px 0 18px;padding:15px 18px;background:var(--code-bg);color:var(--code-ink);border-radius:9px;overflow-x:auto;line-height:1.58;font-size:13px}
+pre code{background:transparent;border:none;color:inherit;padding:0;font-size:13px;white-space:pre}
+.table-wrap{margin:12px 0 18px;overflow-x:auto;border:1px solid var(--line-strong);border-radius:9px;background:#fff}
+table{border-collapse:collapse;width:100%;margin:0;font-size:13.2px;line-height:1.62}
+thead th{background:var(--th);color:var(--ink-strong);font-weight:700;text-align:left;padding:9px 11px;border-bottom:2px solid var(--line-strong);border-right:1px solid var(--line);vertical-align:top}
+thead th:last-child{border-right:none}
+tbody td{padding:8px 11px;border-top:1px solid var(--line);border-right:1px solid var(--line);vertical-align:top;word-break:break-word}
+tbody td:last-child{border-right:none}
+tbody tr:nth-child(even){background:#fafcfe}
+tbody tr:hover{background:#f5f9ff}
+tbody td:first-child{color:var(--ink-strong)}
+.diagram{margin:16px 0 20px;padding:12px;border:1px solid var(--line);border-radius:12px;background:linear-gradient(180deg,#fbfdff,#f8fafc)}
+.svg-wrap{overflow-x:auto}
+.diagram svg{display:block;width:100%;min-width:760px;height:auto;font-family:inherit}
+.diagram figcaption{font-size:12.5px;color:var(--muted);text-align:center;margin-top:8px}
+.footer-note{max-width:1040px;margin:16px auto 0;text-align:center;color:#7b8a9c;font-size:12px;line-height:1.7}
+.back-top{position:fixed;right:22px;bottom:22px;border:1px solid #cbd5e1;background:#0f172a;color:#fff;font-size:12.5px;padding:8px 12px;border-radius:999px;cursor:pointer;opacity:0;pointer-events:none;transition:opacity .2s;box-shadow:0 6px 18px rgba(15,23,42,.22)}
+.back-top.show{opacity:.92;pointer-events:auto}
+.back-top:hover{opacity:1}
+@media (max-width:1080px){
+  .layout{display:block}
+  .sidebar{position:static;height:auto;max-height:380px;border-right:none;border-bottom:1px solid var(--line);padding:16px 14px 18px}
+  .content-col{padding:18px 12px 64px}
+  .page{padding:26px 18px 36px;border-radius:10px}
+  .topbar{padding:0 4px}
+  .quick{margin-left:0;width:100%}
+  h1{font-size:24px}
+  h2{font-size:20px}
+  h3{font-size:16.8px}
+  .anchor{display:none}
+  table{font-size:12.6px}
+  thead th,tbody td{padding:7px 8px}
+}
+@media print{
+  @page{margin:14mm 12mm}
+  body{background:#fff;font-size:10.5pt;line-height:1.62;color:#000}
+  .layout{display:block}
+  .sidebar,.topbar,.back-top,.footer-note{display:none!important}
+  .content-col{padding:0}
+  .page{max-width:none;border:none;border-radius:0;box-shadow:none;padding:0;margin:0}
+  h1{font-size:20pt;border-bottom:1pt solid #999;padding-bottom:8pt}
+  h2{font-size:15pt;margin:20pt 0 8pt;padding-top:10pt;border-top:1pt solid #bbb}
+  h3{font-size:12.5pt;margin:14pt 0 6pt}
+  h4{font-size:11pt;margin:10pt 0 4pt}
+  h2,h3,h4{break-after:avoid;page-break-after:avoid}
+  .anchor{display:none!important}
+  a{color:#000;text-decoration:none}
+  code{background:#f2f2f2;border:.5pt solid #ccc}
+  pre{background:#f5f5f5;color:#000;border:.5pt solid #ccc;white-space:pre-wrap;word-break:break-word}
+  pre code{color:#000}
+  .table-wrap{overflow:visible;border:.75pt solid #666;border-radius:0}
+  table{font-size:8.8pt;line-height:1.45}
+  thead{display:table-header-group}
+  thead th{background:#eee!important;border-bottom:1pt solid #666;padding:4pt 5pt;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+  tbody td{padding:3.5pt 5pt;border-top:.5pt solid #999}
+  .diagram{break-inside:avoid;border:.5pt solid #999}
+}
+</style>
+</head>
+<body>
+<div class="layout">
+<aside class="sidebar">
+  <div class="side-brand">
+    <a class="brand-title" href="ms13-mcp-binding-eval.html">Agent OS MS-13 评估</a>
+    <div class="brand-sub">MCP 绑定评估与切换 · 维持现行（不切换）</div>
+  </div>
+  <nav class="pagenav"><a href="system-design.html" class="">系统设计</a><a href="development-standards.html" class="">开发规范</a><a href="roadmap.html" class="">路线图</a><a href="ms11-decision-gate.html" class="">MS-11 决策门</a><a href="ms13-mcp-binding-eval.html" class="active">MS-13 评估</a></nav>
+  <nav class="toc" aria-label="目录"><ul>
+<li class="toc-h2"><a href="#h-1">0. 结论摘要</a></li>
+<li class="toc-h2"><a href="#h-2">1. 评估范围、输入与事实基线</a></li>
+<li class="toc-h3"><a href="#h-3">1.1 现行架构事实（用户多次纠正后定型，D31–D39）</a></li>
+<li class="toc-h3"><a href="#h-4">1.2 MCP 规范与生态事实（2026-12-28 检索）</a></li>
+<li class="toc-h3"><a href="#h-5">1.3 判定规则</a></li>
+<li class="toc-h2"><a href="#h-6">2. DEC-03 六项条件逐条核验</a></li>
+<li class="toc-h2"><a href="#h-7">3. 方案对比（不切换 / 部分引入 / 全切换）</a></li>
+<li class="toc-h3"><a href="#h-8">3.1 MCP 目标绑定与现行「skill+MCP 在触点侧」架构的关系</a></li>
+<li class="toc-h3"><a href="#h-9">3.2 三案对比</a></li>
+<li class="toc-h3"><a href="#h-10">3.3 为什么「星核直连外部 MCP 上游」不成立（D27 论证）</a></li>
+<li class="toc-h2"><a href="#h-11">4. 架构不变量逐条对照</a></li>
+<li class="toc-h2"><a href="#h-12">5. R-12 星锚多 MCP 上游评估（SD §3.2.11 接入成本模型）</a></li>
+<li class="toc-h3"><a href="#h-13">5.1 现状与问题</a></li>
+<li class="toc-h3"><a href="#h-14">5.2 绑定模型（三案）</a></li>
+<li class="toc-h3"><a href="#h-15">5.3 若未来触发 R-12：最小增量模型（只增不改，不排期）</a></li>
+<li class="toc-h3"><a href="#h-16">5.4 R-12 成本影响（按 SD §3.2.11 四层）</a></li>
+<li class="toc-h2"><a href="#h-17">6. 建议、理由与条件性最小路径</a></li>
+<li class="toc-h3"><a href="#h-18">6.1 建议与理由</a></li>
+<li class="toc-h3"><a href="#h-19">6.2 若未来触发 R-12 的最小增量范围与验收口径</a></li>
+<li class="toc-h3"><a href="#h-20">6.3 若未来六项全满足并获用户批准：全切换最小路径（保留作触发时计划，不排期）</a></li>
+<li class="toc-h3"><a href="#h-21">6.4 明确不做（本轮与可预见期）</a></li>
+<li class="toc-h2"><a href="#h-22">7. 落档、证据与验证</a></li>
+<li class="toc-h2"><a href="#h-23">8. 证据来源</a></li>
+  </ul></nav>
+</aside>
+<div class="content-col">
+  <div class="topbar">
+    <span class="chip primary">离线阅读版</span>
+    <span class="chip">自包含 · 无外网资源</span>
+    <span class="chip">配套：系统设计 / 开发规范 / 路线图 / MS-11 决策门 / MS-13 评估</span>
+    <span class="quick"><a href="#top">返回顶部 ↑</a></span>
+  </div>
+  <div class="page" id="top">
+  <article>
+<h1>Agent OS MS-13 条件项评估：MCP 绑定评估与切换材料包</h1>
+<blockquote><p>状态：<strong>评估完成，切换未触发（2026-12-28）</strong>——DEC-03 六项条件 <strong>0/6 满足</strong>；结论：<strong>维持现行 gRPC 双向流唯一绑定 + 触点侧 skill+MCP 工具层，不切换、不部分引入、不并行双跑</strong>（DEC-129，按 2026-12-26 授权自行决定、待用户复核）。MS-13 保持 <code>条件触发/未启动</code>（本次为 DEC-20 周期性差距评估，不启动切换实现）。</p><p>用途：给 agent/平台组的评估底稿与后续复核依据；给用户看的版本是 <code>docs/design/ms13-mcp-binding-eval.html</code>（由本文生成，文本一致）。</p><p>依据：<code>docs/design/roadmap.md</code> §3 MS-13、§1.4 R-12；<code>docs/design/system-design.md</code> §3.2.10、§3.2.11、§9.1 DEV-37、§10 DEC-03/04/20、§10 DEC-129；<code>docs/architecture-v7.md</code> D27/D31–D40；<code>proto/touchpoint/v1/touchpoint.proto</code>。</p><p>外部事实检索日期：2026-12-28（公开检索；MCP 2026-07-28 为最新稳定修订，截至 2026-11-26 无更新修订或候选版，下一版目标 2027-03-30）。外部检索仅作规范/生态证据，不代表本机安装或实测过第三方 SDK。</p></blockquote>
+<h2 id="h-1"><a class="anchor" href="#h-1">#</a>0. 结论摘要</h2>
+<p><strong>结论：维持现行，不切换；R-12 暂不实现、不排期。</strong> 这是按 DEC-03「六项全满足才整体切换（不并行、不分阶段双跑）」与 DEC-20「规范发布后只评估、不自动切换」得到的直接结果，不是消极维持。</p>
+<div class="table-wrap"><table><thead><tr><th>项</th><th>结论</th><th>一句话依据</th></tr></thead><tbody><tr><td>DEC-03 六项条件</td><td><strong>0/6 满足</strong>（①–⑥ 均未满足；其中 ①②③④ 部分要素已出现但不满足原文口径）</td><td>见 §2 逐条核验；核心缺口：可靠续传/确认原语被移除、Tasks 迁为扩展非核心、Skills 扩展非核心且版本/签名完整性不足、我方 conformance 未建未跑、三块 profile 未定义/实现、无影子对比</td></tr><tr><td>方案建议</td><td><strong>A 不切换（维持现行）</strong>；否决 B 部分引入（含星核直连外部 MCP 上游、双跑/部分绑定）；C 全切换仅在六项全满足 + 用户批准后按 D40 执行</td><td>见 §3；现行架构已在 cabin1-VM 端到端闭环跑通，切换无实证收益</td></tr><tr><td>架构不变量</td><td>不切换：D27/D31–D39 全部保持；星核直连外部 MCP 上游违反 D27/D31/D32/D39/DEC-04，明确不做；全切换只有在「星核仅作触点的 MCP client、tp.v1 语义经 <code>io.agentos/*</code> 扩展承载、系统工具不进星核」时才不违反 D27，当前条件不成立</td><td>见 §4</td></tr><tr><td>R-12 星锚多 MCP 上游</td><td><strong>暂不实现</strong>；维持单数 <code>mcp_server_url</code> + 聚合 MCP server 优先；触发条件满足后再按只增不改实现 <code>mcp_upstreams[]</code></td><td>当前 cabin1 单系统单上游，聚合模式零代码够用；原生多上游收益（省触点实例/治理面）与成本（配置/路由/健康/技能绑定）见 §5</td></tr><tr><td>MS-13 里程碑状态</td><td><strong>条件触发/未启动</strong>（2026-12-28 差距评估完成；切换路径未启动）</td><td>roadmap §3 验收口径；DEC-129</td></tr><tr><td>落档</td><td>本报告 <code>.md</code>/<code>.html</code>；SD §3.2.10 第 7 条、§3.2.11、DEV-37、§10 DEC-129；roadmap §1.4 R-12、§3 MS-13、§6；<code>var/ms13-evidence/</code></td><td>见 §7</td></tr></tbody></table></div>
+<p><strong>诚实口径</strong>：本次没有做任何 MCP 绑定实现或影子对比，不能声称「已评估过切换收益/风险」——只评估了是否满足触发条件、方案与不变量的相容性、以及 R-12 的建模与成本；切换收益对比要等 ①–⑤ 具备后才能做（条件 ⑥ 本身要求影子数据）。</p>
+<h2 id="h-2"><a class="anchor" href="#h-2">#</a>1. 评估范围、输入与事实基线</h2>
+<h3 id="h-3"><a class="anchor" href="#h-3">#</a>1.1 现行架构事实（用户多次纠正后定型，D31–D39）</h3>
+<ul><li><strong>南向唯一绑定</strong>：gRPC 双向流（<code>TouchpointCore.Channel</code>，同一 <code>touchpoint_id</code> 一次一个活动连接；默认 mTLS），不使用外部 MQ、不并行第二传输（D24；SD §3.1/§3.2.6）。</li><li><strong>工具层 MCP 在触点侧</strong>：系统工具全部 MCP 化、由触点提供；触点以 MCP client 连本机/受控 MCP server（<code>touchpoint/mcp.go</code>），星核不直连系统 MCP server、不持系统凭证与操作知识（D27、D31、DEC-04「外部 MCP server 只经触点工具层接入」）。</li><li><strong>skill 在触点侧、与 MCP 强绑定、动态加载、星核不留存</strong>：三级渐进披露（L1 清单/ L2 摘要/ L3 全文），历史版本在触点不可变保留、星核按需拉取不持久保存（D32–D39；SD §3.2.7）。</li><li><strong>首舱段已按此运行</strong>：cabin1-vm 上 <code>touchpointd</code> + <code>osops</code> MCP server（5 工具，HTTP JSON-RPC，<code>127.0.0.1:18081</code>）systemd 常驻；星核 <code>agentd</code> 以 mTLS 监听 7443，触点 <code>cabin1-vm</code> 经 gRPC 注册并完成事件→漏斗→任务→审批→命令→回执→对账闭环、三类演练与 MTTR 复测（MS-12 已核对结案；本机星核 pid 28528、Temporal pid 30312 运行中）。</li><li><strong>MCP 工具层现状（代码核对）</strong>：<code>touchpoint/mcp.go</code> 自实现约 150 行 HTTP JSON-RPC 2.0 客户端，只调用 <code>server/discover</code>、<code>tools/list</code>、<code>tools/call</code>（<code>touchpoint/mcp.go:78-133</code>）；未依赖官方/社区 Go MCP SDK（<code>go.mod</code> 无相关依赖）；请求未携带 2026-07-28 必需的 per-request <code>_meta</code>（<code>io.modelcontextprotocol/protocolVersion</code>、<code>io.modelcontextprotocol/clientCapabilities</code>）与 HTTP 头（<code>Mcp-Method</code>、<code>MCP-Protocol-Version</code>、<code>Mcp-Name</code>）（<code>touchpoint/mcp.go:78-115</code>）。<code>osops/mcpserver/server.go:135-189</code> 同样不校验这些头/<code>_meta</code>，仅在 <code>server/discover</code> 返回 <code>protocolVersion</code>。<strong>即当前工具层是自控 server↔client 的最小互通子集，不是合规的 2026-07-28 实现</strong>——这是接入现成第三方 MCP server（SD §3.2.11 策略 1）前的既有残余，不属 MS-13 代码改动（见 §5/§7）。</li><li><strong>配置与模型能力（当前单上游形态）</strong>：<code>touchpoint.Config</code> 为单数 <code>mcp_server_url</code>/<code>mcp_server_name</code>/<code>mcp_timeout_ms</code>（<code>touchpoint/config.go:22-24</code>，必填校验 <code>:305-307</code>）；事件源已是数组 <code>sources[]</code>（<code>:34</code>），工具契约是 map <code>tool_contracts</code>（<code>:36</code>）。生成清单时所有 MCP 工具统一写 <code>McpServer: t.cfg.MCPServerName</code>、<code>McpToolName: mt.Name</code>（<code>touchpoint/touchpoint.go:660-673</code>）；PEP 按 <code>cmd.ToolName</code> 查契约并直接调唯一 <code>t.mcp.CallTool(cmd.ToolName, args)</code>（<code>touchpoint/pep.go:321-324,427-432</code>）；<code>readyz</code> 只探测唯一 MCP 端点（<code>touchpoint/touchpoint.go:280-296</code>）；熔断器按工具名计数（<code>touchpoint/pep.go:427</code>、<code>touchpoint/mcp.go:243</code>）；skill 的 <code>bound_mcp_server</code> 为单数字符串、<code>bound_tools</code> 为数组（<code>touchpoint/skills.go:75-99</code>；<code>touchpoint/touchpoint.go</code> 清单索引/摘要透传）。协议字段已按工具携带 <code>mcp_server</code>/<code>mcp_tool_name</code>（<code>proto/touchpoint/v1/touchpoint.proto:96-97</code>），skill 摘要携带 <code>bound_mcp_server</code>/<code>bound_tools</code>（<code>:111-112,232-233</code>），<code>core/registry.QualifiedToolID</code> 已按 <code>&lt;touchpoint_id&gt;/&lt;mcp_server&gt;/&lt;tool_name&gt;</code> 派生展示（<code>core/registry/registry.go:116-121</code>）——这些是 R-12 可复用的既有形态。</li></ul>
+<h3 id="h-4"><a class="anchor" href="#h-4">#</a>1.2 MCP 规范与生态事实（2026-12-28 检索）</h3>
+<ul><li><strong>当前稳定版</strong>：<code>2026-07-28</code>（2026-07-28 发布，2026-05-29 发布 RC；截至 2026-11-26 无更新修订/候选版；SEP-3398 定三月/九月节奏，下一版目标 2027-03-30/2027-09-28）。核心变化：无状态协议核心（移除协议级会话、<code>Mcp-Session-Id</code>、<code>initialize</code>/<code>notifications/initialized</code>、<code>ping</code>、<code>logging/setLevel</code>、<code>notifications/roots/list_changed</code>）；服务器必须实现 <code>server/discover</code>（客户端可选先调用）；MRTR（<code>InputRequiredResult</code>/<code>resultType</code>）取代服务器主动请求；<strong>Tasks 迁为官方扩展</strong>；<strong>移除 SSE 流续传与消息重投（<code>Last-Event-ID</code> 与 SSE event ID），断流即丢在途请求，客户端必须用新请求 ID 重发</strong>（SEP-2575）；<code>subscriptions/listen</code> 长连接 POST 响应流取代 GET 流与 <code>resources/subscribe</code>，仅推送客户端 opt-in 的通知类型；扩展框架（扩展默认关闭、显式 opt-in、<code>_meta</code> 逐请求声明）。</li><li><strong>Tasks</strong>：官方扩展 <code>io.modelcontextprotocol/tasks</code>（SEP-2663），不再在核心；<code>tools/call</code> 可返回 <code>CreateTaskResult</code>（<code>resultType:&quot;task&quot;</code>），客户端轮询 <code>tasks/get</code>（取代阻塞式 <code>tasks/result</code>），<code>tasks/update</code> 提交输入（<code>input_required</code> 状态与 <code>inputRequests</code>/<code>inputResponses</code>），<code>tasks/cancel</code> 协作取消，状态 <code>working/input_required/completed/failed/cancelled</code>；<code>notifications/tasks</code> 经 <code>subscriptions/listen</code> 为可选能力（规范以轮询为默认，部分实现不发送）。</li><li><strong>Skills</strong>：官方扩展 <code>io.modelcontextprotocol/skills</code>（SEP-2640 Final），复用 Resources 原语，新增 <code>skills/list</code>、<code>skills/get</code>，文件经 <code>resources/read</code> 读取；<strong>不是核心</strong>。扩展规范生命周期在 2026-11-03 工作组记录中为 <strong>Beta</strong>（允许破坏性变更），且「skill version 应是什么」仍为未决问题；Agent Skills 规范本身没有 version 字段。完整性为文件清单的<strong>同源未签名 SHA-256 摘要与大小</strong>，规范明确摘要只证明与清单一致、不能作为安全边界（中间网关可同时改写清单与文件；<code>resources:&quot;dynamic&quot;</code> 不可按摘要校验）。产品侧 Claude/Claude Code 2026-12-18 将 Skills over MCP 推到 GA，但 Go SDK 等实现支持不齐（2026-11-03 时官方 Go SDK 支持仍为 open PR；mcp-go 于 2026-12-16 v1.10.0 才加客户端支持）。</li><li><strong>Go SDK</strong>：官方 <code>github.com/modelcontextprotocol/go-sdk</code> v1.8.0（2026-09-04 发布，v1.7.0 起支持 2026-07-28；检索日已见 v1.9.1 2026-12-07）稳定；<code>github.com/mark3labs/mcp-go</code> v1.0.0（2026-09）起支持 2026-07-28，2026-12-16 v1.10.0 稳定。两者均为成熟 Go 生产级候选（外部事实，未在本机安装/实测）。</li><li><strong>MCP Events 扩展</strong>：检索到官方/社区提及以 webhook 唤醒 agent 的 Events 扩展，属扩展而非核心；本次未据此认定满足「核心可靠续传/确认」条件。</li></ul>
+<h3 id="h-5"><a class="anchor" href="#h-5">#</a>1.3 判定规则</h3>
+<ul><li>六项条件按 DEC-03 / SD §3.2.10 原文逐条判定：<strong>满足</strong>＝原文全部要素有可核对证据；<strong>部分</strong>＝有相邻能力但不满足原文关键限定；<strong>不满足</strong>＝缺失或证据相反。DEC-03 要求「全部满足才整体切换」，故任一项不满足即不触发。</li><li>外部规范证据以官方规范/变更日志/发布说明为准；二手评述只作交叉印证。我方证据以代码/配置/文档行号与运行态为准；不把「外部已有」当作「我方已具备」。</li></ul>
+<h2 id="h-6"><a class="anchor" href="#h-6">#</a>2. DEC-03 六项条件逐条核验</h2>
+<div class="table-wrap"><table><thead><tr><th>#</th><th>DEC-03 条件原文（SD §3.2.10/DEC-03）</th><th>现状与证据（2026-12-28）</th><th>判定</th><th>差多少 / 要补什么</th></tr></thead><tbody><tr><td>①</td><td>MCP 核心（非 Beta）提供服务器主动事件/订阅流 + 可靠续传/确认原语</td><td><code>2026-07-28</code> 核心已有 <code>subscriptions/listen</code> 长连接 POST 响应流（客户端按通知类型 opt-in；替代 GET 流与 <code>resources/subscribe</code>）——订阅流具备。但同版明确<strong>移除 SSE 流续传与消息重投</strong>（<code>Last-Event-ID</code>/SSE event ID，SEP-2575）：「断流即丢在途请求，客户端必须用新请求 ID 重发」；未见核心级游标/确认/重放原语。Events 扩展非核心。对照我方：事件不丢不重依赖 <code>EventAck</code>/每源 <code>cursor</code>/<code>acked_cursor</code>/重放事件日志（tp.v1 §3.2.5/§3.2.6），核心 MCP 承载不了</td><td><strong>不满足</strong>（订阅流有；可靠续传/确认无）</td><td>差核心级可靠续传/确认/重放语义（断流后无损续传、逐事件 ack、重放窗口），或我方通过扩展自建但那就不是「核心原语」；需等 MCP 后续修订或由用户改 DEC-03 口径</td></tr><tr><td>②</td><td>Tasks 并入核心并含 <code>input_required</code>、取消、状态通知</td><td><code>2026-07-28</code> 把 Tasks <strong>迁出核心</strong>为官方扩展 <code>io.modelcontextprotocol/tasks</code>（SEP-2663），扩展默认关闭、逐请求 <code>_meta</code> 显式声明、未声明客户端被拒（<code>-32021</code>）。扩展本身有 <code>input_required</code>（<code>tasks/get</code> 状态 + <code>tasks/update</code> 输入）、<code>tasks/cancel</code> 协作取消、状态 <code>working/input_required/completed/failed/cancelled</code>；<code>notifications/tasks</code> 经 <code>subscriptions/listen</code> 为<strong>可选</strong>（轮询默认，部分实现不发）</td><td><strong>不满足</strong>（扩展具备大部分语义；核心化未发生；状态通知可选非保证）</td><td>差「并入核心」；需核心吸收 Tasks，或用户明确同意把「官方扩展」视同核心（属改 DEC-03，须用户拍板，本报告不改）</td></tr><tr><td>③</td><td>Skills/渐进披露稳定且支持版本化拉取与完整性校验</td><td>Skills 为官方扩展 <code>io.modelcontextprotocol/skills</code>（SEP-2640 Final），<strong>非核心</strong>；扩展规范 2026-11 工作组记录仍为 <strong>Beta</strong>（允许破坏性变更），「skill version 含义」未决、Agent Skills 无 version 字段；完整性仅为文件清单的<strong>同源未签名 SHA-256 + 大小</strong>，规范明确不作安全边界，<code>resources:&quot;dynamic&quot;</code> 不可按摘要校验；历史版本不可变拉取无标准机制；Go SDK 支持滞后（2026-11-03 仍 open PR）。对照我方：skill 包有签名清单、摘要、不可变历史版本、审批恢复按原版本+摘要拉取（D32–D39/CTR-S-10/CTR-S-03），MCP 扩展承载不了「版本化 + 可信完整性」</td><td><strong>不满足</strong>（扩展非核心且 Beta；版本语义未定；完整性未签名非信任边界；无历史版本拉取）</td><td>差稳定（非 Beta/核心）+ 标准版本语义与不可变历史拉取 + 可绑定信任根的签名完整性；当前扩展提供「文件摘要检测变更」，不满足我方签名与历史版本要求</td></tr><tr><td>④</td><td>至少两个稳定 Go 生产级 MCP 客户端/服务端 SDK 通过我方 conformance 用例</td><td>外部前提已具备：官方 go-sdk v1.8.0/v1.9.1 与 mark3labs/mcp-go v1.0.0+（v1.10.0）稳定且支持 2026-07-28。但「通过我方 conformance 用例」为 0：仓库无 MCP conformance 套件/用例（只有 gRPC tp.v1 测试与 eval）；<code>go.mod</code> 未依赖任一 SDK；<code>touchpoint/mcp.go</code> 自实现客户端子集未发 2026-07-28 必需 <code>_meta</code>/HTTP 头，<code>osops</code> server 也不校验；两款 SDK 均未接入或跑过任何我方用例</td><td><strong>不满足</strong>（外部两款 SDK 存在；我方 conformance 未建未跑）</td><td>差我方 conformance 套件（覆盖 tp.v1 语义映射/三 profile）与两款 SDK 客户端/服务端的实跑通过证据；另当前自实现工具层客户端/服务端不合规 2026-07-28，需补 <code>_meta</code>/头（本里程碑不改代码）</td></tr><tr><td>⑤</td><td>三块自定 profile（投递保证、签名回执与对账、指挥权/急停）的 MCP 承载（DEC-04）通过评审与 conformance</td><td>DEC-04 规定以 vendor-prefixed MCP 扩展（<code>io.agentos/*</code>，经 <code>_meta</code> 能力协商与扩展方法）承载，仅内部互操作。仓库内无 <code>io.agentos/*</code> 扩展规范/方法/命名空间/实现，无评审记录，无 conformance；三块 profile 目前只在 gRPC tp.v1 实现（信用/EventAck/游标/重放；ed25519 回执签名/幂等/对账/补偿；请求人令牌/审批/急停/接管/PEP），DEV-37 明确未实现</td><td><strong>不满足</strong>（0 规范、0 实现、0 评审、0 conformance）</td><td>差三块 profile 的 MCP 扩展规范、tp.v1 到 MCP 方法/通知的等价映射、双侧实现、conformance 套件与评审；工作量为切换主体（roadmap 5–10 人日基线偏乐观，未含 conformance 套件与扩展评审）</td></tr><tr><td>⑥</td><td>在试点舱段影子对比不劣于 gRPC 绑定</td><td>无 MCP 绑定实现，无影子路径/开关/指标；cabin1-vm 只跑 gRPC 绑定（MTTR 复测 9.952s/10.166s、三类演练、审计 valid 均来自 gRPC）；无与 MCP 绑定的时延、MTTR、事件不丢不重、回执对账、审批/急停一致性、资源占用对比数据；DEC-03 禁并行双跑，影子对比还需限时评估模式例外，当前无</td><td><strong>不满足</strong>（未做，依赖 ⑤ 先完成）</td><td>差影子对比方案（限时、只读/旁路、不改生产语义）+ 指标基线 + 试点数据 + 「不劣于」判定；没有 ⑤ 就没有可比的 MCP 绑定</td></tr></tbody></table></div>
+<p><strong>总览</strong>：6 项中 0 项完全满足；① 订阅流有但可靠续传/确认被规范移除；② Tasks 语义在扩展中基本具备但已迁出核心；③ Skills 产品侧 GA 但扩展规范/版本/签名完整性不足；④ 外部两款 Go SDK 具备但 conformance 缺位；⑤⑥ 未开始。按 DEC-03「六项全满足才整体切换」→ <strong>不触发切换</strong>；按 DEC-20 → 保持周期性差距评估，不自动切换。</p>
+<p><strong>复核触发（不排期）</strong>：下一次 MCP 规范发布（SEP-3398 目标 2027-03-30）或 ①–⑤ 任一补足可核对证据后重评；临时出现新修订/RC 也可提前复核一次。</p>
+<h2 id="h-7"><a class="anchor" href="#h-7">#</a>3. 方案对比（不切换 / 部分引入 / 全切换）</h2>
+<h3 id="h-8"><a class="anchor" href="#h-8">#</a>3.1 MCP 目标绑定与现行「skill+MCP 在触点侧」架构的关系</h3>
+<p>先澄清同名不同层：</p>
+<ul><li><strong>现行「skill+MCP 在触点侧」</strong>是<strong>工具层</strong>：触点作为 MCP client 调系统 MCP server（<code>osops</code> 等），skill 与这些工具强绑定、在触点侧动态加载、星核只按需拉取不留存（D31–D39）。</li><li><strong>D40「MCP 目标绑定」</strong>是<strong>南向传输绑定</strong>：触点 = MCP server、星核 = MCP client，用 MCP 承载同一套 tp.v1 语义（事件/订阅/心跳/重放、命令/长任务/回执/取消/<code>input_required</code>、Skills 三级披露、审批；三块 profile 走 <code>io.agentos/*</code> 扩展，DEC-04），整体替换 gRPC 双向流（DEC-03：不并行、不分阶段双跑）。</li><li><strong>关系结论</strong>：作为传输绑定，它<strong>替代</strong>的是 gRPC 绑定，<strong>不替代</strong>触点内 MCP 工具层；与现行工具层可<strong>并存</strong>（同一套触点内 skill+MCP 不变），但<strong>不是互补</strong>——它不给星核增加任何直接调外部 MCP 上游的能力。若把「引入」理解为<strong>星核直接连系统/外部 MCP 上游当工具</strong>，那不是 D40 的目标绑定，而是与现行架构<strong>冲突</strong>（见 §3.3 的 D27 论证），必须否决。真正与现行架构互补的「MCP 用法」只有一种：继续在触点工具层扩大现成 MCP server 接入（SD §3.2.11 策略 1），这不需要改南向绑定。</li></ul>
+<h3 id="h-9"><a class="anchor" href="#h-9">#</a>3.2 三案对比</h3>
+<div class="table-wrap"><table><thead><tr><th>维度</th><th>A 不切换（维持现行，推荐）</th><th>B 部分引入</th><th>C 全切换（仅条件满足时）</th></tr></thead><tbody><tr><td>具体形态</td><td>gRPC 双向流唯一南向绑定；触点侧 skill+MCP 工具层不变；MCP 仅作工具层接口</td><td>B1 星核直连外部/系统 MCP 上游当工具；B2 部分触点/部分消息走 MCP 绑定（双跑）；B3 仅工具层用 MCP（＝现状，不是绑定引入）</td><td>触点＝MCP server、星核＝MCP client；tp.v1 语义经 MCP 方法 + <code>io.agentos/*</code> 扩展承载；系统工具仍在触点工具层</td></tr><tr><td>对 DEC-03/DEC-20</td><td>✅ 符合（只评估、不自动切换；六项未全满足不切换）</td><td>❌ B1 非 D40 目标绑定且违反 D27/D31/D32/D39/DEC-04；B2 违反 DEC-03「不并行、不分阶段双跑」与 roadmap「不并行运行两种绑定」；B3 是现状</td><td>✅ 仅当六项全满足 + 用户批准才启动（DEC-03 明文）；当前不满足</td></tr><tr><td>与 D27 大脑就是大脑</td><td>✅ 保持：星核只推理、不持系统工具/操作知识/凭证</td><td>❌ B1：星核持有工具清单/schema 并参与选择与调用（即使凭证由代理注入），违反 D27；B2 不直接违反 D27 但违反 DEC-03</td><td>⚠️ 有条件保持：星核只能作<strong>触点的</strong> MCP client，tp.v1 语义走协议扩展；若映射成系统工具 <code>tools/list</code>+<code>tools/call</code> 直给星核，则违反 D27/D31，必须否决该映射</td></tr><tr><td>与 D31–D39（工具 MCP 化/ skill 触点侧/三级披露/历史版本/星核不留存）</td><td>✅ 全部保持（cabin1 已实测）</td><td>❌ B1 把工具层上移星核；B2 破坏单一绑定语义与验证面</td><td>⚠️ 需在 MCP 扩展上等价重建三级披露/签名/历史版本/不留存；当前 Skills 扩展（条件 ③）不够</td></tr><tr><td>与 DEC-04（内部 <code>io.agentos/*</code> 扩展；外部 MCP 只经触点工具层）</td><td>✅ 保持</td><td>❌ B1 让星核直连外部 MCP，直接违反 DEC-04；B2 无扩展承载方案</td><td>✅ 按 DEC-04 实施（条件 ⑤：规范+评审+conformance 必须过）</td></tr><tr><td>与 D24/D25/D26/§3.2.10</td><td>✅ 保持 gRPC 唯一南向；北向兼容不受影响</td><td>❌ B2 破坏「同一套语义两种绑定，不并行」；B1 与绑定无关但违 D27</td><td>✅ 仅在整体切换时替换绑定，tp.v1 语义不变（§3.2.10 第 4 条）；北向不变</td></tr><tr><td>当前可行性/成本</td><td>0 实现；持续低频复核（每次规范发布一次差距评估）</td><td>不可行/不可接受（B1 违反不变量；B2 违反 DEC-03）</td><td>当前不可行；需 ①–⑤ 补足 + 影子对比 + 回退演练 + 用户批准，粗估 10–18 人日（roadmap 5–10 人日为切换映射基线，未含 conformance 套件与三 profile 规范）</td></tr><tr><td>风险</td><td>维护自研 gRPC 协议（已有完整测试/演练/审计）；不与第三方 MCP 客户端互通（非目标，内部系统）</td><td>架构失守或双协议分叉、治理/审计/急停/回执语义双份实现易漂移</td><td>规范仍在演进（2026-07-28 为破坏性大版本；Tasks/Skills 均扩展且变动中）；迁移与回退风险集中</td></tr><tr><td>结论</td><td><strong>推荐</strong></td><td><strong>否决</strong>（B3 属现状，无需另案）</td><td>保留为条件触发目标，当前不启动</td></tr></tbody></table></div>
+<h3 id="h-10"><a class="anchor" href="#h-10">#</a>3.3 为什么「星核直连外部 MCP 上游」不成立（D27 论证）</h3>
+<ul><li>D27 原文（SD §1.2/§2.9）：星核只做推理，其余只能是护栏、调度和支撑它们的数据管道；<strong>不持有任何系统的操作知识、工具、操作流程与凭证</strong>。D31：系统工具全部 MCP 化、由触点提供；D32–D39：skill 在触点侧、与 MCP 强绑定、动态加载、星核不留存；DEC-04：外部 MCP server 只经触点工具层接入。</li><li>若星核作为 MCP client 直连系统/外部 MCP 上游：星核必然持有 <code>tools/list</code> 返回的工具清单/描述/inputSchema（工具与操作知识）、参与工具选择并发出 <code>tools/call</code>（工具执行入口）。即使把凭证交给独立代理注入，<strong>「持有工具与操作知识」本身已违反 D27</strong>，「工具由触点提供」被绕过（D31），「skill 与 MCP 强绑定在触点侧」被架空（D32–D39），且直接违反 DEC-04「外部 MCP server 只经触点工具层接入」。因此无法论证不违反 D27——<strong>不做</strong>。</li><li>唯一的「星核 = MCP client」合法形态是 D40 的<strong>目标绑定</strong>：对端是<strong>触点</strong>（不是系统 MCP 上游），承载的是 tp.v1 语义（事件/命令/回执/审批/急停/skill 元数据），系统工具/凭证/操作流程仍全部留在触点；且它必须等 DEC-03 六项全满足、用户批准后整体替换 gRPC，不并行。此形态下星核不直连任何系统 MCP server，故与 D27 相容；但当前六项不满足，不启动。</li></ul>
+<h2 id="h-11"><a class="anchor" href="#h-11">#</a>4. 架构不变量逐条对照</h2>
+<div class="table-wrap"><table><thead><tr><th>不变量</th><th>A 不切换</th><th>B1 星核直连外部 MCP 上游</th><th>B2 双跑/部分绑定</th><th>C 全切换（D40，按扩展承载 tp.v1 语义）</th></tr></thead><tbody><tr><td>D27 大脑就是大脑（不持系统操作知识/工具/流程/凭证）</td><td>✅</td><td>❌ 星核持工具清单/schema 并调用</td><td>✅ 不必然违反 D27，但违反 DEC-03</td><td>⚠️ 有条件：星核仅连触点 MCP server；系统工具不得以 MCP <code>tools/*</code> 暴露给星核；须扩展承载语义并通过 conformance 证明</td></tr><tr><td>D31 系统工具全部 MCP 化、由触点提供</td><td>✅（osops MCP server 在触点）</td><td>❌ 星核直连系统工具</td><td>✅</td><td>✅ 触点仍是唯一系统工具出口（触点内 MCP client）</td></tr><tr><td>D32–D39 skill 在触点、与 MCP 强绑定、动态加载、三级披露、历史版本、星核不留存</td><td>✅</td><td>❌ skill 依赖被破坏</td><td>✅</td><td>⚠️ 需在 MCP 扩展等价实现版本化/签名/历史版本/不留存；当前 Skills 扩展不满足（条件 ③）</td></tr><tr><td>D40 MCP 目标绑定</td><td>✅ 保留为目标形态，不启用</td><td>❌ 不是 D40 形态</td><td>❌ 部分绑定违背整体切换</td><td>⚠️ 仅在六项全满足且用户批准后</td></tr><tr><td>DEC-04 内部 <code>io.agentos/*</code> 扩展承载三 profile；外部 MCP 只经触点工具层</td><td>✅</td><td>❌</td><td>❌</td><td>⚠️ 需先完成扩展规范/评审/conformance（条件 ⑤）</td></tr><tr><td>D24 南向 gRPC 双向流唯一（当前）</td><td>✅</td><td>不适用（绕过南向）</td><td>❌ 并行第二传输</td><td>仅在整体切换时替换（DEC-03 允许的唯一路径）</td></tr><tr><td>D28/D30 状态外置、进程可重启、治理是关口、模型绕不过</td><td>✅</td><td>✅ 治理不变但工具入口失守</td><td>⚠️ 双路径易漏治理/审计</td><td>⚠️ 必须逐项等价：审批、PEP、急停、接管、回执签名、审计链；以 conformance + 影子对比验证</td></tr><tr><td>D25/D26 北向原生协议优先/客户端兼容</td><td>✅</td><td>无关</td><td>无关</td><td>✅ 北向不变；tp.v1 语义不变（§3.2.10 第 4 条）</td></tr><tr><td>安全与身份（mTLS/工作负载身份/签名回执/吊销/审计）</td><td>✅ 既有实测</td><td>❌ 新增北向式工具直连面，身份/凭证边界重构</td><td>❌ 双绑定安全面</td><td>⚠️ 需在 MCP 绑定上承载等价身份/签名/吊销/审计，未证明</td></tr><tr><td>结论</td><td><strong>符合全部</strong></td><td><strong>不予考虑</strong></td><td><strong>不予考虑</strong></td><td><strong>条件未满足，不启动</strong></td></tr></tbody></table></div>
+<h2 id="h-12"><a class="anchor" href="#h-12">#</a>5. R-12 星锚多 MCP 上游评估（SD §3.2.11 接入成本模型）</h2>
+<h3 id="h-13"><a class="anchor" href="#h-13">#</a>5.1 现状与问题</h3>
+<ul><li>现状是<strong>单上游</strong>：<code>mcp_server_url</code> 单数、启动必须有值（<code>touchpoint/config.go:22-24,305-307</code>）；<code>MCPClient</code> 单 URL（<code>touchpoint/mcp.go:19-30</code>）；清单把所有工具标成同一个 <code>mcp_server_name</code>（<code>touchpoint/touchpoint.go:669</code>）；PEP 只按工具名路由到唯一 client（<code>touchpoint/pep.go:321-324,432</code>）；<code>readyz</code> 探唯一 MCP 端点（<code>touchpoint/touchpoint.go:291</code>）；skill <code>bound_mcp_server</code> 单值（<code>touchpoint/skills.go:87</code>）。</li><li>对比：<strong>事件源已经支持多源</strong>（<code>sources[]</code>、<code>sources</code> 数组轮询/游标/订阅），工具契约已是按工具名索引的 map，协议 <code>ToolContract.mcp_server/mcp_tool_name</code>、<code>SkillIndex.bound_mcp_server/bound_tools</code> 已存在，<code>qualified_id</code> 派生已按 <code>&lt;touchpoint_id&gt;/&lt;mcp_server&gt;/&lt;tool_name&gt;</code> 支持多服务器命名——<strong>协议面与展示面已为多服务器留位，缺口在触点配置、清单聚合、执行路由、健康/熔断与 skill 绑定校验</strong>。</li><li>场景：① 同类系统多实例（如两个 DB 实例/两类服务）需在一个触点内以工具名前缀区分；② 一个触点服务多个系统（同机多个小系统，共用一个 MCP server 聚合不方便时）；③ 一系统一触点会复制注册/mTLS/审计/审批/急停边界，运维面变大。</li></ul>
+<h3 id="h-14"><a class="anchor" href="#h-14">#</a>5.2 绑定模型（三案）</h3>
+<div class="table-wrap"><table><thead><tr><th>模型</th><th>形态</th><th>绑定方式</th><th>治理边界</th><th>成本/风险</th></tr></thead><tbody><tr><td>M0 维持单上游 + 聚合 MCP server（推荐）</td><td>触点仍单 <code>mcp_server_url</code>，指向一个聚合 MCP server（mcp-proxy 类）或单个系统 MCP server；工具名由聚合器/契约带系统前缀区分；聚合器内部连多个系统 MCP server</td><td>零触点代码；配置 + 聚合器部署；工具路由在聚合器内</td><td>一个触点 = 一个 <code>touchpoint_id/owner_dept/scope</code>/mTLS 身份/审计/急停范围；多系统共享该边界</td><td>省触点实例与治理面（SD §3.2.11 策略 3）；代价：多一个聚合进程（单点、自身需健康/超时/鉴权/升级），按上游的隔离与健康只能靠聚合器，聚合器不透明则排障困难；工具名/前缀约束靠约定与契约</td></tr><tr><td>M1 原生多上游 R-12（暂不实现）</td><td>触点配置新增 <code>mcp_upstreams[]</code>（每条 <code>name,url,timeout_ms?</code>），保留旧单数 <code>mcp_server_url</code>/<code>mcp_server_name</code>/<code>mcp_timeout_ms</code> 兼容；触点直连 N 个上游</td><td>见 §5.3 最小模型：工具契约带 <code>mcp_server=上游名</code>、<code>mcp_tool_name=上游原始名</code>；PEP 按契约路由；skill <code>bound_mcp_server</code> 单上游强绑定</td><td>仍是一个触点一个治理边界；跨部门/跨 scope/强隔离 S3 仍必须独立触点（不能借多上游合并治理）</td><td>触点内代码改动（配置/清单/PEP/健康/熔断/可观测/测试）；无协议字段改动（既有字段已够）；省去 N 个触点实例/证书/注册/审批配置，但失去按系统独立的生命周期、故障域与升级节奏（单个触点进程/身份覆盖全部上游）</td></tr><tr><td>M2 每系统一个星锚</td><td>每个系统独立触点</td><td>各自单上游</td><td>天然按系统隔离</td><td>与 SD §3.2.11「核心判断：不是每个系统一个星锚」相反；注册/mTLS/审计/审批/急停/部署成本线性增长，企业推广做不到「小时级接入」</td></tr></tbody></table></div>
+<p><strong>多实例/多系统建模要点</strong>：</p>
+<ul><li>同类系统多实例：若工具集相同、只是实例不同，优先由一个 MCP server（或聚合器）按参数/实例名路由，避免 N 份同名工具；只有当每实例暴露不同工具契约、且需要各自超时/健康/熔断/生命周期时，才用原生多上游（每实例一个上游名 + 工具名前缀）。</li><li>一触点多系统：必须同一 <code>owner_dept</code>/<code>scope</code>/敏感度治理边界；skill 仍<strong>一个 skill 绑定一个上游</strong>（<code>bound_mcp_server</code> 单值，<code>bound_tools</code> 必须都是该上游工具）；跨系统流程继续走 DEC-02 流程包/临时编排，不在多上游里造跨上游 skill。</li><li>路由与安全：不自动切换备选上游（与 R-07「不自动切换备选工具/写不自动重试」一致），避免写操作重复副作用；回执/审批/幂等键语义保持不变（<code>tool_name</code> 仍为全局唯一契约名，避免改审计/回执/审批绑定格式）。</li></ul>
+<h3 id="h-15"><a class="anchor" href="#h-15">#</a>5.3 若未来触发 R-12：最小增量模型（只增不改，不排期）</h3>
+<ol><li><strong>配置兼容</strong>：保留 <code>mcp_server_url/mcp_server_name/mcp_timeout_ms</code> 旧形态（旧配置文件零改动可用，视为单元素默认上游）；新增可选 <code>mcp_upstreams[]</code>（<code>name</code> 非空且唯一、<code>url</code> 非空、可选 <code>timeout_ms</code> 缺省沿用 <code>mcp_timeout_ms</code>）；两形态并存时约定优先级或互斥校验（建议互斥、报错清晰），错误码沿用配置校验失败语义（ERR-CFG-10/ERR-TP-01 类），不新增协议字段。</li><li><strong>清单聚合</strong>：启动时对每个上游 <code>server/discover</code> + <code>tools/list</code>；任一上游失败则启动/重签失败（fail-closed，不发布半份清单）；合并工具时全局工具名冲突直接拒绝（与现有「script tool 冲突」同口径）；<code>ToolContract.McpServer=上游名</code>、<code>McpToolName=上游原始工具名</code>（线协议不变）。</li><li><strong>执行路由</strong>：PEP 授权按契约照旧；执行改为按 <code>tool.McpServer</code> 找上游 client、用 <code>tool.McpToolName</code> 调用；幂等/审批/回执/对账/补偿路径不改（<code>tool_name</code> 仍为契约名）。</li><li><strong>skill 绑定校验</strong>：加载/发布时校验 <code>bound_mcp_server</code> 必须命中某个上游名，且 <code>bound_tools</code> 全部属于该上游工具；不匹配拒绝；不支持跨上游 skill。</li><li><strong>健康/可观测/熔断</strong>：<code>readyz</code> 逐上游 <code>server/discover</code>（全部就绪才 ready，或至少逐上游状态经配置暴露且默认严格）；每上游独立超时 client；熔断键保持 <code>(upstream, tool)</code>/工具名（工具名全局唯一）；指标/日志加 <code>mcp_server</code> 标签；不自动切换上游。</li><li><strong>治理边界</strong>：一个触点仍一个 <code>owner_dept/scope</code>；配置校验/运维文档明确跨部门、跨 scope、S3 强隔离不得用多上游合并，必须独立触点。</li></ol>
+<p><strong>验收口径（未来实现时）</strong>：旧单上游配置与行为零回归（既有测试全过）；双上游夹具下工具清单、PEP 路由到正确上游与原始工具名、回执/幂等/审批/审计语义不变；工具名冲突 fail-closed；skill 绑定跨上游或绑定不存在上游被拒；任一上游不可达时 <code>readyz</code> 不 ready 且不影响其他上游错误隔离；熔断/超时按上游隔离；新增/改动代码零注释、<code>commentlint</code> 与 <code>go run ./scripts/check</code> PASS；SD/roadmap/HTML 同步。粗估 2–4 人日（含测试与文档；不含接入第三方 2026-07-28 MCP server 的合规修复）。</p>
+<h3 id="h-16"><a class="anchor" href="#h-16">#</a>5.4 R-12 成本影响（按 SD §3.2.11 四层）</h3>
+<div class="table-wrap"><table><thead><tr><th>层</th><th>维持单上游 + 聚合（推荐）</th><th>原生多上游 R-12（若触发）</th><th>每系统一个星锚</th></tr></thead><tbody><tr><td>① 星锚本体</td><td>零代码；模板配置；每增加系统若走聚合器只需配置/部署聚合器</td><td>小改触点本体（配置/清单/PEP/健康/熔断/测试，粗估 2–4 人日）；同一二进制、同一版本线；省去 N 个触点的证书/注册/审计/审批/急停配置</td><td>N 倍触点实例、证书、部署/升级/审计/审批配置；与「不是每系统一个星锚」矛盾</td></tr><tr><td>② MCP 适配</td><td>每个系统照旧一个 MCP server；聚合器为新增薄组件（现成 mcp-proxy 或薄代理）</td><td>每个系统照旧一个 MCP server；无聚合器</td><td>同左</td></tr><tr><td>③ skill 包</td><td>不变（小时级/包；绑定到聚合器工具名）</td><td>不变，但需校验单上游绑定；跨系统 skill 不支持</td><td>不变（每系统各自触点）</td></tr><tr><td>④ 事件源</td><td>已是 <code>sources[]</code> 多源，无额外成本</td><td>无变化（已支持多源）</td><td>分散到各触点</td></tr><tr><td>运维/治理面</td><td>一个触点治理面；聚合器为额外进程/单点需监控；按上游精细健康/超时受限</td><td>一个触点治理面；无额外进程；按上游健康/超时/熔断可精细；故障域合并到一个触点进程/身份</td><td>治理面线性膨胀；故障域隔离最好</td></tr></tbody></table></div>
+<p><strong>R-12 结论</strong>：当前 cabin1 只有一个系统（OS 运维）一个上游（osops），无任何多上游真实需求；聚合模式足够且零代码，故<strong>暂不实现 R-12、不排期</strong>。保留触发条件：<strong>同一治理边界（同 <code>touchpoint_id/owner_dept/scope</code>）内单触点确需直连 ≥2 个 MCP 上游（同系统多实例或一触点多系统），且聚合模式无法满足按上游健康/超时/熔断隔离、独立生命周期/升级，或第三方可用的 MCP server 无法经聚合器接入，且有具体舱段需求与 owner 认可</strong>——满足时再按 §5.3 只增不改实现。</p>
+<h2 id="h-17"><a class="anchor" href="#h-17">#</a>6. 建议、理由与条件性最小路径</h2>
+<h3 id="h-18"><a class="anchor" href="#h-18">#</a>6.1 建议与理由</h3>
+<ol><li><strong>维持现行，不切换</strong>：DEC-03 六项 0/6 满足，DEC-03 明文要求六项全满足才整体切换、不并行不分阶段；DEC-20 只评估不自动切换。首舱段已在现行绑定上完成端到端闭环、三类演练与 MTTR 复测，切换无实证收益、只有迁移/双语义/安全面风险。继续把 MCP 用在它当前合适的位置——触点工具层（D31/D40；SD §3.2.11 策略 1 现成 MCP 优先），不使其成为南向绑定。</li><li><strong>部分引入亦不做</strong>：星核直连外部 MCP 上游违反 D27/D31/D32/D39/DEC-04（§3.3）；双跑/部分绑定违反 DEC-03；B3 只是现状。没有可接受的部分引入形态。</li><li><strong>R-12 暂不实现</strong>：无多上游需求，聚合模式足够；保留为兼容增量候选，触发条件与最小模型见 §5。</li><li><strong>下一步（不排期）</strong>：下一次 MCP 规范发布（目标 2027-03-30）或条件证据变化时按 DEC-20 复核；若未来要把第三方 2026-07-28 MCP server 接入触点工具层，先修工具层客户端最小子集的合规缺口（<code>_meta</code>/必需 HTTP 头/<code>server/discover</code> 版本校验等），这是独立于 MS-13 的最小增量。</li></ol>
+<h3 id="h-19"><a class="anchor" href="#h-19">#</a>6.2 若未来触发 R-12 的最小增量范围与验收口径</h3>
+<p>见 §5.3（配置兼容、清单聚合、执行路由、skill 校验、健康/熔断/可观测、治理边界、验收口径）。<strong>本轮不实现代码。</strong></p>
+<h3 id="h-20"><a class="anchor" href="#h-20">#</a>6.3 若未来六项全满足并获用户批准：全切换最小路径（保留作触发时计划，不排期）</h3>
+<ol><li><strong>扩展规范与评审</strong>：按 DEC-04 定义 <code>io.agentos/*</code> 三块 extension（投递保证/ EventAck+游标+重放；签名回执与对账；指挥权/急停/接管），明确仅内部互操作、系统工具不经 <code>tools/*</code> 暴露给星核。</li><li><strong>映射实现</strong>：Events（<code>subscriptions/listen</code> + 我方扩展补齐可靠续传/确认）、Tasks（<code>io.modelcontextprotocol/tasks</code> 或扩展补齐核心化缺口）、Skills/progressive disclosure（版本化+签名完整性）、审批/<code>input_required</code>/取消；保持 tp.v1 语义与 Task/Manifest/审计格式不变（roadmap MS-13 不做项）。</li><li><strong>Conformance 套件</strong>：双绑定跑通；至少两款稳定 Go SDK 的客户端/服务端经我方 conformance（条件 ④）；三 profile 语义等价（事件不丢不重、回执签名对账、审批/急停行为一致）。</li><li><strong>影子对比与回退</strong>：试点舱段限时影子对比不劣于 gRPC（条件 ⑥），回退演练成功；用户批准后整体切换、不并行。</li><li><strong>门禁</strong>：新增/改动代码零注释、<code>commentlint</code>、<code>go run ./scripts/check</code> PASS；DS CHG 流程与文档同步。</li></ol>
+<h3 id="h-21"><a class="anchor" href="#h-21">#</a>6.4 明确不做（本轮与可预见期）</h3>
+<ul><li>不实现 MCP 目标绑定、不写 <code>io.agentos/*</code> 扩展代码、不建 MCP conformance 套件、不改 <code>touchpoint/mcp.go</code> / <code>osops</code> server（本里程碑不改产品代码；工具层合规缺口只登记）。</li><li>不实现 R-12、不改触点配置 schema/协议字段、不新增 <code>mcp_upstreams[]</code>。</li><li>不并行运行 gRPC 与 MCP 两种绑定；不把系统 MCP 工具暴露给星核；不执行 git；不改 VM；不改 <code>architecture-v3.md</code>/<code>architecture-v7.md</code> 原文件。</li></ul>
+<h2 id="h-22"><a class="anchor" href="#h-22">#</a>7. 落档、证据与验证</h2>
+<div class="table-wrap"><table><thead><tr><th>项</th><th>内容</th></tr></thead><tbody><tr><td>评估报告</td><td><code>docs/design/ms13-mcp-binding-eval.md</code>（本文件）+ <code>docs/design/ms13-mcp-binding-eval.html</code>（由 design-gen 重建，文本一致）</td></tr><tr><td>SD 落档</td><td>§3.2.10 新增第 7 条（评估结论与复核触发）；§3.2.11 更新 R-12 结论/触发条件/工具层最小子集口径；§9.1 DEV-37 更新；§10 DEC-129；§0 决定记录范围同步到 DEC-129</td></tr><tr><td>roadmap 落档</td><td>进度补充（MS-13 差距评估完成，维持现行）；§1.4 R-12 状态更新；§3 MS-13 增状态与结论；§6 完成记录表 MS-13 行更新（条件触发/未启动，评估完成）</td></tr><tr><td>证据目录</td><td><code>var/ms13-evidence/</code>：规范与代码事实摘录、check 日志、LF/无 BOM 校验、文档/构建校验记录</td></tr><tr><td>门禁</td><td><code>go run ./scripts/check</code> → 末尾 <code>[check] PASS</code>（本里程碑不改产品代码；见 <code>var/ms13-evidence/check.log</code>）</td></tr><tr><td>约束核对</td><td>未执行 git；VM 零变更（未 SSH/未改 VM）；密钥零泄漏（不含任何密钥/令牌值）；星核与触点保持运行（星核 pid 28528、Temporal pid 30312；触点 cabin1-vm 未重启/未变更）</td></tr><tr><td>复核</td><td>DEC-129 标注「按 2026-12-26 授权自行决定、待用户复核」；DEC-03/04/20 原文不变；MS-13 保持条件触发/未启动</td></tr></tbody></table></div>
+<h2 id="h-23"><a class="anchor" href="#h-23">#</a>8. 证据来源</h2>
+<p><strong>外部规范/生态（2026-12-28 检索）</strong></p>
+<ul><li>MCP 2026-07-28 发布公告：<https://blog.modelcontextprotocol.io/posts/2026-07-28/>（无状态核心、MRTR、扩展框架、Tasks 迁为扩展、Tier 1 SDK 支持）。</li><li>MCP 2026-07-28 Key Changes：<https://modelcontextprotocol.io/specification/2026-07-28/changelog>（移除 SSE 续传/重投 <code>Last-Event-ID</code>、<code>subscriptions/listen</code> 取代 GET 流与 <code>resources/subscribe</code>、Tasks 迁为 <code>io.modelcontextprotocol/tasks</code>、<code>server/discover</code>、MRTR）。</li><li>版本状态（最新稳定 2026-07-28；截至 2026-11-26 无更新修订/RC；下一版目标 2027-03-30）：<https://microsoft.github.io/mcp-azure-security-guide/whats-new>。</li><li>Tasks 扩展（<code>io.modelcontextprotocol/tasks</code>：<code>tasks/get</code>、<code>tasks/update</code>、<code>tasks/cancel</code>、<code>input_required</code>、状态通知经 <code>subscriptions/listen</code> 可选、轮询默认）：MCP Extensions Overview <https://modelcontextprotocol.io/extensions/overview> 及公开检索到的 Tasks 规范摘录（2026-12-28）。</li><li>Skills 扩展（<code>io.modelcontextprotocol/skills</code>，SEP-2640 Final，Beta 状态、版本语义未决、未签名 SHA-256 清单非安全边界、Claude 2026-12-18 GA、Go SDK 支持滞后）：MCP Extensions Overview 及公开检索到的 SEP-2640/工作组记录/发布说明（2026-12-28）。</li><li>Go SDK：官方 <code>modelcontextprotocol/go-sdk</code> v1.8.0（2026-09-04，v1.7.0 起支持 2026-07-28）/v1.9.1（2026-12-07）；社区 <code>mark3labs/mcp-go</code> v1.0.0（2026-09 支持 2026-07-28）/v1.10.0（2026-12-16）；公开检索（GitHub releases/proxy 摘要，2026-12-28），未在本机安装实测。</li><li>说明：外部事实来自公开检索与官方页面；其中二手评述存在时间点差异（如 Skills 产品 GA 与扩展规范 Beta 标签并存），本报告按规范仓库状态与发布日期区分「产品可用」与「协议稳定」，不把二手评述当规范原文。</li></ul>
+<p><strong>项目内证据（代码/文档行号）</strong></p>
+<ul><li><code>docs/design/system-design.md:344-378</code>（§3.2.10/§3.2.11）、<code>:2035</code>（DEV-37）、<code>:2115-2116</code>（DEC-03/04）、<code>:2132</code>（DEC-20）、<code>:2242</code>（DEC-128 之前）、<code>:53</code>（DEC 范围）。</li><li><code>docs/design/roadmap.md:29</code>（MS-13 行）、<code>:101</code>（R-12）、<code>:576-587</code>（MS-13 条目）、<code>:651</code>（§6 表）；<code>docs/design/roadmap.md:55</code> 附近进度补充。</li><li><code>touchpoint/config.go:22-24,34-36,305-307</code>（单上游配置与多源/工具契约）；<code>touchpoint/mcp.go:19-30,78-133,243</code>（自实现最小子集/单 client/熔断）；<code>touchpoint/touchpoint.go:280-296,616-677</code>（readyz 单探测、清单统一 McpServer）；<code>touchpoint/pep.go:321-324,427-465</code>（按工具名查契约与调用唯一 client）；<code>touchpoint/skills.go:75-99,527-528,555-556</code>（skill 单绑定上游）；<code>core/registry/registry.go:116-121</code>（qualified_id 派生）。</li><li><code>proto/touchpoint/v1/touchpoint.proto:96-97,111-112,232-233</code>（ToolContract/Skill 既有 <code>mcp_server</code>/<code>bound_mcp_server</code> 字段）；<code>osops/mcpserver/server.go:135-189</code>（自控 MCP server 最小子集，无头/<code>_meta</code> 校验）；<code>go.mod</code>（无 MCP SDK 依赖）。</li><li>运行态：<code>var/cabin1/</code>（星核/Temporal 运行、mTLS 7443、触点 cabin1-vm 常驻；本机只读检查 pid 28528/30312）；<code>var/ms12-evidence/acceptance-report.md</code>（首舱段闭环、演练与 MTTR 证据）。</li></ul>
+  </article>
+  </div>
+  <div class="footer-note">Agent OS · docs/design/ms13-mcp-binding-eval.html · 由 docs/design/ms13-mcp-binding-eval.md 生成（文本一致；图为内联 SVG）</div>
+</div>
+</div>
+<button class="back-top" type="button" aria-label="返回顶部">↑ 顶部</button>
+<script>
+(function(){
+  var links = Array.prototype.slice.call(document.querySelectorAll('.toc a'));
+  var map = {};
+  links.forEach(function(a){ map[a.getAttribute('href').slice(1)] = a; });
+  var heads = Array.prototype.slice.call(document.querySelectorAll('h2[id],h3[id]'));
+  function setActive(id){
+    links.forEach(function(a){ a.classList.remove('active'); });
+    if (map[id]) map[id].classList.add('active');
+  }
+  if ('IntersectionObserver' in window) {
+    var obs = new IntersectionObserver(function(entries){
+      var vis = entries.filter(function(e){ return e.isIntersecting; });
+      if (vis.length) setActive(vis[0].target.id);
+    }, { rootMargin: '-10% 0px -75% 0px', threshold: 0 });
+    heads.forEach(function(h){ obs.observe(h); });
+    if (heads.length) setActive(heads[0].id);
+  }
+  var btn = document.querySelector('.back-top');
+  window.addEventListener('scroll', function(){
+    if (window.scrollY > 600) btn.classList.add('show'); else btn.classList.remove('show');
+  });
+  btn.addEventListener('click', function(){ window.scrollTo({ top: 0, behavior: 'smooth' }); });
+})();
+</script>
+</body>
+</html>
