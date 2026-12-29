@@ -61,13 +61,13 @@ func TestConsoleV2AuditorReadOnlyAndGlobalEstopFallback(t *testing.T) {
 	if !strings.Contains(string(rawTasks), "task-v2-other") || !strings.Contains(string(rawTasks), "task-v2-local") {
 		t.Fatalf("auditor must read tasks across departments: %s", string(rawTasks))
 	}
+	beforeAudit, _ := a.Audit.List(0)
 	audResp, status := restCall(t, base, nil, http.MethodGet, "/hub/v1/audit?limit=200", auditorTok, nil)
 	if status != 200 || asMap(audResp["chain"])["valid"] != true {
 		t.Fatalf("auditor audit query failed: %d %v", status, audResp)
 	}
-	allRecs, _ := a.Audit.List(0)
-	if asInt(audResp["count"]) != len(allRecs) {
-		t.Fatalf("auditor must receive full audit chain: count=%v want=%d", audResp["count"], len(allRecs))
+	if asInt(audResp["count"]) != len(beforeAudit) {
+		t.Fatalf("auditor must receive full audit chain: count=%v want=%d", audResp["count"], len(beforeAudit))
 	}
 	if _, status := restCall(t, base, nil, http.MethodGet, "/hub/v1/registry", auditorTok, nil); status != 200 {
 		t.Fatalf("auditor registry read failed: %d", status)

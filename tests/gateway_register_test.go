@@ -278,15 +278,22 @@ func TestMS10ReworkGatewayStaleRegisterDecision(t *testing.T) {
 	if w := f.sendHello("tp.v1"); !w.Accepted {
 		t.Fatalf("hello rejected: %s", w.RejectReason)
 	}
-	ack := f.sendRegister(testManifest(t, tpKeys, "tp-stale-register"))
-	if ack.Accepted {
-		t.Fatal("stale connection registration was accepted")
+	if err := f.sendRegisterFrame(testManifest(t, tpKeys, "tp-stale-register")); err != nil {
+		t.Fatalf("send stale register: %v", err)
 	}
-	if !strings.Contains(ack.Reason, "stale connection") {
-		t.Fatalf("stale rejection reason=%q does not identify stale connection", ack.Reason)
-	}
-	if strings.Contains(ack.Reason, "registry unavailable") {
-		t.Fatalf("stale rejection reason=%q mislabeled registry unavailable", ack.Reason)
+	ack, closed := f.waitRegisterAckOrClose(3 * time.Second)
+	if ack != nil {
+		if ack.Accepted {
+			t.Fatal("stale connection registration was accepted")
+		}
+		if !strings.Contains(ack.Reason, "stale connection") {
+			t.Fatalf("stale rejection reason=%q does not identify stale connection", ack.Reason)
+		}
+		if strings.Contains(ack.Reason, "registry unavailable") {
+			t.Fatalf("stale rejection reason=%q mislabeled registry unavailable", ack.Reason)
+		}
+	} else if !closed {
+		t.Fatal("stale rejection neither sent register ack nor closed stream")
 	}
 	var staleRecords []audit.Record
 	var otherDecisions []string

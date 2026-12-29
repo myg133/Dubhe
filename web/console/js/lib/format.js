@@ -116,7 +116,7 @@ export function auditPhrase(r) {
     "admin/receipt_anomaly": "回执异常", "admin/self_anchor_restart_issued": "自锚受控重启已下发",
     "admin/self_anchor_restart_recovered": "自锚重启恢复回执", "admin/self_anchor_restart_in_progress": "自锚重启写前落盘",
     "estop/engaged": "急停触发", "estop/released": "急停解除", "estop/global_fallback": "全局急停（安全回退）",
-    "auth/denied": "鉴权拒绝", "degradation/degraded": "系统降级"
+    "auth/denied": "鉴权拒绝", "auth/allowed": "认证读请求", "degradation/degraded": "系统降级"
   };
   if (map[pair]) return map[pair];
   if (ev === "unknown") {

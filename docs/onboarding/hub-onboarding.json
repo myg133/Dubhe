@@ -153,7 +153,7 @@
   "examples": {
     "client_hello": {
       "title": "WS `client.hello` 完整信封",
-      "note": "`client_type` 合法枚举：`web`、`desktop`、`im`、`cli`、`ide`、`a2a`、`other`；其他取值或重复 hello 返回 `400 ERR_CN_UNSUPPORTED_TYPE`，令牌无效返回 `401 ERR_CN_AUTH_INVALID` 并关闭连接（WS Close 4401）；`capabilities` 未声明项按最低能力协商。",
+      "note": "`client_type` 合法枚举：`web`、`desktop`、`im`、`cli`、`ide`、`a2a`、`other`；其他取值或重复 hello 返回 `400 ERR_CN_UNSUPPORTED_TYPE`，令牌无效返回 `401 ERR_CN_AUTH_INVALID` 并关闭连接（WS Close 4401）；`capabilities` 未声明项按最低能力协商；在 `capabilities` 中显式声明 `streaming:true` 与 `push:true` 可避免 `streaming_mode` 与 `push_mode` 两项降级（示例按最低能力展示，实际客户端按需声明）。",
       "body": {
         "v": "hub.v1",
         "id": "msg-hello-001",

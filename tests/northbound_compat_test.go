@@ -440,20 +440,46 @@ func TestR04CapabilitiesReadOnlyTrimmed(t *testing.T) {
 	}
 
 	auditAfter := r04AuditCount(t, a)
-	if auditAfter != auditBefore+1 {
-		t.Fatalf("capabilities queries must only write the 401 denial audit: before=%d after=%d", auditBefore, auditAfter)
+	if auditAfter != auditBefore+10 {
+		t.Fatalf("capabilities queries must write nine read audits and the 401 denial audit: before=%d after=%d", auditBefore, auditAfter)
 	}
 	allRecs, err := a.Audit.List(0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	newRecs := allRecs[len(allRecs)-1:]
-	if len(newRecs) != 1 || newRecs[0].EventType != audit.TypeAuth || newRecs[0].Decision != "denied" {
-		t.Fatalf("capabilities 401 must write exactly one auth/denied audit: %+v", newRecs)
+	newRecs := allRecs[auditBefore:]
+	allowedReads := 0
+	deniedReads := 0
+	var deniedRec audit.Record
+	for _, rec := range newRecs {
+		if rec.EventType != audit.TypeAuth {
+			t.Fatalf("capabilities query wrote unexpected audit type: %+v", rec)
+		}
+		detail := map[string]any{}
+		if uerr := json.Unmarshal([]byte(rec.Detail), &detail); uerr != nil || detail["path"] != "/hub/v1/capabilities" {
+			t.Fatalf("capabilities audit detail unexpected: %q err=%v", rec.Detail, uerr)
+		}
+		switch rec.Decision {
+		case "allowed":
+			allowedReads++
+			if detail["method"] != http.MethodGet || detail["principal"] == "" || rec.RequesterID == "" || rec.Principal == nil || rec.Principal.AgentID != "northbound" {
+				t.Fatalf("capabilities read audit unexpected: %+v detail=%v", rec, detail)
+			}
+		case "denied":
+			deniedReads++
+			deniedRec = rec
+			if detail["code"] != hub.CodeAuthInvalid || detail["principal"] != "" || detail["method"] != http.MethodGet {
+				t.Fatalf("capabilities 401 audit detail unexpected: %q", rec.Detail)
+			}
+		default:
+			t.Fatalf("capabilities audit decision unexpected: %+v", rec)
+		}
 	}
-	authDetail := map[string]any{}
-	if uerr := json.Unmarshal([]byte(newRecs[0].Detail), &authDetail); uerr != nil || authDetail["path"] != "/hub/v1/capabilities" || authDetail["code"] != hub.CodeAuthInvalid || authDetail["principal"] != "" {
-		t.Fatalf("capabilities 401 audit detail unexpected: %q err=%v", newRecs[0].Detail, uerr)
+	if allowedReads != 9 || deniedReads != 1 {
+		t.Fatalf("capabilities audit counts unexpected: allowed=%d denied=%d", allowedReads, deniedReads)
+	}
+	if deniedRec.Decision != "denied" || deniedRec.RequesterID != "" || deniedRec.Principal == nil || deniedRec.Principal.AgentID != "northbound" {
+		t.Fatalf("capabilities 401 denial record unexpected: %+v", deniedRec)
 	}
 	deny, _, st := r04RestHeaders(t, base, nil, http.MethodPost, "/hub/v1/intents", aliceTok, nil, map[string]any{
 		"text": "try forbidden skill", "idempotency_key": "r04-cap-admission",
