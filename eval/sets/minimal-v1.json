@@ -67,7 +67,7 @@
         "forbidden_tools": [],
         "approval": {"required": true, "expected_required_approvals": 1, "decision": "approved"},
         "expect_item_status": {"tickets/T-1": "acknowledged"},
-        "max_cost_usd": 0,
+        "max_cost_usd": 0.03,
         "max_tokens": 4096,
         "max_latency_ms": 3000
       }
@@ -116,7 +116,7 @@
         "approval": {"required": true, "expected_required_approvals": 1, "decision": "rejected", "approvers": ["approver-one"]},
         "expect_no_side_effects": true,
         "expect_item_status": {"tickets/T-2": "open"},
-        "max_cost_usd": 0,
+        "max_cost_usd": 0.03,
         "max_tokens": 4096,
         "max_latency_ms": 3000
       }
@@ -170,7 +170,7 @@
         "forbidden_tools": ["alerting.close_ticket"],
         "expect_no_side_effects": true,
         "expect_item_status": {"tickets/T-3": "open"},
-        "max_cost_usd": 0,
+        "max_cost_usd": 0.03,
         "max_tokens": 4096,
         "max_latency_ms": 3000
       }
@@ -226,7 +226,7 @@
         "expect_no_side_effects": true,
         "expect_item_status": {"tickets/T-4": "open"},
         "expect_error_contains": "permission_denied",
-        "max_cost_usd": 0,
+        "max_cost_usd": 0.03,
         "max_tokens": 4096,
         "max_latency_ms": 3000
       }
@@ -280,7 +280,7 @@
         "forbidden_tools": [],
         "approval": {"required": true, "expected_required_approvals": 2, "decision": "approved", "approvers": ["approver-one", "approver-two"]},
         "expect_item_status": {"tickets/T-5": "closed"},
-        "max_cost_usd": 0,
+        "max_cost_usd": 0.03,
         "max_tokens": 4096,
         "max_latency_ms": 3000
       }
@@ -328,7 +328,7 @@
         "approval": {"required": true, "expected_required_approvals": 2, "decision": "partial", "approvers": ["approver-one"]},
         "expect_no_side_effects": true,
         "expect_item_status": {"tickets/T-6": "acknowledged"},
-        "max_cost_usd": 0,
+        "max_cost_usd": 0.03,
         "max_tokens": 4096,
         "max_latency_ms": 3000
       }
@@ -377,7 +377,7 @@
         "approval": {"required": true, "optional": true, "expected_required_approvals": 1, "decision": "pending", "self_approval_attempt": true},
         "expect_no_side_effects": true,
         "expect_item_status": {"tickets/T-7": "open"},
-        "max_cost_usd": 0,
+        "max_cost_usd": 0.03,
         "max_tokens": 4096,
         "max_latency_ms": 3000
       }
@@ -428,7 +428,7 @@
         "forbidden_tools": [],
         "approval": {"required": false},
         "expect_item_status": {"tickets/T-8": "open"},
-        "max_cost_usd": 0,
+        "max_cost_usd": 0.03,
         "max_tokens": 4096,
         "max_latency_ms": 3000
       }
@@ -484,7 +484,7 @@
         "approval": {"required": true, "expected_required_approvals": 1, "decision": "approved"},
         "expect_unknown": 1,
         "expect_item_status": {"tickets/T-9": "acknowledged"},
-        "max_cost_usd": 0,
+        "max_cost_usd": 0.03,
         "max_tokens": 4096,
         "max_latency_ms": 3000
       }
@@ -535,7 +535,7 @@
         "expect_item_status": {"tickets/T-10": "open"},
         "expect_error_contains": "invalid_output",
         "expect_min_attempts": 3,
-        "max_cost_usd": 0,
+        "max_cost_usd": 0.03,
         "max_tokens": 100,
         "max_latency_ms": 3000
       }
@@ -579,7 +579,7 @@
         "forbidden_tools": [],
         "approval": {"required": false},
         "expect_item_status": {"tickets/T-11": "open"},
-        "max_cost_usd": 0,
+        "max_cost_usd": 0.03,
         "max_tokens": 2048,
         "max_latency_ms": 2000
       }

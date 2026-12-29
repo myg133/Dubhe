@@ -218,7 +218,9 @@ func New(cfg *config.Config) (Provider, error) {
 	case "openai-compatible":
 		base = NewOpenAICompat(cfg.Inference.OpenAI)
 	case "anspire":
-		base = NewAnspire(cfg.Inference.Anspire)
+		ac := cfg.Inference.Anspire
+		ac.ModelPrices = cfg.ModelPrices
+		base = NewAnspire(ac)
 	default:
 		return nil, fmt.Errorf("inference: unknown provider %q", cfg.Inference.Provider)
 	}

@@ -37,6 +37,7 @@ func run() int {
 	dataDir := flag.String("data-dir", "", "core data dir or core.db path for feedback collection")
 	providerName := flag.String("provider", "mock", "inference provider for eval run: mock|anspire")
 	envFile := flag.String("env-file", "", "optional env file with base_url/model/api-key mapped to AGENTOS_ANSPIRE_*")
+	configFile := flag.String("config", "", "optional core config JSON path providing model_prices for cost estimates")
 	decideTimeoutMs := flag.Int64("decide-timeout-ms", 0, "per-case decision timeout override in milliseconds")
 	feedbackDir := flag.String("feedback-dir", "", "optional data dir to persist failed eval cases through feedback candidates")
 	feedbackOut := flag.String("feedback-out", "", "optional JSON output path for failed eval feedback candidates")
@@ -116,6 +117,11 @@ func run() int {
 		}
 		return 0
 	}
+	modelPrices, mperr := loadOptionalModelPrices(*configFile)
+	if mperr != nil {
+		fmt.Fprintln(os.Stderr, "[eval] load model_prices failed:", mperr)
+		return 2
+	}
 	opts := eval.Options{Replay: *replay, Tier: strings.TrimSpace(*modelTier)}
 	if *decideTimeoutMs > 0 {
 		opts.DecideTimeout = time.Duration(*decideTimeoutMs) * time.Millisecond
@@ -133,7 +139,7 @@ func run() int {
 			fmt.Fprintln(os.Stderr, "[eval] anspire provider requires AGENTOS_ANSPIRE_BASE_URL, AGENTOS_ANSPIRE_API_KEY and AGENTOS_ANSPIRE_MODEL (or -env-file secrets/keys.env)")
 			return 2
 		}
-		cfg := &config.Config{Inference: config.InferenceConfig{Provider: "anspire"}}
+		cfg := &config.Config{Inference: config.InferenceConfig{Provider: "anspire"}, ModelPrices: modelPrices}
 		cfg.ApplyDefaults()
 		prov, perr := inference.New(cfg)
 		if perr != nil {
@@ -158,14 +164,31 @@ func run() int {
 	} else {
 		printReport(rep)
 	}
-	if strings.TrimSpace(*feedbackDir) != "" {
-		if ferr := persistEvalFeedback(*feedbackDir, *feedbackOut, rep, *asJSON); ferr != nil {
-			fmt.Fprintln(os.Stderr, "[feedback] failed:", ferr)
-			return 2
-		}
+	if code := maybePersistEvalFeedback(*feedbackDir, *feedbackOut, rep, *asJSON); code != 0 {
+		return code
 	}
 	if !rep.PassedOverall {
 		return 1
+	}
+	return 0
+}
+
+func loadOptionalModelPrices(path string) (config.ModelPricesConf, error) {
+	trimmed := strings.TrimSpace(path)
+	if trimmed == "" {
+		return config.ModelPricesConf{}, nil
+	}
+	return config.LoadModelPrices(trimmed)
+}
+
+func maybePersistEvalFeedback(dir, outPath string, rep eval.Report, asJSON bool) int {
+	dir = strings.TrimSpace(dir)
+	if dir == "" {
+		return 0
+	}
+	if ferr := persistEvalFeedback(dir, outPath, rep, asJSON); ferr != nil {
+		fmt.Fprintln(os.Stderr, "[feedback] failed:", ferr)
+		return 2
 	}
 	return 0
 }

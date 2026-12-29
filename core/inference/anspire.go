@@ -112,6 +112,13 @@ func NewAnspire(cfg config.AnspireConf) *Anspire {
 		pricing[k] = v
 	}
 	cfg.Pricing = pricing
+	modelPrices := cfg.ModelPrices
+	models := map[string]config.ModelPriceEntry{}
+	for k, v := range cfg.ModelPrices.Models {
+		models[k] = v
+	}
+	modelPrices.Models = models
+	cfg.ModelPrices = modelPrices
 	return &Anspire{cfg: cfg}
 }
 
@@ -340,7 +347,41 @@ func parseGatewayError(raw []byte) (code, detail, requestID string) {
 	return code, detail, requestID
 }
 
+func lookupModelPrice(prices config.ModelPricesConf, model string) (config.ModelPriceEntry, bool) {
+	if len(prices.Models) == 0 {
+		return config.ModelPriceEntry{}, false
+	}
+	trimmed := strings.TrimSpace(model)
+	if price, ok := prices.Models[trimmed]; ok {
+		return price, true
+	}
+	lower := strings.ToLower(trimmed)
+	for name, price := range prices.Models {
+		if strings.ToLower(strings.TrimSpace(name)) == lower {
+			return price, true
+		}
+	}
+	if price, ok := prices.Models["default"]; ok {
+		return price, true
+	}
+	return config.ModelPriceEntry{}, false
+}
+
 func (a *Anspire) costForModel(model string, promptTokens, completionTokens int64) float64 {
+	if promptTokens < 0 {
+		promptTokens = 0
+	}
+	if completionTokens < 0 {
+		completionTokens = 0
+	}
+	if price, ok := lookupModelPrice(a.cfg.ModelPrices, model); ok {
+		cny := float64(promptTokens)/1_000_000.0*price.Input + float64(completionTokens)/1_000_000.0*price.Output
+		cost := cny / a.cfg.ModelPrices.EffectiveUsdCnyRate()
+		if math.IsNaN(cost) || math.IsInf(cost, 0) || cost < 0 {
+			return 0
+		}
+		return cost
+	}
 	price, ok := a.cfg.Pricing[model]
 	if !ok {
 		price, ok = a.cfg.Pricing["default"]

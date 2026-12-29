@@ -21,6 +21,7 @@ type Config struct {
 	ColdStart             ColdStartConfig      `json:"cold_start"`
 	ExpectedTouchpoints   []ExpectedTouchpoint `json:"expected_touchpoints"`
 	Inference             InferenceConfig      `json:"inference"`
+	ModelPrices           ModelPricesConf      `json:"model_prices,omitempty"`
 	Credit                CreditConfig         `json:"credit"`
 	Heartbeat             HeartbeatConfig      `json:"heartbeat"`
 	DedupWindowMs         int64                `json:"dedup_window_ms"`
@@ -251,6 +252,7 @@ func (c *Config) ApplyDefaults() {
 	if c.Inference.Anspire.AllowedHosts == nil {
 		c.Inference.Anspire.AllowedHosts = []string{"open-gateway.anspire.cn"}
 	}
+	c.ModelPrices.ApplyDefaults()
 	if c.Observability.ExportIntervalMs == 0 {
 		c.Observability.ExportIntervalMs = 500
 	}

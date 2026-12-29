@@ -39,6 +39,7 @@ type AnspireConf struct {
 	ResponseFormat   string                    `json:"response_format"`
 	MaxSensitivity   string                    `json:"max_sensitivity"`
 	Pricing          map[string]ModelPriceConf `json:"pricing"`
+	ModelPrices      ModelPricesConf           `json:"-"`
 	MaxRetryAfterMs  int64                     `json:"max_retry_after_ms"`
 	DLPGuardDisabled bool                      `json:"dlp_guard_disabled"`
 	AllowedHosts     []string                  `json:"allowed_hosts,omitempty"`
@@ -47,6 +48,32 @@ type AnspireConf struct {
 type ModelPriceConf struct {
 	InputPer1KUsd  float64 `json:"input_per_1k_usd"`
 	OutputPer1KUsd float64 `json:"output_per_1k_usd"`
+}
+
+func validateAnspireLegacy(a AnspireConf) error {
+	if cp := strings.TrimSpace(a.ChatPath); cp != "" && !strings.HasPrefix(cp, "/") {
+		return errors.New("config: inference.anspire.chat_path must start with /")
+	}
+	for model, price := range a.Pricing {
+		if strings.TrimSpace(model) == "" {
+			return errors.New("config: inference.anspire.pricing model key must be non-empty")
+		}
+		if price.InputPer1KUsd < 0 || price.OutputPer1KUsd < 0 {
+			return fmt.Errorf("config: inference.anspire.pricing[%s] rates must be >= 0", model)
+		}
+	}
+	for tier, model := range a.TierMap {
+		if strings.TrimSpace(tier) == "" || strings.TrimSpace(model) == "" {
+			return errors.New("config: inference.anspire.tier_map requires non-empty tier and model")
+		}
+	}
+	for _, allowed := range a.AllowedHosts {
+		h := strings.TrimSpace(allowed)
+		if h == "" || strings.ContainsAny(h, "/:\\*") || strings.HasPrefix(h, ".") {
+			return errors.New("config: inference.anspire.allowed_hosts entries must be non-empty hostnames")
+		}
+	}
+	return nil
 }
 
 func (c *Config) ValidateInference() error {
@@ -82,27 +109,11 @@ func (c *Config) ValidateInference() error {
 	if strings.TrimSpace(a.MaxSensitivity) != "" && !validSensitivity(a.MaxSensitivity) {
 		return fmt.Errorf("config: invalid inference.anspire.max_sensitivity %q", a.MaxSensitivity)
 	}
-	if cp := strings.TrimSpace(a.ChatPath); cp != "" && !strings.HasPrefix(cp, "/") {
-		return errors.New("config: inference.anspire.chat_path must start with /")
+	if err := validateAnspireLegacy(a); err != nil {
+		return err
 	}
-	for model, price := range a.Pricing {
-		if strings.TrimSpace(model) == "" {
-			return errors.New("config: inference.anspire.pricing model key must be non-empty")
-		}
-		if price.InputPer1KUsd < 0 || price.OutputPer1KUsd < 0 {
-			return fmt.Errorf("config: inference.anspire.pricing[%s] rates must be >= 0", model)
-		}
-	}
-	for tier, model := range a.TierMap {
-		if strings.TrimSpace(tier) == "" || strings.TrimSpace(model) == "" {
-			return errors.New("config: inference.anspire.tier_map requires non-empty tier and model")
-		}
-	}
-	for _, allowed := range a.AllowedHosts {
-		h := strings.TrimSpace(allowed)
-		if h == "" || strings.ContainsAny(h, "/:\\*") || strings.HasPrefix(h, ".") {
-			return errors.New("config: inference.anspire.allowed_hosts entries must be non-empty hostnames")
-		}
+	if err := c.ModelPrices.Validate(); err != nil {
+		return err
 	}
 	if mode == "production" {
 		if c.Inference.Provider != "anspire" {
