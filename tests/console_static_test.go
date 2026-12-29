@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -133,5 +134,71 @@ func TestConsoleVendorManifestAndStaticAllowlist(t *testing.T) {
 		if code := req("/console/js/link.js"); code == http.StatusOK {
 			t.Fatalf("symlinked console asset must be denied")
 		}
+	}
+}
+
+func TestConsoleFrontendModuleContract(t *testing.T) {
+	dir := ms07ConsoleDir(t)
+	entry, err := os.ReadFile(filepath.Join(dir, "app.js"))
+	if err != nil {
+		t.Fatalf("read console entry: %v", err)
+	}
+	if lines := strings.Count(string(entry), "\n") + 1; lines > 120 {
+		t.Fatalf("console entry app.js must stay <=120 lines, got %d", lines)
+	}
+	index, err := os.ReadFile(filepath.Join(dir, "index.html"))
+	if err != nil {
+		t.Fatalf("read console index: %v", err)
+	}
+	html := string(index)
+	if !strings.Contains(html, `<script type="module" src="app.js`) {
+		t.Fatalf("console index must load app.js as an ES module")
+	}
+	if strings.Contains(html, "<script>") || strings.Contains(html, "onclick=") || strings.Contains(html, "onchange=") {
+		t.Fatalf("console index must not use inline script or inline event attributes")
+	}
+	fromPattern := regexp.MustCompile(`(?m)^import\s+(?:[^"\n]+\s+from\s+)?"([^"]+)"`)
+	forbidden := []*regexp.Regexp{
+		regexp.MustCompile(`\.innerHTML\b`),
+		regexp.MustCompile(`insertAdjacentHTML\b`),
+		regexp.MustCompile(`document\.write\b`),
+		regexp.MustCompile(`\beval\s*\(`),
+		regexp.MustCompile(`new\s+Function\b`),
+	}
+	count := 0
+	jsDir := filepath.Join(dir, "js")
+	err = filepath.WalkDir(jsDir, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if d.IsDir() || filepath.Ext(path) != ".js" {
+			return nil
+		}
+		raw, readErr := os.ReadFile(path)
+		if readErr != nil {
+			return readErr
+		}
+		text := string(raw)
+		count++
+		if lines := strings.Count(text, "\n") + 1; lines > 800 {
+			t.Errorf("%s exceeds 800 lines: %d", filepath.Base(path), lines)
+		}
+		for _, re := range forbidden {
+			if re.MatchString(text) {
+				t.Errorf("%s contains forbidden rendering pattern %s", filepath.Base(path), re.String())
+			}
+		}
+		for _, m := range fromPattern.FindAllStringSubmatch(text, -1) {
+			if !strings.HasPrefix(m[1], "./") && !strings.HasPrefix(m[1], "../") {
+				t.Errorf("%s must use relative ES module imports, found %q", filepath.Base(path), m[1])
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk console modules: %v", err)
+	}
+	if count < 40 {
+		t.Fatalf("console module tree too small: %d", count)
 	}
 }

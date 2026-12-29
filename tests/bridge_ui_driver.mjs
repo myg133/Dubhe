@@ -197,6 +197,10 @@ async function waitFor(expression, timeoutMs, desc) {
   throw new Error("timeout waiting for " + (desc || expression) + "; page=" + body);
 }
 
+async function waitAppIdle(timeoutMs, desc) {
+  await waitFor("(() => { const el = document.getElementById('app-view'); return !el || (el.dataset.refreshing === 'false' && el.dataset.busy === 'false'); })()", timeoutMs || 10000, desc || "app idle");
+}
+
 async function waitApi(fn, timeoutMs, desc) {
   const deadline = Date.now() + (timeoutMs || 25000);
   let last = null;
@@ -253,13 +257,13 @@ async function login(token, subject) {
   await fill("#login-token", token);
   await click("#login-btn");
   await waitFor("document.getElementById('app-view') && !document.getElementById('app-view').hidden && document.getElementById('identity-chip').innerText.includes(" + JSON.stringify(subject) + ")", 15000, "login as " + subject);
-  await sleep(500);
+  await waitAppIdle(12000, "app idle after login");
 }
 
 async function goBridgePage() {
   await click(".nav-link[data-route='manage'][data-param='bridge']");
   await waitFor("document.querySelector('#bridge-own-fp') && document.querySelector('#bridge-own-fp').innerText.includes('SHA256:')", 12000, "bridge page with own fingerprint");
-  await sleep(400);
+  await waitAppIdle(8000, "bridge page idle");
 }
 
 async function overview(base, token) {

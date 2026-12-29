@@ -1,0 +1,228 @@
+import { useEffect, useReducer } from "../lib/html.js";
+
+const rawState = {
+  base: "",
+  token: "",
+  ws: null,
+  wsAttempt: 0,
+  wsReconnectTimer: null,
+  wsConnected: false,
+  wsKind: "",
+  wsText: "未连接",
+  sessionId: "",
+  identity: null,
+  permissions: {},
+  capabilities: null,
+  degradations: [],
+  subscriptionId: "",
+  route: { view: "map", param: "" },
+  routeEpoch: 0,
+  pendingEstopOpen: false,
+  autoRefresh: true,
+  pollTimer: null,
+  tickTimer: null,
+  refreshSoonTimer: null,
+  refreshing: false,
+  pendingRefresh: false,
+  loaded: false,
+  loadErrors: [],
+  events: [],
+  latestSeq: 0,
+  pipeline: {},
+  tasks: [],
+  approvals: [],
+  unknown: [],
+  audit: { records: [], chain: null },
+  receipts: [],
+  situation: {},
+  situationDetail: null,
+  memories: [],
+  estop: [],
+  takeovers: [],
+  registry: { touchpoints: [], touchpoint_access: null },
+  wsFeed: [],
+  wsFeedSeq: 0,
+  wsPushCount: 0,
+  wsLastPushAt: 0,
+  selectedReceiptId: "",
+  receiptScroll: 0,
+  auditFocus: "",
+  auditScroll: 0,
+  auditFilter: { event_type: "", task_id: "", keyword: "" },
+  timelineStage: "",
+  todoNotice: null,
+  comments: {},
+  conflicts: {},
+  busy: {},
+  bgReason: {},
+  bgReveal: {},
+  bgError: {},
+  unknownResolution: {},
+  unknownReason: {},
+  unknownError: {},
+  readonlyResult: {},
+  readonlyError: {},
+  takeoverReason: {},
+  takeoverError: {},
+  cancelReason: {},
+  cancelError: {},
+  tpTakeoverReason: {},
+  tpError: {},
+  estopForm: { scope: "global", target: "", reason: "", ack: false, phrase: "", error: "" },
+  bridgeAdmin: { enabled: false, identity: null, peers: [], invitations: [], requests: [], joins: [], can_ops: false, can_approve: false },
+  bridgeUi: {
+    error: "", busy: false, inviteAck: false, inviteResult: null,
+    join: { endpoint: "", code: "", depts: "it-ops", sens: "S1", note: "", confirm: false },
+    manual: { peerId: "", coreId: "", endpoint: "", pubkey: "", depts: "it-ops", sens: "S1", note: "", enabled: true, confirm: false, fp: "" },
+    edit: { peerId: "", depts: "", sens: "S1", note: "", enabled: true, confirm: false },
+    toggle: { peerId: "", enabled: true, confirm: false },
+    del: { peerId: "", typed: "" },
+    quarantine: { peerId: "", mode: "quarantine", reason: "", confirm: false },
+    joinReason: {}, joinError: {}, joinBusy: {},
+  },
+  topology: { sessions: [], total: 0, available: true },
+  mapView: { zoom: 1, panX: 0, panY: 0 },
+  mapPulse: { queue: [], active: null, timer: null, replayTimer: null, lastStart: 0, lastLiveAt: 0, replayIdx: 0, seenSeq: 0, seenInit: false },
+  modal: null,
+  lastActionMessage: "",
+  ui: { globalAlert: null, loginError: "", toast: null },
+  flashNodes: {},
+  loginBase: typeof location !== "undefined" && (location.protocol === "http:" || location.protocol === "https:") ? location.origin : "",
+  loginBaseLocked: typeof location !== "undefined" && (location.protocol === "http:" || location.protocol === "https:"),
+  loginToken: "",
+};
+
+const proxyCache = new WeakMap();
+const listeners = new Set();
+let scheduled = false;
+
+function wrappable(value) {
+  if (!value || typeof value !== "object") return false;
+  if (typeof Node !== "undefined" && value instanceof Node) return false;
+  if (typeof WebSocket !== "undefined" && value instanceof WebSocket) return false;
+  if (Array.isArray(value)) return true;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function scheduleNotify() {
+  if (scheduled) return;
+  scheduled = true;
+  Promise.resolve().then(() => {
+    scheduled = false;
+    for (const fn of Array.from(listeners)) {
+      try { fn(); } catch (err) { void err; }
+    }
+  });
+}
+
+function wrap(target) {
+  if (!wrappable(target)) return target;
+  const cached = proxyCache.get(target);
+  if (cached) return cached;
+  const proxy = new Proxy(target, {
+    get(obj, key, receiver) {
+      const value = Reflect.get(obj, key, receiver);
+      if (typeof value === "function" && Array.isArray(obj)) return value;
+      return wrappable(value) ? wrap(value) : value;
+    },
+    set(obj, key, value, receiver) {
+      const prev = obj[key];
+      const ok = Reflect.set(obj, key, value, receiver);
+      if (prev !== value) scheduleNotify();
+      return ok;
+    },
+    deleteProperty(obj, key) {
+      const had = Object.prototype.hasOwnProperty.call(obj, key);
+      const ok = Reflect.deleteProperty(obj, key);
+      if (had) scheduleNotify();
+      return ok;
+    },
+  });
+  proxyCache.set(target, proxy);
+  return proxy;
+}
+
+export const state = wrap(rawState);
+
+export function subscribe(fn) {
+  listeners.add(fn);
+  return () => listeners.delete(fn);
+}
+
+export function useStore() {
+  const [, force] = useReducer((x) => x + 1, 0);
+  useEffect(() => subscribe(() => force()), []);
+  return state;
+}
+
+export function notifyStore() {
+  scheduleNotify();
+}
+
+export function resetDataState() {
+  state.topology = { sessions: [], total: 0, available: true };
+  state.mapView = { zoom: 1, panX: 0, panY: 0 };
+  state.mapPulse = { queue: [], active: null, timer: null, replayTimer: null, lastStart: 0, lastLiveAt: 0, replayIdx: 0, seenSeq: 0, seenInit: false };
+  state.events = [];
+  state.latestSeq = 0;
+  state.pipeline = {};
+  state.tasks = [];
+  state.approvals = [];
+  state.unknown = [];
+  state.audit = { records: [], chain: null };
+  state.receipts = [];
+  state.situation = {};
+  state.situationDetail = null;
+  state.memories = [];
+  state.estop = [];
+  state.takeovers = [];
+  state.registry = { touchpoints: [], touchpoint_access: null };
+  state.wsFeed = [];
+  state.wsFeedSeq = 0;
+  state.wsPushCount = 0;
+  state.wsLastPushAt = 0;
+  state.selectedReceiptId = "";
+  state.receiptScroll = 0;
+  state.auditFocus = "";
+  state.auditScroll = 0;
+  state.auditFilter = { event_type: "", task_id: "", keyword: "" };
+  state.timelineStage = "";
+  state.todoNotice = null;
+  state.comments = {};
+  state.conflicts = {};
+  state.busy = {};
+  state.bgReason = {};
+  state.bgReveal = {};
+  state.bgError = {};
+  state.unknownResolution = {};
+  state.unknownReason = {};
+  state.unknownError = {};
+  state.readonlyResult = {};
+  state.readonlyError = {};
+  state.takeoverReason = {};
+  state.takeoverError = {};
+  state.cancelReason = {};
+  state.cancelError = {};
+  state.tpTakeoverReason = {};
+  state.tpError = {};
+  state.estopForm = { scope: "global", target: "", reason: "", ack: false, phrase: "", error: "" };
+  state.bridgeAdmin = { enabled: false, identity: null, peers: [], invitations: [], requests: [], joins: [], can_ops: false, can_approve: false };
+  state.bridgeUi = {
+    error: "", busy: false, inviteAck: false, inviteResult: null,
+    join: { endpoint: "", code: "", depts: "it-ops", sens: "S1", note: "", confirm: false },
+    manual: { peerId: "", coreId: "", endpoint: "", pubkey: "", depts: "it-ops", sens: "S1", note: "", enabled: true, confirm: false, fp: "" },
+    edit: { peerId: "", depts: "", sens: "S1", note: "", enabled: true, confirm: false },
+    toggle: { peerId: "", enabled: true, confirm: false },
+    del: { peerId: "", typed: "" },
+    quarantine: { peerId: "", mode: "quarantine", reason: "", confirm: false },
+    joinReason: {}, joinError: {}, joinBusy: {},
+  };
+  state.modal = null;
+  state.lastActionMessage = "";
+  state.loaded = false;
+  state.loadErrors = [];
+  state.refreshing = false;
+  state.pendingRefresh = false;
+  state.flashNodes = {};
+}
