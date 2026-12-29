@@ -519,14 +519,14 @@
       "cognitive": 59
     },
     {
-      "file": "core/governance/governance.go",
+      "file": "core/governance/wakeup.go",
       "package": "governance",
       "function": "(*Governance).AllowWakeupLayers",
       "cyclomatic": 35,
       "cognitive": 43
     },
     {
-      "file": "core/governance/governance.go",
+      "file": "core/governance/step.go",
       "package": "governance",
       "function": "(*Governance).prepareStep",
       "cyclomatic": 22,
@@ -743,42 +743,42 @@
       "cognitive": 82
     },
     {
-      "file": "core/memory/memory.go",
+      "file": "core/memory/add.go",
       "package": "memory",
       "function": "(*Service).AddSemantic",
       "cyclomatic": 16,
       "cognitive": 15
     },
     {
-      "file": "core/memory/memory.go",
+      "file": "core/memory/review.go",
       "package": "memory",
       "function": "(*Service).Correct",
       "cyclomatic": 36,
       "cognitive": 52
     },
     {
-      "file": "core/memory/memory.go",
+      "file": "core/memory/add.go",
       "package": "memory",
       "function": "(*Service).RecordTaskTerminal",
       "cyclomatic": 23,
       "cognitive": 28
     },
     {
-      "file": "core/memory/memory.go",
+      "file": "core/memory/query.go",
       "package": "memory",
       "function": "(*Service).Retrieve",
       "cyclomatic": 26,
       "cognitive": 36
     },
     {
-      "file": "core/memory/memory.go",
+      "file": "core/memory/review.go",
       "package": "memory",
       "function": "(*Service).Review",
       "cyclomatic": 18,
       "cognitive": 21
     },
     {
-      "file": "core/memory/memory.go",
+      "file": "core/memory/content.go",
       "package": "memory",
       "function": "normalizeScope",
       "cyclomatic": 19,
@@ -792,35 +792,35 @@
       "cognitive": 23
     },
     {
-      "file": "core/orchestration/activities.go",
+      "file": "core/orchestration/execute_step.go",
       "package": "orchestration",
       "function": "(*Activities).ExecuteStep",
       "cyclomatic": 63,
       "cognitive": 101
     },
     {
-      "file": "core/orchestration/activities.go",
+      "file": "core/orchestration/prepare.go",
       "package": "orchestration",
       "function": "(*Activities).PreparePlan",
       "cyclomatic": 94,
       "cognitive": 125
     },
     {
-      "file": "core/orchestration/activities.go",
+      "file": "core/orchestration/prepare.go",
       "package": "orchestration",
       "function": "(*Activities).PrepareStep",
       "cyclomatic": 17,
       "cognitive": 30
     },
     {
-      "file": "core/orchestration/activities.go",
+      "file": "core/orchestration/reconcile.go",
       "package": "orchestration",
       "function": "(*Activities).ReconcileStep",
       "cyclomatic": 40,
       "cognitive": 63
     },
     {
-      "file": "core/orchestration/activities.go",
+      "file": "core/orchestration/execute_step.go",
       "package": "orchestration",
       "function": "toolFailureClass",
       "cyclomatic": 16,
@@ -953,21 +953,21 @@
       "cognitive": 32
     },
     {
-      "file": "core/situation/ingest.go",
+      "file": "core/situation/correction.go",
       "package": "situation",
       "function": "(*Service).Correct",
       "cyclomatic": 40,
       "cognitive": 64
     },
     {
-      "file": "core/situation/ingest.go",
+      "file": "core/situation/reconcile.go",
       "package": "situation",
       "function": "(*Service).MarkStale",
       "cyclomatic": 13,
       "cognitive": 32
     },
     {
-      "file": "core/situation/ingest.go",
+      "file": "core/situation/reconcile.go",
       "package": "situation",
       "function": "(*Service).Reconcile",
       "cyclomatic": 107,
@@ -981,14 +981,14 @@
       "cognitive": 32
     },
     {
-      "file": "core/situation/ingest.go",
+      "file": "core/situation/correction.go",
       "package": "situation",
       "function": "sanitizeCorrectionChanges",
       "cyclomatic": 21,
       "cognitive": 40
     },
     {
-      "file": "core/situation/ingest.go",
+      "file": "core/situation/correction.go",
       "package": "situation",
       "function": "validateCorrectionChanges",
       "cyclomatic": 21,
@@ -1002,14 +1002,14 @@
       "cognitive": 311
     },
     {
-      "file": "core/situation/query.go",
+      "file": "core/situation/correction_overlay.go",
       "package": "situation",
       "function": "applyCapabilityCorrection",
       "cyclomatic": 19,
       "cognitive": 24
     },
     {
-      "file": "core/situation/query.go",
+      "file": "core/situation/correction_overlay.go",
       "package": "situation",
       "function": "visibleAnomalyCounterTx",
       "cyclomatic": 14,

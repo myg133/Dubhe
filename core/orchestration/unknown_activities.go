@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"agentos/core/audit"
+	"agentos/shared/obs"
 )
 
 type ResolveUnknownInput struct {
@@ -90,4 +91,86 @@ func (a *Activities) ResolveUnknown(ctx context.Context, in ResolveUnknownInput)
 		a.recordTerminalMemory(updated)
 	}
 	return rec, nil
+}
+
+type MarkUnknownInput struct {
+	TaskID string `json:"task_id"`
+	RunID  string `json:"run_id"`
+	StepID string `json:"step_id"`
+	Reason string `json:"reason"`
+}
+
+func (a *Activities) MarkUnknown(ctx context.Context, in MarkUnknownInput) error {
+	var rec *UnknownRecord
+	var task *TaskState
+	var err error
+	var changed bool
+	task, err = a.State.UpdateTask(in.TaskID, func(t *TaskState) error {
+		if t.IsTerminal() {
+			return nil
+		}
+		changed = true
+		st := t.FindStep(in.StepID)
+		if st != nil {
+			st.Status = StepUnknown
+			st.Outcome = "unknown"
+			st.Reason = in.Reason
+		}
+		t.Status = TaskFailed
+		t.Reason = "manual_reconciliation_required"
+		t.UnknownReconcile = true
+		t.FinishedAtMs = a.nowMs()
+		rec = &UnknownRecord{
+			TaskID: in.TaskID, RunID: t.RunID, StepID: in.StepID,
+			ToolName: "", TouchpointID: "", IdempotencyKey: "", ArgsDigest: "",
+			Reason: in.Reason, TraceID: t.TraceID, CreatedAtMs: a.nowMs(),
+			Status: "pending_manual_reconciliation",
+		}
+		if st != nil {
+			rec.ToolName = st.ToolName
+			rec.TouchpointID = st.TouchpointID
+			rec.IdempotencyKey = st.IdempotencyKey
+			rec.ArgsDigest = st.ArgsDigest
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if rec != nil {
+		if err := a.State.PutUnknown(rec); err != nil {
+			return err
+		}
+	}
+	recorder := obs.Default()
+	if changed {
+		recorder.Counter("agentos.unknown.created", nil, 1)
+		recorder.Counter("agentos.tasks.terminal", map[string]string{"status": TaskFailed}, 1)
+		if task != nil && task.CreatedAtMs > 0 {
+			if nowMs := a.nowMs(); nowMs >= task.CreatedAtMs {
+				recorder.Observe("agentos.task.duration_ms", map[string]string{"status": TaskFailed}, float64(nowMs-task.CreatedAtMs))
+			}
+		}
+	}
+	recorder.Log("warn", "core.orchestration", "unknown_manual_queue", map[string]any{
+		"trace_id": task.TraceID, "task_id": task.TaskID, "step_id": in.StepID,
+	})
+	_, _ = a.Audit.Append(audit.Record{
+		EventType:       audit.TypeReconcile,
+		DeptID:          task.DeptID,
+		RequesterID:     task.Requester,
+		Principal:       &audit.Principal{UserID: task.Requester, AgentID: "star-core"},
+		TaskID:          task.TaskID,
+		RunID:           task.RunID,
+		StepID:          in.StepID,
+		PolicyIDVersion: task.PolicyVersion,
+		ModelProfile:    task.ModelProfile,
+		TraceID:         task.TraceID,
+		Decision:        "unknown_manual_queue",
+		TokenUsage:      task.TokenUsage,
+		CostUsd:         task.CostUsd,
+		Detail:          in.Reason,
+	})
+	a.recordTerminalMemory(task)
+	return nil
 }

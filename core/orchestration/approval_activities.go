@@ -99,3 +99,76 @@ func (a *Activities) DeliverApprovalDecision(ctx context.Context, in DeliverAppr
 	})
 	return nil
 }
+
+type CreateApprovalInput struct {
+	TaskID      string                    `json:"task_id"`
+	RunID       string                    `json:"run_id"`
+	StepID      string                    `json:"step_id"`
+	Requirement ApprovalRequirementOutput `json:"requirement"`
+}
+
+type CreateApprovalResult struct {
+	ApprovalID string `json:"approval_id"`
+}
+
+func decodeApproval(raw []byte) (*pb.ApprovalCredential, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	c := &pb.ApprovalCredential{}
+	if err := storeUnmarshal(raw, c); err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
+func (a *Activities) CreateApproval(ctx context.Context, in CreateApprovalInput) (CreateApprovalResult, error) {
+	var out CreateApprovalResult
+	task, step, err := a.loadTaskStep(in.TaskID, in.StepID)
+	if err != nil {
+		return out, err
+	}
+	req := &governance.ApprovalRequirement{
+		ToolName: in.Requirement.ToolName, ArgsDigest: in.Requirement.ArgsDigest, IdempotencyKey: in.Requirement.IdempotencyKey,
+		SideEffect: in.Requirement.SideEffect, RequiredApprovals: in.Requirement.RequiredApprovals,
+		Risk: in.Requirement.Risk, Summary: in.Requirement.Summary, Rollback: in.Requirement.Rollback,
+	}
+	rec, err := a.Gov.CreateApproval(task.TaskID, task.RunID, step.StepID, step.TouchpointID, task.Requester, task.DeptID, task.PolicyVersion, task.TraceID, req)
+	if err != nil {
+		return out, err
+	}
+	_, err = a.State.UpdateTask(task.TaskID, func(t *TaskState) error {
+		if t.IsTerminal() {
+			return nil
+		}
+		t.Status = TaskWaitingApproval
+		t.ApprovalIDs = appendUnique(t.ApprovalIDs, rec.ApprovalID)
+		if st := t.FindStep(in.StepID); st != nil {
+			st.Status = StepWaitingApproval
+			st.ApprovalID = rec.ApprovalID
+		}
+		if t.Manifest != nil {
+			t.Manifest.ApprovalTickets = appendUnique(t.Manifest.ApprovalTickets, rec.ApprovalID)
+		}
+		return nil
+	})
+	if err != nil {
+		return out, err
+	}
+	out.ApprovalID = rec.ApprovalID
+	return out, nil
+}
+
+type DeliverApprovalInput struct {
+	TaskID         string   `json:"task_id"`
+	RunID          string   `json:"run_id"`
+	StepID         string   `json:"step_id"`
+	TouchpointID   string   `json:"touchpoint_id"`
+	ApprovalID     string   `json:"approval_id"`
+	Decision       string   `json:"decision"`
+	Approvers      []string `json:"approvers,omitempty"`
+	CredentialJSON []byte   `json:"credential_json,omitempty"`
+	ArgsDigest     string   `json:"args_digest,omitempty"`
+	DecidedAtMs    int64    `json:"decided_at_ms,omitempty"`
+	TraceID        string   `json:"trace_id,omitempty"`
+}

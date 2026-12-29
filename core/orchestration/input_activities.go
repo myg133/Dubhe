@@ -42,3 +42,16 @@ func (a *Activities) RecordUserInput(ctx context.Context, in UserInputActivityIn
 	})
 	return nil
 }
+
+type WaitingInputActivityInput struct {
+	TaskID string `json:"task_id"`
+	RunID  string `json:"run_id"`
+	Prompt string `json:"prompt"`
+}
+
+type UserInputActivityInput struct {
+	TaskID string `json:"task_id"`
+	RunID  string `json:"run_id"`
+	Text   string `json:"text"`
+	Actor  string `json:"actor"`
+}

@@ -76,3 +76,19 @@ func (a *Activities) ExitTakeoverPause(ctx context.Context, in TakeoverPauseInpu
 	})
 	return nil
 }
+
+type TakeoverPauseInput struct {
+	TaskID string `json:"task_id"`
+	RunID  string `json:"run_id"`
+	Actor  string `json:"actor,omitempty"`
+	Reason string `json:"reason,omitempty"`
+}
+
+type TakeoverCheckInput struct {
+	TaskID string `json:"task_id"`
+}
+
+type TakeoverCheckResult struct {
+	Active bool   `json:"active"`
+	Reason string `json:"reason,omitempty"`
+}

@@ -229,3 +229,27 @@ func (a *Activities) CancelExecution(ctx context.Context, in CancelInput) (Cance
 	})
 	return out, nil
 }
+
+type CancelResult struct {
+	ReceiptID    string `json:"receipt_id,omitempty"`
+	RemoteReason string `json:"remote_reason,omitempty"`
+	RemoteError  string `json:"remote_error,omitempty"`
+}
+
+type NewRunInput struct {
+	TaskID   string `json:"task_id"`
+	OldRunID string `json:"old_run_id"`
+	Reason   string `json:"reason"`
+}
+
+type NewRunResult struct {
+	RunID string `json:"run_id"`
+}
+
+type CancelInput struct {
+	TaskID string `json:"task_id"`
+	RunID  string `json:"run_id"`
+	StepID string `json:"step_id,omitempty"`
+	Actor  string `json:"actor,omitempty"`
+	Reason string `json:"reason,omitempty"`
+}
