@@ -1,0 +1,18 @@
+{
+  "tools": {
+    "gocyclo": {
+      "version": "v0.6.0",
+      "module": "github.com/fzipp/gocyclo",
+      "source_url": "https://proxy.golang.org/github.com/fzipp/gocyclo/@v/v0.6.0.zip",
+      "source_sha256": "91d60eb91f3a309711e46d44478293a558feb9657c6a043f0b404491c8afa8c1",
+      "package": "./cmd/gocyclo"
+    },
+    "gocognit": {
+      "version": "v1.3.0",
+      "module": "github.com/uudashr/gocognit",
+      "source_url": "https://proxy.golang.org/github.com/uudashr/gocognit/@v/v1.3.0.zip",
+      "source_sha256": "0a9300fe794eefc5ccf523e3bb30ebfd5398665af28438f24d83679b08d728a5",
+      "package": "./cmd/gocognit"
+    }
+  }
+}

@@ -1,0 +1,1621 @@
+{
+  "entries": [
+    {
+      "file": "cmd/agentos-migrate/main.go",
+      "package": "main",
+      "function": "runVerify",
+      "cyclomatic": 17,
+      "cognitive": 12
+    },
+    {
+      "file": "core/app/app.go",
+      "package": "app",
+      "function": "(*App).registrySnapshots",
+      "cyclomatic": 18,
+      "cognitive": 33
+    },
+    {
+      "file": "core/app/app.go",
+      "package": "app",
+      "function": "(*App).startNorthbound",
+      "cyclomatic": 24,
+      "cognitive": 33
+    },
+    {
+      "file": "core/app/app.go",
+      "package": "app",
+      "function": "(*App).stop",
+      "cyclomatic": 16,
+      "cognitive": 16
+    },
+    {
+      "file": "core/app/app.go",
+      "package": "app",
+      "function": "New",
+      "cyclomatic": 56,
+      "cognitive": 84
+    },
+    {
+      "file": "core/app/quarantine.go",
+      "package": "app",
+      "function": "(*App).handleQuarantine",
+      "cyclomatic": 17,
+      "cognitive": 28
+    },
+    {
+      "file": "core/app/runtime_guard.go",
+      "package": "app",
+      "function": "(*App).GovernanceStatus",
+      "cyclomatic": 17,
+      "cognitive": 33
+    },
+    {
+      "file": "core/archive/archive.go",
+      "package": "archive",
+      "function": "ArchiveSkillPackages",
+      "cyclomatic": 12,
+      "cognitive": 23
+    },
+    {
+      "file": "core/bridge/admin.go",
+      "package": "bridge",
+      "function": "(*Bridge).updatePeerLocked",
+      "cyclomatic": 32,
+      "cognitive": 39
+    },
+    {
+      "file": "core/bridge/admin.go",
+      "package": "bridge",
+      "function": "(*Bridge).validatePeerConfig",
+      "cyclomatic": 28,
+      "cognitive": 28
+    },
+    {
+      "file": "core/bridge/bridge.go",
+      "package": "bridge",
+      "function": "(*Bridge).Catalog",
+      "cyclomatic": 17,
+      "cognitive": 31
+    },
+    {
+      "file": "core/bridge/bridge.go",
+      "package": "bridge",
+      "function": "(*Bridge).runPeerLoop",
+      "cyclomatic": 18,
+      "cognitive": 35
+    },
+    {
+      "file": "core/bridge/bridge.go",
+      "package": "bridge",
+      "function": "New",
+      "cyclomatic": 25,
+      "cognitive": 34
+    },
+    {
+      "file": "core/bridge/cross.go",
+      "package": "bridge",
+      "function": "(*Bridge).buildSituationSummary",
+      "cyclomatic": 21,
+      "cognitive": 45
+    },
+    {
+      "file": "core/bridge/cross.go",
+      "package": "bridge",
+      "function": "(*Bridge).crossEventsToPeer",
+      "cyclomatic": 27,
+      "cognitive": 38
+    },
+    {
+      "file": "core/bridge/delegate.go",
+      "package": "bridge",
+      "function": "(*Bridge).executeDelegate",
+      "cyclomatic": 38,
+      "cognitive": 57
+    },
+    {
+      "file": "core/bridge/delegate.go",
+      "package": "bridge",
+      "function": "(*Bridge).handleReconcile",
+      "cyclomatic": 16,
+      "cognitive": 17
+    },
+    {
+      "file": "core/bridge/delegate.go",
+      "package": "bridge",
+      "function": "(*Bridge).pepExecute",
+      "cyclomatic": 30,
+      "cognitive": 35
+    },
+    {
+      "file": "core/bridge/delegate.go",
+      "package": "bridge",
+      "function": "(*Bridge).validateApproval",
+      "cyclomatic": 17,
+      "cognitive": 17
+    },
+    {
+      "file": "core/bridge/handler.go",
+      "package": "bridge",
+      "function": "(*Bridge).authenticateInbound",
+      "cyclomatic": 16,
+      "cognitive": 16
+    },
+    {
+      "file": "core/bridge/handler.go",
+      "package": "bridge",
+      "function": "(*Bridge).buildDelegationStatus",
+      "cyclomatic": 17,
+      "cognitive": 21
+    },
+    {
+      "file": "core/bridge/handler.go",
+      "package": "bridge",
+      "function": "(*Bridge).handleDelegationCreate",
+      "cyclomatic": 30,
+      "cognitive": 28
+    },
+    {
+      "file": "core/bridge/handler.go",
+      "package": "bridge",
+      "function": "(*Bridge).Handler",
+      "cyclomatic": 20,
+      "cognitive": 13
+    },
+    {
+      "file": "core/bridge/invite.go",
+      "package": "bridge",
+      "function": "(*Bridge).DecideJoinRequest",
+      "cyclomatic": 14,
+      "cognitive": 26
+    },
+    {
+      "file": "core/bridge/invite.go",
+      "package": "bridge",
+      "function": "(*Bridge).handleJoinRequest",
+      "cyclomatic": 26,
+      "cognitive": 33
+    },
+    {
+      "file": "core/bridge/invite.go",
+      "package": "bridge",
+      "function": "(*Bridge).StartJoin",
+      "cyclomatic": 23,
+      "cognitive": 28
+    },
+    {
+      "file": "core/bridge/invite.go",
+      "package": "bridge",
+      "function": "(*Bridge).validateJoinBody",
+      "cyclomatic": 19,
+      "cognitive": 20
+    },
+    {
+      "file": "core/bridge/quarantine.go",
+      "package": "bridge",
+      "function": "(*Bridge).QuarantinePeer",
+      "cyclomatic": 24,
+      "cognitive": 37
+    },
+    {
+      "file": "core/certmonitor/certmonitor.go",
+      "package": "certmonitor",
+      "function": "(*Monitor).RunOnce",
+      "cyclomatic": 16,
+      "cognitive": 25
+    },
+    {
+      "file": "core/config/bridge.go",
+      "package": "config",
+      "function": "(*Config).applyBridgeDefaults",
+      "cyclomatic": 21,
+      "cognitive": 23
+    },
+    {
+      "file": "core/config/bridge.go",
+      "package": "config",
+      "function": "(*Config).validateBridge",
+      "cyclomatic": 57,
+      "cognitive": 85
+    },
+    {
+      "file": "core/config/config.go",
+      "package": "config",
+      "function": "(*Config).ApplyDefaults",
+      "cyclomatic": 138,
+      "cognitive": 148
+    },
+    {
+      "file": "core/config/config.go",
+      "package": "config",
+      "function": "(*Config).Validate",
+      "cyclomatic": 81,
+      "cognitive": 63
+    },
+    {
+      "file": "core/config/config.go",
+      "package": "config",
+      "function": "(*Config).ValidateApprovals",
+      "cyclomatic": 20,
+      "cognitive": 18
+    },
+    {
+      "file": "core/config/config.go",
+      "package": "config",
+      "function": "(*Config).ValidateInference",
+      "cyclomatic": 49,
+      "cognitive": 61
+    },
+    {
+      "file": "core/config/config.go",
+      "package": "config",
+      "function": "(*Config).ValidateSecurity",
+      "cyclomatic": 35,
+      "cognitive": 44
+    },
+    {
+      "file": "core/config/config.go",
+      "package": "config",
+      "function": "ValidateBudgetExtension",
+      "cyclomatic": 20,
+      "cognitive": 11
+    },
+    {
+      "file": "core/config/identifier.go",
+      "package": "config",
+      "function": "IsProgramRef",
+      "cyclomatic": 19,
+      "cognitive": 18
+    },
+    {
+      "file": "core/config/policy.go",
+      "package": "config",
+      "function": "ValidateMemoryScope",
+      "cyclomatic": 14,
+      "cognitive": 21
+    },
+    {
+      "file": "core/config/selfanchor.go",
+      "package": "config",
+      "function": "(*Config).applySelfAnchorDefaults",
+      "cyclomatic": 24,
+      "cognitive": 23
+    },
+    {
+      "file": "core/config/selfanchor.go",
+      "package": "config",
+      "function": "(*Config).validateSelfAnchor",
+      "cyclomatic": 45,
+      "cognitive": 64
+    },
+    {
+      "file": "core/contextasm/contextasm.go",
+      "package": "contextasm",
+      "function": "(*Assembler).Assemble",
+      "cyclomatic": 19,
+      "cognitive": 36
+    },
+    {
+      "file": "core/control/http.go",
+      "package": "control",
+      "function": "(*Server).handleApprovalDecision",
+      "cyclomatic": 16,
+      "cognitive": 29
+    },
+    {
+      "file": "core/control/http.go",
+      "package": "control",
+      "function": "(*Server).handleModelProfileUpdate",
+      "cyclomatic": 21,
+      "cognitive": 22
+    },
+    {
+      "file": "core/control/http.go",
+      "package": "control",
+      "function": "(*Server).handleTaskBudget",
+      "cyclomatic": 16,
+      "cognitive": 20
+    },
+    {
+      "file": "core/control/http.go",
+      "package": "control",
+      "function": "(*Server).handleTriggerPolicyUpdate",
+      "cyclomatic": 44,
+      "cognitive": 71
+    },
+    {
+      "file": "core/control/http.go",
+      "package": "control",
+      "function": "New",
+      "cyclomatic": 22,
+      "cognitive": 33
+    },
+    {
+      "file": "core/eval/content.go",
+      "package": "eval",
+      "function": "LoadAssetContentInRoot",
+      "cyclomatic": 34,
+      "cognitive": 34
+    },
+    {
+      "file": "core/eval/feedback.go",
+      "package": "eval",
+      "function": "CollectFeedback",
+      "cyclomatic": 32,
+      "cognitive": 97
+    },
+    {
+      "file": "core/eval/gate.go",
+      "package": "eval",
+      "function": "(*Gate).Evaluate",
+      "cyclomatic": 58,
+      "cognitive": 110
+    },
+    {
+      "file": "core/eval/runner.go",
+      "package": "eval",
+      "function": "checkExpectations",
+      "cyclomatic": 43,
+      "cognitive": 61
+    },
+    {
+      "file": "core/eval/runner.go",
+      "package": "eval",
+      "function": "checkRegression",
+      "cyclomatic": 16,
+      "cognitive": 19
+    },
+    {
+      "file": "core/eval/runner.go",
+      "package": "eval",
+      "function": "computeQuality",
+      "cyclomatic": 19,
+      "cognitive": 29
+    },
+    {
+      "file": "core/eval/runner.go",
+      "package": "eval",
+      "function": "runCase",
+      "cyclomatic": 66,
+      "cognitive": 92
+    },
+    {
+      "file": "core/eval/runner.go",
+      "package": "eval",
+      "function": "RunSet",
+      "cyclomatic": 16,
+      "cognitive": 21
+    },
+    {
+      "file": "core/eval/runner.go",
+      "package": "eval",
+      "function": "runSteps",
+      "cyclomatic": 60,
+      "cognitive": 154
+    },
+    {
+      "file": "core/funnel/funnel.go",
+      "package": "funnel",
+      "function": "(*Evaluator).Evaluate",
+      "cyclomatic": 16,
+      "cognitive": 24
+    },
+    {
+      "file": "core/funnel/trigger.go",
+      "package": "funnel",
+      "function": "(*TriggerEngine).OnCandidate",
+      "cyclomatic": 29,
+      "cognitive": 54
+    },
+    {
+      "file": "core/gateway/builtin.go",
+      "package": "gateway",
+      "function": "(*Gateway).AttachBuiltin",
+      "cyclomatic": 18,
+      "cognitive": 23
+    },
+    {
+      "file": "core/gateway/builtin.go",
+      "package": "gateway",
+      "function": "(*Gateway).checkReceiptAnomaly",
+      "cyclomatic": 31,
+      "cognitive": 21
+    },
+    {
+      "file": "core/gateway/gateway.go",
+      "package": "gateway",
+      "function": "(*Gateway).appendIncomingEvent",
+      "cyclomatic": 18,
+      "cognitive": 20
+    },
+    {
+      "file": "core/gateway/gateway.go",
+      "package": "gateway",
+      "function": "(*Gateway).Channel",
+      "cyclomatic": 31,
+      "cognitive": 48
+    },
+    {
+      "file": "core/gateway/gateway.go",
+      "package": "gateway",
+      "function": "(*Gateway).handleHeartbeat",
+      "cyclomatic": 27,
+      "cognitive": 26
+    },
+    {
+      "file": "core/gateway/gateway.go",
+      "package": "gateway",
+      "function": "(*Gateway).handleManifestChanged",
+      "cyclomatic": 21,
+      "cognitive": 28
+    },
+    {
+      "file": "core/gateway/gateway.go",
+      "package": "gateway",
+      "function": "(*Gateway).handleReceipt",
+      "cyclomatic": 20,
+      "cognitive": 22
+    },
+    {
+      "file": "core/gateway/gateway.go",
+      "package": "gateway",
+      "function": "(*Gateway).handleRegister",
+      "cyclomatic": 16,
+      "cognitive": 20
+    },
+    {
+      "file": "core/gateway/gateway.go",
+      "package": "gateway",
+      "function": "(*Gateway).reaper",
+      "cyclomatic": 17,
+      "cognitive": 37
+    },
+    {
+      "file": "core/gateway/gateway.go",
+      "package": "gateway",
+      "function": "(*Gateway).SendCommandAndWaitReceiptWithAck",
+      "cyclomatic": 56,
+      "cognitive": 71
+    },
+    {
+      "file": "core/gateway/gateway.go",
+      "package": "gateway",
+      "function": "(*Gateway).verifyHello",
+      "cyclomatic": 16,
+      "cognitive": 16
+    },
+    {
+      "file": "core/gateway/relay.go",
+      "package": "gateway",
+      "function": "(*Gateway).relayHandleCommand",
+      "cyclomatic": 25,
+      "cognitive": 22
+    },
+    {
+      "file": "core/gateway/relay.go",
+      "package": "gateway",
+      "function": "(*gatewayRelay).call",
+      "cyclomatic": 18,
+      "cognitive": 17
+    },
+    {
+      "file": "core/gateway/relay.go",
+      "package": "gateway",
+      "function": "(*gatewayRelay).loop",
+      "cyclomatic": 18,
+      "cognitive": 35
+    },
+    {
+      "file": "core/governance/approval.go",
+      "package": "governance",
+      "function": "(*Governance).CreateApprovalFromPEPForTrigger",
+      "cyclomatic": 14,
+      "cognitive": 22
+    },
+    {
+      "file": "core/governance/approval.go",
+      "package": "governance",
+      "function": "(*Governance).DecideApprovalAs",
+      "cyclomatic": 37,
+      "cognitive": 59
+    },
+    {
+      "file": "core/governance/governance.go",
+      "package": "governance",
+      "function": "(*Governance).AllowWakeupLayers",
+      "cyclomatic": 35,
+      "cognitive": 43
+    },
+    {
+      "file": "core/governance/governance.go",
+      "package": "governance",
+      "function": "(*Governance).prepareStep",
+      "cyclomatic": 22,
+      "cognitive": 23
+    },
+    {
+      "file": "core/governance/identity.go",
+      "package": "governance",
+      "function": "BuildIdentityRuntime",
+      "cyclomatic": 31,
+      "cognitive": 38
+    },
+    {
+      "file": "core/hub/console_access.go",
+      "package": "hub",
+      "function": "(*Service).touchpointAccess",
+      "cyclomatic": 31,
+      "cognitive": 62
+    },
+    {
+      "file": "core/hub/console_actions.go",
+      "package": "hub",
+      "function": "(*Service).ReadonlyCheck",
+      "cyclomatic": 52,
+      "cognitive": 63
+    },
+    {
+      "file": "core/hub/console_actions.go",
+      "package": "hub",
+      "function": "(*Service).resolveReadonlyTool",
+      "cyclomatic": 21,
+      "cognitive": 34
+    },
+    {
+      "file": "core/hub/console.go",
+      "package": "hub",
+      "function": "(*Service).buildHandoff",
+      "cyclomatic": 20,
+      "cognitive": 32
+    },
+    {
+      "file": "core/hub/console.go",
+      "package": "hub",
+      "function": "(*Service).QueryEvents",
+      "cyclomatic": 14,
+      "cognitive": 22
+    },
+    {
+      "file": "core/hub/console.go",
+      "package": "hub",
+      "function": "(*Service).QueryPipeline",
+      "cyclomatic": 19,
+      "cognitive": 23
+    },
+    {
+      "file": "core/hub/console.go",
+      "package": "hub",
+      "function": "(*Service).QueryReceipts",
+      "cyclomatic": 34,
+      "cognitive": 64
+    },
+    {
+      "file": "core/hub/console.go",
+      "package": "hub",
+      "function": "(*Service).tasksForScope",
+      "cyclomatic": 10,
+      "cognitive": 22
+    },
+    {
+      "file": "core/hub/service.go",
+      "package": "hub",
+      "function": "(*Service).BreakGlassApproval",
+      "cyclomatic": 17,
+      "cognitive": 17
+    },
+    {
+      "file": "core/hub/service.go",
+      "package": "hub",
+      "function": "(*Service).CancelTask",
+      "cyclomatic": 17,
+      "cognitive": 15
+    },
+    {
+      "file": "core/hub/service.go",
+      "package": "hub",
+      "function": "(*Service).cancelTasksForEstop",
+      "cyclomatic": 19,
+      "cognitive": 29
+    },
+    {
+      "file": "core/hub/service.go",
+      "package": "hub",
+      "function": "(*Service).DecideApproval",
+      "cyclomatic": 29,
+      "cognitive": 42
+    },
+    {
+      "file": "core/hub/service.go",
+      "package": "hub",
+      "function": "(*Service).DecideApprovalBatch",
+      "cyclomatic": 16,
+      "cognitive": 24
+    },
+    {
+      "file": "core/hub/service.go",
+      "package": "hub",
+      "function": "(*Service).EngageEstop",
+      "cyclomatic": 16,
+      "cognitive": 14
+    },
+    {
+      "file": "core/hub/service.go",
+      "package": "hub",
+      "function": "(*Service).pollTasksLocked",
+      "cyclomatic": 18,
+      "cognitive": 35
+    },
+    {
+      "file": "core/hub/service.go",
+      "package": "hub",
+      "function": "(*Service).QueryCapabilities",
+      "cyclomatic": 41,
+      "cognitive": 93
+    },
+    {
+      "file": "core/hub/service.go",
+      "package": "hub",
+      "function": "(*Service).QueryCosts",
+      "cyclomatic": 26,
+      "cognitive": 42
+    },
+    {
+      "file": "core/hub/service.go",
+      "package": "hub",
+      "function": "(*Service).RequestTakeover",
+      "cyclomatic": 20,
+      "cognitive": 30
+    },
+    {
+      "file": "core/hub/service.go",
+      "package": "hub",
+      "function": "(*Service).SensoryInput",
+      "cyclomatic": 17,
+      "cognitive": 23
+    },
+    {
+      "file": "core/hub/service.go",
+      "package": "hub",
+      "function": "(*Service).skillFor",
+      "cyclomatic": 24,
+      "cognitive": 31
+    },
+    {
+      "file": "core/hub/service.go",
+      "package": "hub",
+      "function": "(*Service).SubmitIntent",
+      "cyclomatic": 43,
+      "cognitive": 54
+    },
+    {
+      "file": "core/hub/service.go",
+      "package": "hub",
+      "function": "(*Service).taskView",
+      "cyclomatic": 17,
+      "cognitive": 31
+    },
+    {
+      "file": "core/inference/anspire.go",
+      "package": "inference",
+      "function": "(*Anspire).Decide",
+      "cyclomatic": 57,
+      "cognitive": 66
+    },
+    {
+      "file": "core/inference/guard.go",
+      "package": "inference",
+      "function": "GuardedRequest",
+      "cyclomatic": 19,
+      "cognitive": 33
+    },
+    {
+      "file": "core/inference/inference.go",
+      "package": "inference",
+      "function": "(*retryProvider).Decide",
+      "cyclomatic": 31,
+      "cognitive": 53
+    },
+    {
+      "file": "core/inference/inference.go",
+      "package": "inference",
+      "function": "readChatStream",
+      "cyclomatic": 21,
+      "cognitive": 43
+    },
+    {
+      "file": "core/inference/mock.go",
+      "package": "inference",
+      "function": "(*Mock).Decide",
+      "cyclomatic": 17,
+      "cognitive": 23
+    },
+    {
+      "file": "core/inference/openai.go",
+      "package": "inference",
+      "function": "(*OpenAICompat).Decide",
+      "cyclomatic": 36,
+      "cognitive": 37
+    },
+    {
+      "file": "core/memory/flow.go",
+      "package": "memory",
+      "function": "CleanupWithOptions",
+      "cyclomatic": 37,
+      "cognitive": 82
+    },
+    {
+      "file": "core/memory/memory.go",
+      "package": "memory",
+      "function": "(*Service).AddSemantic",
+      "cyclomatic": 16,
+      "cognitive": 15
+    },
+    {
+      "file": "core/memory/memory.go",
+      "package": "memory",
+      "function": "(*Service).Correct",
+      "cyclomatic": 36,
+      "cognitive": 52
+    },
+    {
+      "file": "core/memory/memory.go",
+      "package": "memory",
+      "function": "(*Service).RecordTaskTerminal",
+      "cyclomatic": 23,
+      "cognitive": 28
+    },
+    {
+      "file": "core/memory/memory.go",
+      "package": "memory",
+      "function": "(*Service).Retrieve",
+      "cyclomatic": 26,
+      "cognitive": 36
+    },
+    {
+      "file": "core/memory/memory.go",
+      "package": "memory",
+      "function": "(*Service).Review",
+      "cyclomatic": 18,
+      "cognitive": 21
+    },
+    {
+      "file": "core/memory/memory.go",
+      "package": "memory",
+      "function": "normalizeScope",
+      "cyclomatic": 19,
+      "cognitive": 27
+    },
+    {
+      "file": "core/migrate/migrate.go",
+      "package": "migrate",
+      "function": "compareProjectedTables",
+      "cyclomatic": 16,
+      "cognitive": 23
+    },
+    {
+      "file": "core/orchestration/activities.go",
+      "package": "orchestration",
+      "function": "(*Activities).ExecuteStep",
+      "cyclomatic": 63,
+      "cognitive": 101
+    },
+    {
+      "file": "core/orchestration/activities.go",
+      "package": "orchestration",
+      "function": "(*Activities).PreparePlan",
+      "cyclomatic": 94,
+      "cognitive": 125
+    },
+    {
+      "file": "core/orchestration/activities.go",
+      "package": "orchestration",
+      "function": "(*Activities).PrepareStep",
+      "cyclomatic": 17,
+      "cognitive": 30
+    },
+    {
+      "file": "core/orchestration/activities.go",
+      "package": "orchestration",
+      "function": "(*Activities).ReconcileStep",
+      "cyclomatic": 40,
+      "cognitive": 63
+    },
+    {
+      "file": "core/orchestration/activities.go",
+      "package": "orchestration",
+      "function": "toolFailureClass",
+      "cyclomatic": 16,
+      "cognitive": 8
+    },
+    {
+      "file": "core/orchestration/ms02.go",
+      "package": "orchestration",
+      "function": "(*Activities).CancelExecution",
+      "cyclomatic": 35,
+      "cognitive": 33
+    },
+    {
+      "file": "core/orchestration/ms03.go",
+      "package": "orchestration",
+      "function": "(*Activities).CompensateTask",
+      "cyclomatic": 59,
+      "cognitive": 99
+    },
+    {
+      "file": "core/orchestration/ms03.go",
+      "package": "orchestration",
+      "function": "(*Activities).reconcileCompensation",
+      "cyclomatic": 17,
+      "cognitive": 25
+    },
+    {
+      "file": "core/orchestration/ms03.go",
+      "package": "orchestration",
+      "function": "(*Activities).ResolveUnknown",
+      "cyclomatic": 17,
+      "cognitive": 20
+    },
+    {
+      "file": "core/orchestration/orchestrator.go",
+      "package": "orchestration",
+      "function": "(*Orchestrator).NotifyEstop",
+      "cyclomatic": 16,
+      "cognitive": 23
+    },
+    {
+      "file": "core/orchestration/startup.go",
+      "package": "orchestration",
+      "function": "(*Activities).ReconcileStartupStep",
+      "cyclomatic": 15,
+      "cognitive": 22
+    },
+    {
+      "file": "core/orchestration/workflow.go",
+      "package": "orchestration",
+      "function": "TaskWorkflow",
+      "cyclomatic": 129,
+      "cognitive": 257
+    },
+    {
+      "file": "core/pipeline/dispatcher.go",
+      "package": "pipeline",
+      "function": "(*Dispatcher).run",
+      "cyclomatic": 51,
+      "cognitive": 121
+    },
+    {
+      "file": "core/registry/backend.go",
+      "package": "registry",
+      "function": "(*redisBackend).setConnected",
+      "cyclomatic": 22,
+      "cognitive": 58
+    },
+    {
+      "file": "core/registry/registry.go",
+      "package": "registry",
+      "function": "ValidateManifest",
+      "cyclomatic": 34,
+      "cognitive": 52
+    },
+    {
+      "file": "core/retention/retention.go",
+      "package": "retention",
+      "function": "CleanupWithOptions",
+      "cyclomatic": 111,
+      "cognitive": 302
+    },
+    {
+      "file": "core/selfanchor/events.go",
+      "package": "selfanchor",
+      "function": "(*Anchor).OnCertReport",
+      "cyclomatic": 15,
+      "cognitive": 21
+    },
+    {
+      "file": "core/selfanchor/events.go",
+      "package": "selfanchor",
+      "function": "(*Anchor).pollLog",
+      "cyclomatic": 20,
+      "cognitive": 32
+    },
+    {
+      "file": "core/selfanchor/events.go",
+      "package": "selfanchor",
+      "function": "(*Anchor).pollStore",
+      "cyclomatic": 28,
+      "cognitive": 35
+    },
+    {
+      "file": "core/selfanchor/tools.go",
+      "package": "selfanchor",
+      "function": "(*Anchor).pepExecute",
+      "cyclomatic": 35,
+      "cognitive": 55
+    },
+    {
+      "file": "core/selfanchor/tools.go",
+      "package": "selfanchor",
+      "function": "(*Anchor).toolLogTail",
+      "cyclomatic": 27,
+      "cognitive": 29
+    },
+    {
+      "file": "core/selfanchor/tools.go",
+      "package": "selfanchor",
+      "function": "(*Anchor).validateApproval",
+      "cyclomatic": 16,
+      "cognitive": 16
+    },
+    {
+      "file": "core/situation/ingest.go",
+      "package": "situation",
+      "function": "(*Service).applyEventTx",
+      "cyclomatic": 32,
+      "cognitive": 32
+    },
+    {
+      "file": "core/situation/ingest.go",
+      "package": "situation",
+      "function": "(*Service).Correct",
+      "cyclomatic": 40,
+      "cognitive": 64
+    },
+    {
+      "file": "core/situation/ingest.go",
+      "package": "situation",
+      "function": "(*Service).MarkStale",
+      "cyclomatic": 13,
+      "cognitive": 32
+    },
+    {
+      "file": "core/situation/ingest.go",
+      "package": "situation",
+      "function": "(*Service).Reconcile",
+      "cyclomatic": 107,
+      "cognitive": 279
+    },
+    {
+      "file": "core/situation/ingest.go",
+      "package": "situation",
+      "function": "(*Service).upsertCapabilityFromEventTx",
+      "cyclomatic": 22,
+      "cognitive": 32
+    },
+    {
+      "file": "core/situation/ingest.go",
+      "package": "situation",
+      "function": "sanitizeCorrectionChanges",
+      "cyclomatic": 21,
+      "cognitive": 40
+    },
+    {
+      "file": "core/situation/ingest.go",
+      "package": "situation",
+      "function": "validateCorrectionChanges",
+      "cyclomatic": 21,
+      "cognitive": 30
+    },
+    {
+      "file": "core/situation/query.go",
+      "package": "situation",
+      "function": "(*Service).Query",
+      "cyclomatic": 148,
+      "cognitive": 311
+    },
+    {
+      "file": "core/situation/query.go",
+      "package": "situation",
+      "function": "applyCapabilityCorrection",
+      "cyclomatic": 19,
+      "cognitive": 24
+    },
+    {
+      "file": "core/situation/query.go",
+      "package": "situation",
+      "function": "visibleAnomalyCounterTx",
+      "cyclomatic": 14,
+      "cognitive": 22
+    },
+    {
+      "file": "core/store/postgres/postgres.go",
+      "package": "postgres",
+      "function": "(*Backend).AdvanceConsumerCursor",
+      "cyclomatic": 10,
+      "cognitive": 21
+    },
+    {
+      "file": "core/store/postgres/postgres.go",
+      "package": "postgres",
+      "function": "(*pgTx).flush",
+      "cyclomatic": 14,
+      "cognitive": 25
+    },
+    {
+      "file": "core/store/postgres/project.go",
+      "package": "postgres",
+      "function": "projectRow",
+      "cyclomatic": 87,
+      "cognitive": 135
+    },
+    {
+      "file": "core/store/store.go",
+      "package": "store",
+      "function": "(*Store).AppendEvent",
+      "cyclomatic": 18,
+      "cognitive": 37
+    },
+    {
+      "file": "demo/mcpserver/server.go",
+      "package": "mcpserver",
+      "function": "(*Server).callTool",
+      "cyclomatic": 22,
+      "cognitive": 39
+    },
+    {
+      "file": "eval/main.go",
+      "package": "main",
+      "function": "run",
+      "cyclomatic": 34,
+      "cognitive": 59
+    },
+    {
+      "file": "northbound/adapters/a2a/a2a.go",
+      "package": "a2a",
+      "function": "(*Adapter).handleStreaming",
+      "cyclomatic": 19,
+      "cognitive": 29
+    },
+    {
+      "file": "northbound/adapters/a2a/a2a.go",
+      "package": "a2a",
+      "function": "(*sendParams).hint",
+      "cyclomatic": 13,
+      "cognitive": 24
+    },
+    {
+      "file": "northbound/adapters/cli/cli.go",
+      "package": "cli",
+      "function": "RunApproverOnce",
+      "cyclomatic": 15,
+      "cognitive": 23
+    },
+    {
+      "file": "northbound/adapters/cli/cli.go",
+      "package": "cli",
+      "function": "RunIntent",
+      "cyclomatic": 33,
+      "cognitive": 73
+    },
+    {
+      "file": "northbound/adapters/console/console.go",
+      "package": "console",
+      "function": "Handler",
+      "cyclomatic": 15,
+      "cognitive": 24
+    },
+    {
+      "file": "northbound/adapters/im/im.go",
+      "package": "im",
+      "function": "(*Bridge).listen",
+      "cyclomatic": 23,
+      "cognitive": 59
+    },
+    {
+      "file": "northbound/adapters/im/im.go",
+      "package": "im",
+      "function": "(*Bridge).ServeHTTP",
+      "cyclomatic": 17,
+      "cognitive": 23
+    },
+    {
+      "file": "northbound/bridge_admin.go",
+      "package": "northbound",
+      "function": "(*Server).handleBridgeAdminREST",
+      "cyclomatic": 86,
+      "cognitive": 94
+    },
+    {
+      "file": "northbound/client.go",
+      "package": "northbound",
+      "function": "(*Client).readLoop",
+      "cyclomatic": 11,
+      "cognitive": 22
+    },
+    {
+      "file": "northbound/client.go",
+      "package": "northbound",
+      "function": "Dial",
+      "cyclomatic": 18,
+      "cognitive": 19
+    },
+    {
+      "file": "northbound/server.go",
+      "package": "northbound",
+      "function": "(*Server).dispatchEvent",
+      "cyclomatic": 33,
+      "cognitive": 86
+    },
+    {
+      "file": "northbound/server.go",
+      "package": "northbound",
+      "function": "(*Server).handleInbound",
+      "cyclomatic": 38,
+      "cognitive": 60
+    },
+    {
+      "file": "northbound/server.go",
+      "package": "northbound",
+      "function": "(*Server).handleUpload",
+      "cyclomatic": 38,
+      "cognitive": 76
+    },
+    {
+      "file": "northbound/server.go",
+      "package": "northbound",
+      "function": "(*Server).serveHTTP",
+      "cyclomatic": 123,
+      "cognitive": 121
+    },
+    {
+      "file": "northbound/ws.go",
+      "package": "northbound",
+      "function": "(*WSConn).readFrame",
+      "cyclomatic": 19,
+      "cognitive": 23
+    },
+    {
+      "file": "northbound/ws.go",
+      "package": "northbound",
+      "function": "DialWS",
+      "cyclomatic": 20,
+      "cognitive": 31
+    },
+    {
+      "file": "osops/mcpserver/server.go",
+      "package": "mcpserver",
+      "function": "(*Server).queryJournal",
+      "cyclomatic": 18,
+      "cognitive": 19
+    },
+    {
+      "file": "osops/mcpserver/server.go",
+      "package": "mcpserver",
+      "function": "(*Server).restartUnit",
+      "cyclomatic": 18,
+      "cognitive": 30
+    },
+    {
+      "file": "scripts/anspire-check/main.go",
+      "package": "main",
+      "function": "run",
+      "cyclomatic": 29,
+      "cognitive": 33
+    },
+    {
+      "file": "scripts/cert-rotate/main.go",
+      "package": "main",
+      "function": "main",
+      "cyclomatic": 17,
+      "cognitive": 26
+    },
+    {
+      "file": "scripts/generate/main.go",
+      "package": "main",
+      "function": "locateTool",
+      "cyclomatic": 12,
+      "cognitive": 21
+    },
+    {
+      "file": "scripts/generate/main.go",
+      "package": "main",
+      "function": "run",
+      "cyclomatic": 30,
+      "cognitive": 39
+    },
+    {
+      "file": "scripts/restart-e2e/runner/main.go",
+      "package": "main",
+      "function": "(*harness).prepare",
+      "cyclomatic": 16,
+      "cognitive": 15
+    },
+    {
+      "file": "scripts/restart-e2e/runner/scenarios.go",
+      "package": "main",
+      "function": "(*harness).scenarioBothKill",
+      "cyclomatic": 33,
+      "cognitive": 32
+    },
+    {
+      "file": "scripts/restart-e2e/runner/scenarios.go",
+      "package": "main",
+      "function": "(*harness).scenarioCoreKill",
+      "cyclomatic": 27,
+      "cognitive": 26
+    },
+    {
+      "file": "scripts/restart-e2e/runner/scenarios.go",
+      "package": "main",
+      "function": "(*harness).scenarioTouchpointKill",
+      "cyclomatic": 25,
+      "cognitive": 24
+    },
+    {
+      "file": "scripts/restart-e2e/runner/scenarios.go",
+      "package": "main",
+      "function": "(*harness).waitEventsSettled",
+      "cyclomatic": 18,
+      "cognitive": 12
+    },
+    {
+      "file": "scripts/run-demo/runner/main.go",
+      "package": "main",
+      "function": "(*demo).northboundTrace",
+      "cyclomatic": 30,
+      "cognitive": 38
+    },
+    {
+      "file": "scripts/run-demo/runner/main.go",
+      "package": "main",
+      "function": "(*demo).scenario",
+      "cyclomatic": 132,
+      "cognitive": 150
+    },
+    {
+      "file": "scripts/run-demo/runner/main.go",
+      "package": "main",
+      "function": "(*demo).startAll",
+      "cyclomatic": 21,
+      "cognitive": 25
+    },
+    {
+      "file": "scripts/temporal-prod/main.go",
+      "package": "main",
+      "function": "run",
+      "cyclomatic": 27,
+      "cognitive": 31
+    },
+    {
+      "file": "shared/identity/exchange.go",
+      "package": "identity",
+      "function": "(*IdPExchanger).Exchange",
+      "cyclomatic": 38,
+      "cognitive": 43
+    },
+    {
+      "file": "shared/identity/exchange.go",
+      "package": "identity",
+      "function": "(*LocalExchanger).Exchange",
+      "cyclomatic": 29,
+      "cognitive": 35
+    },
+    {
+      "file": "shared/identity/identity.go",
+      "package": "identity",
+      "function": "(*schemeWorkloadIdentity).MapCertificate",
+      "cyclomatic": 17,
+      "cognitive": 19
+    },
+    {
+      "file": "shared/identity/jwt.go",
+      "package": "identity",
+      "function": "(*Verifier).Verify",
+      "cyclomatic": 32,
+      "cognitive": 38
+    },
+    {
+      "file": "shared/identity/jwt.go",
+      "package": "identity",
+      "function": "(Claims).MarshalJSON",
+      "cyclomatic": 22,
+      "cognitive": 27
+    },
+    {
+      "file": "shared/identity/pki.go",
+      "package": "identity",
+      "function": "(*LocalCA).Issue",
+      "cyclomatic": 21,
+      "cognitive": 20
+    },
+    {
+      "file": "shared/obs/recorder.go",
+      "package": "obs",
+      "function": "(*Recorder).buildOTLPPayloads",
+      "cyclomatic": 45,
+      "cognitive": 80
+    },
+    {
+      "file": "shared/obs/recorder.go",
+      "package": "obs",
+      "function": "(*Recorder).Log",
+      "cyclomatic": 16,
+      "cognitive": 15
+    },
+    {
+      "file": "shared/obs/recorder.go",
+      "package": "obs",
+      "function": "(*Recorder).overviewLocked",
+      "cyclomatic": 22,
+      "cognitive": 25
+    },
+    {
+      "file": "tools/checkimports/check/check.go",
+      "package": "check",
+      "function": "Evaluate",
+      "cyclomatic": 31,
+      "cognitive": 47
+    },
+    {
+      "file": "tools/checkimports/check/check.go",
+      "package": "check",
+      "function": "ScanCoreIdentifiers",
+      "cyclomatic": 26,
+      "cognitive": 60
+    },
+    {
+      "file": "tools/commentlint/lint/config.go",
+      "package": "lint",
+      "function": "scanIniLike",
+      "cyclomatic": 39,
+      "cognitive": 67
+    },
+    {
+      "file": "tools/commentlint/lint/config.go",
+      "package": "lint",
+      "function": "scanJSON",
+      "cyclomatic": 19,
+      "cognitive": 40
+    },
+    {
+      "file": "tools/commentlint/lint/lint.go",
+      "package": "lint",
+      "function": "ScanSource",
+      "cyclomatic": 19,
+      "cognitive": 1
+    },
+    {
+      "file": "tools/commentlint/lint/other.go",
+      "package": "lint",
+      "function": "scanRust",
+      "cyclomatic": 44,
+      "cognitive": 92
+    },
+    {
+      "file": "tools/commentlint/lint/other.go",
+      "package": "lint",
+      "function": "scanSQL",
+      "cyclomatic": 33,
+      "cognitive": 61
+    },
+    {
+      "file": "tools/commentlint/lint/proto.go",
+      "package": "lint",
+      "function": "scanProtoLex",
+      "cyclomatic": 20,
+      "cognitive": 38
+    },
+    {
+      "file": "tools/commentlint/lint/script.go",
+      "package": "lint",
+      "function": "scanBatch",
+      "cyclomatic": 17,
+      "cognitive": 24
+    },
+    {
+      "file": "tools/commentlint/lint/script.go",
+      "package": "lint",
+      "function": "scanPowerShell",
+      "cyclomatic": 25,
+      "cognitive": 35
+    },
+    {
+      "file": "tools/commentlint/lint/script.go",
+      "package": "lint",
+      "function": "scanPython",
+      "cyclomatic": 40,
+      "cognitive": 64
+    },
+    {
+      "file": "tools/commentlint/lint/script.go",
+      "package": "lint",
+      "function": "scanShell",
+      "cyclomatic": 64,
+      "cognitive": 160
+    },
+    {
+      "file": "tools/commentlint/lint/selftest.go",
+      "package": "lint",
+      "function": "checkFixtureDir",
+      "cyclomatic": 16,
+      "cognitive": 26
+    },
+    {
+      "file": "tools/commentlint/lint/types.go",
+      "package": "lint",
+      "function": "detectLang",
+      "cyclomatic": 29,
+      "cognitive": 20
+    },
+    {
+      "file": "tools/commentlint/lint/types.go",
+      "package": "lint",
+      "function": "Discover",
+      "cyclomatic": 20,
+      "cognitive": 45
+    },
+    {
+      "file": "tools/commentlint/lint/web.go",
+      "package": "lint",
+      "function": "scanCSSHits",
+      "cyclomatic": 32,
+      "cognitive": 63
+    },
+    {
+      "file": "tools/commentlint/lint/web.go",
+      "package": "lint",
+      "function": "scanHTML",
+      "cyclomatic": 36,
+      "cognitive": 113
+    },
+    {
+      "file": "tools/commentlint/lint/web.go",
+      "package": "lint",
+      "function": "scanJSHits",
+      "cyclomatic": 57,
+      "cognitive": 111
+    },
+    {
+      "file": "tools/commentlint/main.go",
+      "package": "main",
+      "function": "discoverArg",
+      "cyclomatic": 20,
+      "cognitive": 37
+    },
+    {
+      "file": "tools/commentstrip/strip/strip.go",
+      "package": "strip",
+      "function": "StripGo",
+      "cyclomatic": 14,
+      "cognitive": 22
+    },
+    {
+      "file": "touchpoint/channel.go",
+      "package": "touchpoint",
+      "function": "(*Touchpoint).executeCommand",
+      "cyclomatic": 16,
+      "cognitive": 22
+    },
+    {
+      "file": "touchpoint/channel.go",
+      "package": "touchpoint",
+      "function": "(*Touchpoint).nextSendable",
+      "cyclomatic": 19,
+      "cognitive": 25
+    },
+    {
+      "file": "touchpoint/channel.go",
+      "package": "touchpoint",
+      "function": "(*Touchpoint).recvLoop",
+      "cyclomatic": 27,
+      "cognitive": 33
+    },
+    {
+      "file": "touchpoint/channel.go",
+      "package": "touchpoint",
+      "function": "(*Touchpoint).session",
+      "cyclomatic": 41,
+      "cognitive": 39
+    },
+    {
+      "file": "touchpoint/config.go",
+      "package": "touchpoint",
+      "function": "(*Config).ApplyDefaults",
+      "cyclomatic": 46,
+      "cognitive": 51
+    },
+    {
+      "file": "touchpoint/config.go",
+      "package": "touchpoint",
+      "function": "(*Config).Validate",
+      "cyclomatic": 40,
+      "cognitive": 42
+    },
+    {
+      "file": "touchpoint/os_perceiver.go",
+      "package": "touchpoint",
+      "function": "(*Touchpoint).pollJournalUnitSource",
+      "cyclomatic": 30,
+      "cognitive": 39
+    },
+    {
+      "file": "touchpoint/os_perceiver.go",
+      "package": "touchpoint",
+      "function": "(*Touchpoint).pollSystemdFailedSource",
+      "cyclomatic": 22,
+      "cognitive": 35
+    },
+    {
+      "file": "touchpoint/pep.go",
+      "package": "touchpoint",
+      "function": "(*Touchpoint).pepExecute",
+      "cyclomatic": 43,
+      "cognitive": 80
+    },
+    {
+      "file": "touchpoint/perceiver.go",
+      "package": "touchpoint",
+      "function": "(*Touchpoint).pollAlertSource",
+      "cyclomatic": 20,
+      "cognitive": 32
+    },
+    {
+      "file": "touchpoint/policy.go",
+      "package": "touchpoint",
+      "function": "(*Touchpoint).admitLocally",
+      "cyclomatic": 25,
+      "cognitive": 42
+    },
+    {
+      "file": "touchpoint/sandbox.go",
+      "package": "touchpoint",
+      "function": "(*Sandbox).Run",
+      "cyclomatic": 18,
+      "cognitive": 17
+    },
+    {
+      "file": "touchpoint/skills.go",
+      "package": "touchpoint",
+      "function": "(*SkillManager).LoadFromSource",
+      "cyclomatic": 31,
+      "cognitive": 68
+    },
+    {
+      "file": "touchpoint/skills.go",
+      "package": "touchpoint",
+      "function": "(*SkillManager).PruneHistory",
+      "cyclomatic": 17,
+      "cognitive": 31
+    },
+    {
+      "file": "touchpoint/skills.go",
+      "package": "touchpoint",
+      "function": "loadPackage",
+      "cyclomatic": 34,
+      "cognitive": 61
+    },
+    {
+      "file": "touchpoint/store.go",
+      "package": "touchpoint",
+      "function": "(*Store).AppendEvent",
+      "cyclomatic": 34,
+      "cognitive": 88
+    },
+    {
+      "file": "touchpoint/store.go",
+      "package": "touchpoint",
+      "function": "(*Store).Cleanup",
+      "cyclomatic": 41,
+      "cognitive": 116
+    },
+    {
+      "file": "touchpoint/touchpoint.go",
+      "package": "touchpoint",
+      "function": "(*Touchpoint).BuildManifest",
+      "cyclomatic": 17,
+      "cognitive": 28
+    },
+    {
+      "file": "touchpoint/touchpoint.go",
+      "package": "touchpoint",
+      "function": "(*Touchpoint).skillSourceFingerprint",
+      "cyclomatic": 11,
+      "cognitive": 22
+    },
+    {
+      "file": "touchpoint/touchpoint.go",
+      "package": "touchpoint",
+      "function": "diffManifests",
+      "cyclomatic": 20,
+      "cognitive": 28
+    }
+  ]
+}

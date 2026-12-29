@@ -41,6 +41,7 @@ func run() int {
 		{name: "commentlint selftest", args: []string{"go", "run", "./tools/commentlint", "--selftest"}},
 		{name: "commentlint", args: []string{"go", "run", "./tools/commentlint"}},
 		{name: "commentlint build tree", args: []string{"go", "run", "./tools/commentlint", "--include-build"}},
+		{name: "complexity", args: []string{"go", "run", "./tools/complexitycheck"}},
 		{name: "eval", args: []string{"go", "run", "./eval"}},
 	}
 	if *withRace {

@@ -1,6 +1,6 @@
 # 天枢 · Dubhe 开发规范
 
-> 状态：v1.0 · 2026-12-26 · 配套 `docs/design/system-design.md`（系统设计，简写 SD）与 `docs/design/roadmap.md`（路线图，简写 RM）
+> 状态：v1.2 · 2026-12-29 · 配套 `docs/design/system-design.md`（系统设计，简写 SD）、`docs/design/roadmap.md`（路线图，简写 RM）与 `docs/design/code-organization-review.md`（代码组织审计，简写 CR）
 > 适用对象：所有参与天枢 · Dubhe 开发的 Agent 与工程师
 > 硬约束：**代码文件禁止任何形式的注释**（§2）。规范先行、清理在后：RM MS-00 落地规范与检查工具，MS-01 清理 v0.1 存量注释。
 
@@ -8,7 +8,7 @@
 
 | 项 | 规则 |
 | --- | --- |
-| 章节稳定性 | 章号 `§1–§10` 与规则 ID（`NC-xx`、`NAME-xx`、`ERRH-xx`、`LOG-xx`、`TEST-xx`、`CHG-xx`、`REV-xx`、`DOC-xx`、`CHK-xx`）一经发布不改号；新增追加新 ID；废弃保留并标 `已废止` |
+| 章节稳定性 | 章号 `§1–§10` 与规则 ID（`NC-xx`、`NAME-xx`、`ERRH-xx`、`LOG-xx`、`TEST-xx`、`CHG-xx`、`REV-xx`、`DOC-xx`、`CHK-xx`、`ORG-xx`）一经发布不改号；新增追加新 ID；废弃保留并标 `已废止` |
 | 引用方式 | 开发任务按 `DS §2 / NC-01` 形式引用本规范；设计按 `SD §x / CTR-x / MOD-x` 引用系统设计 |
 | 与代码冲突 | 本规范优先于代码现状；已有代码不符合规范时按 `SD §9.3 LEGACY-01` 与 RM 计划整改，不在功能改动中顺手夹带大范围格式变动 |
 | 可执行性 | 每条规则必须可被人工评审或 `commentlint` / CI 自动检查验证（§10） |
@@ -19,7 +19,7 @@
 | --- | --- |
 | SCOPE-01 | 本规范约束版本库内所有**代码文件**（§2.1 清单）与所有开发活动（目录、命名、错误、日志、测试、契约、提交、评审、文档） |
 | SCOPE-02 | 文档文件（`docs/**/*.md`、`docs/**/*.html`、`README.md`、`proto/touchpoint/v1/PROTOCOL.md`）不是代码文件，说明文字与图示不受注释禁令约束；`PROTOCOL.md` 随协议实现同步 |
-| SCOPE-03 | 构建设定：Go 1.24+、单 module `agentos`、`gofmt` + `go vet` + `go test -race` 为最低门禁；本地统一门禁入口为 `go run ./scripts/check`（步骤：generate → gofmt → vet → test → checkimports → commentlint --selftest → commentlint → commentlint --include-build → 可选 race → run-demo；开关仅 `-race`、`-skip-demo`），**不另建 Makefile**；CI 由 `.github/workflows/ci.yml` 执行；新增依赖必须写入 `go.mod` 并经评审，不得引入第二门核心语言（Rust 仅限嵌入式/边缘触点） |
+| SCOPE-03 | 构建设定：Go 1.24+、单 module `agentos`、`gofmt` + `go vet` + `go test -race` 为最低门禁；本地统一门禁入口为 `go run ./scripts/check`（步骤：generate → gofmt → vet → test → checkimports → commentlint --selftest → commentlint → commentlint --include-build → complexity → eval → 可选 race → run-demo；开关仅 `-race`、`-skip-demo`），**不另建 Makefile**；CI 由 `.github/workflows/ci.yml` 执行；新增依赖必须写入 `go.mod` 并经评审，不得引入第二门核心语言（Rust 仅限嵌入式/边缘触点） |
 | SCOPE-04 | 所有实现必须对应 `SD §5` 的模块 ID（`MOD-xx`）与 `SD §8` 的契约 ID；新模块先登记 `MOD-xx` 再写代码 |
 | SCOPE-05 | 不得改动 `docs/architecture-v3.md` 及其 4 个既有伴生文件（`architecture*.html/md`）；基线变更以 `SD §10 决定记录` 与 `SD §9 偏差与待定` 记录 |
 | SCOPE-06 | 密钥、令牌、私钥、真实凭证严禁进入代码、配置、测试或日志；本地开发密钥仅允许落在 `var/`（已忽略）或环境变量 |
@@ -194,7 +194,7 @@
 | CHK-08 | Shell：词法扫描（识别单/双引号、`\` 转义、heredoc、`$()`）后，仅在 token 起始位置的 `#`（非首行 shebang）判违规；PowerShell 检查 `#` 与 `<# #>`、Batch 检查 `REM`/`::`（行首/词法）、Python 检 `COMMENT` token 与模块/类/函数首条字符串文档注释。**允许纯 Go 离线词法/轻量语法实现**（当前 MS-00 实现即纯 Go 词法/轻量解析），**不要求运行环境提供 PowerShell/Python**；如环境可用可选用官方 AST 解析做交叉校验，但门禁不得依赖外部运行时 |
 | CHK-09 | 生成代码流水线：`go run ./scripts/generate` 调 `.tools/protoc/bin/` 下固定版本的 protoc 37.1 + protoc-gen-go v1.36.5 + protoc-gen-go-grpc 1.5.1（版本与 SHA256 见 `.tools/protoc/toolchain.json`），生成到 `var/gen`（`scope.json` 的 `generated_paths`）→ `commentstrip`（语法感知：Go 用 `go/scanner` 删除 COMMENT token 并 `gofmt`）→ 生成树注释行必须为 0；用 `go run ./tools/commentlint --include-build` 验证生成树 0 注释；生成物不入库；生成后执行 `go build ./var/gen/...` 验证可编译，并写入 `var/gen/toolchain.json` 记录实际使用的三工具版本与 SHA256 |
 | CHK-10 | `commentlint` 范围由 `tools/commentlint/scope.json` 管理：`constrained_extensions`（含 `.yml`，故 `.github/workflows/*.yml` 属受约束代码文件）、`constrained_names`（`Makefile`/`Dockerfile`）、`exempt_paths`（含 `var`，默认豁免）、`exempt_dir_names`（`testdata`）、`generated_paths`（`var/gen`）。默认扫描豁免 `var/`；`--include-build` 纳入 `generated_paths`（`var/gen`）检查；豁免/生成目录变更需评审；工具代码自身也必须无注释并遵循本规范 |
-| CHK-11 | 本地/CI 门禁：本地唯一入口为 `go run ./scripts/check`（默认步骤：generate → gofmt → go vet → go test → checkimports → commentlint --selftest → commentlint → commentlint --include-build → run-demo；`-race` 追加 `go test -race ./...`；`-skip-demo` 跳过 run-demo；仅此两个开关），**不另建 Makefile**；CI 由 `.github/workflows/ci.yml` 执行（`scripts/generate` → gofmt → vet → test → race → commentlint selftest → commentlint → commentlint --include-build → checkimports → run-demo）。本地与 CI 均须全部通过：`commentlint` 退出 0、`go run ./tools/checkimports` 通过、`scripts/generate` 生成树 0 注释、`go run ./scripts/run-demo` 输出 `DEMO PASS`。MS-01 清理完成前，`scripts/check` 会在 `commentlint` 步骤按 1258 处存量基线退出 1（预期）。各里程碑的验收标准额外要求：**新增或改动的代码文件不含任何形式的注释** |
+| CHK-11 | 本地/CI 门禁：本地唯一入口为 `go run ./scripts/check`（默认步骤：generate → gofmt → go vet → go test → checkimports → commentlint --selftest → commentlint → commentlint --include-build → complexity → eval → run-demo；`-race` 追加 `go test -race ./...`；`-skip-demo` 跳过 run-demo；仅此两个开关），**不另建 Makefile**；CI 由 `.github/workflows/ci.yml` 执行（`scripts/generate` → gofmt → vet → test → race → commentlint selftest → commentlint → commentlint --include-build → checkimports → run-demo）。本地与 CI 均须全部通过：`commentlint` 退出 0、`go run ./tools/checkimports` 通过、`go run ./tools/complexitycheck` 通过（CHK-17）、`scripts/generate` 生成树 0 注释、`go run ./scripts/run-demo` 输出 `DEMO PASS`。复杂度门禁已纳入本地 `scripts/check`；CI 接入时须先执行 `go run ./scripts/fetch-complexity`（或缓存 `.tools/complexity`）再运行 `go run ./tools/complexitycheck`（`.tools/` 不入库）。MS-01 清理完成前，`scripts/check` 会在 `commentlint` 步骤按 1258 处存量基线退出 1（预期）。各里程碑的验收标准额外要求：**新增或改动的代码文件不含任何形式的注释** |
 | CHK-12 | 防误判自测：`commentlint` 自带 fixture（`tools/commentlint/testdata/`，豁免区）：含 `"https://example.com//path"`、`raw string` 中的 `/*`、YAML 块标量里的 `#`、shell 引号内 `#`、proto 字符串内 `//`、无注释正例与各类注释反例；`go test ./tools/...` 与 `commentlint --selftest` 断言正例 0 违规、反例全部命中。误判率必须为 0 才允许作为门禁 |
 | CHK-16 | 工具链固定版本与校验：`protoc` 37.1、`protoc-gen-go` v1.36.5、`protoc-gen-go-grpc` 1.5.1 三个可执行文件固定进项目 `.tools/protoc/bin/`，版本与 SHA256 记在 `.tools/protoc/toolchain.json`（protoc 实测 SHA256 `cbc01dc80d1e9435b2f1e9e4faafa89c1b001807b46eae5f3ebe0e876f7ef344`，其余两工具实测值见 NC-06）；`scripts/generate` 默认优先使用 `.tools/protoc/bin/` 下的工具（环境变量覆盖时仍按 `.tools/protoc/toolchain.json` 校验版本与 SHA256，`.tools` 缺失才回退 GOPATH → PATH）并输出实际来源；`scripts/check` / CI 的 `generate` 步骤须成功且生成树注释行 0 |
 
@@ -205,4 +205,76 @@
 | CHK-13 | 依赖方向 | `tools/checkimports`：用 `go list -deps -json` 断言 `SD §5.2` 禁行（`core` 不依赖 `touchpoint/demo`；`inference` 不依赖 `store`；`touchpoint` 不依赖 `core`；`core` 不扫出业务标识 `alerting`/`alert-triage`/`demo` 等） |
 | CHK-14 | 契约/ID 完整性 | `tools/checkids`（可选，MS-01 起）：扫描 `docs/design/*.md` 的 ID 定义与引用，确认引用存在、无重复定义、错误码字面码唯一；`SD §8.9` 与代码错误码表一致 |
 | CHK-15 | 版本与密钥扫描 | CI 禁止提交私钥/`*.key`/`var/`/`bin/`/`*.pb.go`；大文件与二进制检查；`go mod tidy` 后 `go.mod/go.sum` 变化需评审 |
+| CHK-17 | 复杂度门禁 | `go run ./tools/complexitycheck`（`scripts/check` 的 `complexity` 步骤）：读取 `tools/complexitycheck/toolchain.json`（gocyclo v0.6.0 / gocognit v1.3.0 源包 URL + SHA256）与 `.tools/complexity/toolchain.json`（二进制路径 + SHA256，由 `go run ./scripts/fetch-complexity` 校验源包 SHA256 后构建生成，`.tools/` 不入库），离线运行 `.tools/complexity/bin/` 下固定版本二进制扫描非测试手写 `.go`（排除 `var/`、`bin/`、`testdata/`、`third_party/`、生成路径与 `*_test.go`），按 ORG-27 阈值（圈复杂度 ≤15、认知复杂度 ≤20）与 ORG-28 基线清单（`tools/complexitycheck/baseline.json`，只减不增）判定；输出违规 `file:line: package.function` 与指标；退出码 `0` 无违规 / `1` 超阈值或基线违规 / `2` 工具或配置错误；二进制已拉取后完全离线可重跑 |
+
+## 11. 代码组织（v1.1 新增）
+
+> 依据 Go 官方布局/命名惯例与 `docs/design/code-organization-review.md`（CR）。本章不改变 §2 注释禁令、§3 目录与命名、§6 测试的既有规则；与现有规则或代码冲突时以本章 + 既有规则中更严者为准，存量偏差按 CR §7 分批整改（ORG-26）。
+
+### 11.1 包与目录布局
+
+| 规则 ID | 规则 |
+| --- | --- |
+| ORG-01 | 可执行入口统一放 `cmd/<binary>/main.go`；`core/`、`touchpoint/`、`northbound/`、`shared/`、`demo/`、`osops/` 等库目录只放可导入包，**禁止在库目录内新增 `package main` 或嵌套 `cmd/`**；`scripts/` 仅放 `go run ./scripts/...` 的开发/门禁脚本，`tools/` 放仓库工具。存量偏差（`core/cmd/agentd`、`touchpoint/cmd/touchpointd`、`demo/cmd/demo-system`、`demo/cmd/mcp-server`、`eval/main.go`）按 CR 批 11 迁移，不在功能改动中顺手搬（REV-07） |
+| ORG-02 | `cmd/<binary>/main.go` 只做 flag、配置文件加载、装配库、信号/进程退出，不含业务逻辑与跨包复用类型；业务逻辑进 `core/app` 等库包。入口的进程辅助逻辑（如自重启 relay）随入口迁移，不留在库目录 |
+| ORG-03 | 包名=目录名、小写单词、短名（NAME-02）；新增/重命名顶层目录须先登记 `SD §5.1`（NAME-01）；`core/` 子包按领域划分，不得出现 `util`/`common`/`helper`/`base`/`misc` 包 |
+| ORG-04 | 依赖方向遵循 `SD §5.2` 与 `tools/checkimports`，并补齐以下边界：① `northbound/adapters/*` 与 `northbound` 只依赖 `core/hub` 与 `northbound` 契约/共享包，**不得直接依赖 `core/bridge`、`core/situation`、`core/governance` 等 core 内部包**；② `core` 子包除组合根 `core/app` 外不得依赖 `northbound/*`；③ 任何 `core` 支撑包不得被 `core/app` 反向依赖；④ `eval`、`scripts` 不得被产品包依赖。新增/放宽跨层依赖必须同步更新 `SD §5.2` 与 `tools/checkimports` 规则并经评审 |
+
+### 11.2 文件命名（按概念/功能域，禁止里程碑式命名）
+
+| 规则 ID | 规则 |
+| --- | --- |
+| ORG-05 | 文件名=所承载的核心概念或功能域，小写下划线分隔（NAME-03），一个文件一个主要概念；**禁止按里程碑、轮次、返工批次、工单、日期、版本命名**：`ms02.go`、`ms03.go`、`r07_config_test.go`、`approval_r05_test.go`、`*_round3_test.go`、`*_cut11_*`、`*_rework_*`、`*_v2_*` 等一律不得用于新文件或重命名后的文件。历史归属写 CR 映射表、提交信息或 SD，不写进文件名 |
+| ORG-06 | 禁止把第 N 轮/返工/补丁内容追加成 `roundN`/`rework`/`fixN` 文件或向既有文件追加“第 N 轮测试”；新增实现/测试必须进入对应概念文件，没有对应概念文件才新建（按概念命名）；禁止 `part1`/`part2`/`new`/`old` 副本文件 |
+| ORG-07 | 测试 helper/fixture 文件按所服务的域命名：`<domain>_harness_test.go`（如 `orchestration_harness_test.go`、`bridge_harness_test.go`、`memory_situation_harness_test.go`）；禁止新增 `helpers_test.go`、`misc_test.go` 类共用杂项文件；UI E2E 驱动 `.mjs` 同样按域命名（`console_ui_driver.mjs`、`bridge_ui_driver.mjs`） |
+
+### 11.3 类型与方法组织（同文件原则）
+
+| 规则 ID | 规则 |
+| --- | --- |
+| ORG-08 | **一个概念的类型（struct/interface/枚举常量）、构造函数、方法、该概念专用未导出 helper 放同一个文件**，文件以概念命名（如 `approval.go`、`estop.go`、`takeover.go`）。禁止按“类型定义 / 方法实现”分文件（`types.go`+`service.go`、`models.go`+`handlers.go`、`interface.go`+`impl.go`），禁止按语法角色分文件（`methods.go`、`structs.go`） |
+| ORG-09 | `types.go` 例外仅限包级对外共享契约类型/接口：必须是一个内聚契约族、不承载实现逻辑、≤400 行；跨 ≥3 个独立业务概念或混入内部状态/record 类型时必须按概念拆分并迁入对应概念文件（`core/hub/types.go`、`core/bridge/types.go` 属存量偏差，随 CR 批 6 拆）。窄接口定义放其主要实现/服务所在概念文件，跨概念共享的契约接口集中到 `backend.go` 或契约文件 |
+| ORG-10 | 大文件只能**按概念拆**：每个新文件是可命名的领域概念（例：`gateway.go` → `channel.go`/`credit.go`/`receipt.go`…）；禁止按行数机械对半切、禁止 `_partN`/`_impl`；原文件保留主概念（通常是核心 struct + 构造 + 生命周期），其余概念连同其类型、常量、专用 helper 一起搬走；纯移动阶段代码块逐字不动、不改逻辑与格式（ORG-25） |
+| ORG-11 | 规模阈值：单个手写 `.go` 文件 > 800 行触发拆分评审（评审须给出概念拆分方案或书面豁免并登记 CR）；> 1,200 行必须拆分后方可合并；单个函数 > 150 行应拆分（Temporal 工作流主编排函数可按阶段拆具名 helper，但必须保持工作流命令顺序逐字一致并通过重放兼容测试）；测试文件同限；生成代码不计入。阈值按文件实际行数计 |
+
+### 11.4 测试放置与命名
+
+| 规则 ID | 规则 |
+| --- | --- |
+| ORG-12 | 单元测试与同包组件测试放被测包同目录、同包：`<concept>_test.go`；白盒用 `package <pkg>`、黑盒用 `package <pkg>_test`。新增/修改包的行为必须有同包单测覆盖核心分支（与 TEST-01/08 一致）；**禁止把只测试单一包内部逻辑、不依赖外部设施的用例放进 `tests/`**。当前 20/28 个 `core` 子目录无同包测试（CR §2.3 C 表），补测按后续工作项推进 |
+| ORG-13 | 跨包 E2E/集成测试集中 `tests/`（`package tests`），文件名按功能域（`approval_batch_test.go`、`bridge_invite_test.go` 等；映射见 CR §3.2），禁止里程碑/轮次编号；依赖真实 Temporal、PostgreSQL、Redis、pg_dump/pg_restore、headless 浏览器、演示进程或多实例的用例只能放 `tests/`，外部依赖缺失时必须显式 `t.Skip`（不得静默通过、不得用假实现冒充真实设施） |
+| ORG-14 | `tests/` 只保留跨包链路与外部设施测试；仅涉及单包且无外部设施的用例按 CR §2.3 B 表候选迁回对应包（独立批次执行，搬迁前先迁夹具）；`tests/` 共享夹具按域拆为 `<domain>_harness_test.go`，公共 `harness_test.go` 仅保留跨域基础工具（随机端口、`waitUntil`、`startCore` 等）。UI 驱动 `.mjs` 与 Go 测试同域命名并存放在 `tests/` |
+| ORG-15 | 测试函数名遵守 NAME-08，新增测试禁止 `TestMSxx`/`TestRxx`/`TestRoundN` 式里程碑前缀；**既有测试函数名在搬迁/拆分批次中不改**（保持 roadmap/SD 验收证据引用可检索），仅在专门清理批次统一。测试文件同样受 800/1,200 行阈值与一文件一概念约束，禁止按轮次追加文件 |
+
+### 11.5 前端组件模型与模块化（Preact + htm 本地内置、禁外部 CDN/npm、零构建、CSP 不放宽）
+
+| 规则 ID | 规则 |
+| --- | --- |
+| ORG-16 | 控制台前端技术栈为 **Preact + htm**（用户 2026-12-29 拍板）：两个库以**固定版本的本地 ES module 文件**内置在 `web/console/vendor/`（`preact.module.js`、`hooks.module.js`、`htm.module.js`），版本、来源 URL、SHA256、许可证写入 `web/console/vendor/manifest.json`（严格 JSON、无注释）；升级/替换须评审并更新清单。**禁止外部 CDN/运行时外链、禁止 `node_modules`、npm/yarn/pnpm、打包器、转译器、JSX/TypeScript 语法**；浏览器直接加载仓库内文件 |
+| ORG-17 | 应用代码使用原生 ES modules，模块间仅用相对路径静态 `import`；`web/console/app.js` 只作入口（加载 vendor、挂载根组件 `<App/>`，≤120 行）；其余按功能域分模块：`lib/`（纯格式化/小工具）、`api/`（HTTP、WS/连接/会话）、`state/`（store、选择器、刷新调度、权限）、`views/`（`map/` 拓扑、`todo/`、`timeline/`、`touchpoint/`、`modules/`、`manage/`、`bridge/`）、`components/`（Badges、Primitives、Modal 等共享组件）、`actions/`（异步动作）。单模块 ≤500 行（约 30 KB），>800 行必须拆分 |
+| ORG-18 | 声明式组件与单向数据流：UI 由组件树（props/hooks）从单一 state store 派生渲染；状态变更走 `action → store 提交/失效 → 重渲染`，**禁止手写 `refreshAll()` 合并早退与逐 DOM 节点同步**。异步拉取由调度器按请求代次合并、过期响应丢弃、一次提交；列表派生与“下一条/焦点”由选择器 + 渲染后 effect 得出，不靠竞态时序。禁止 `innerHTML`/`insertAdjacentHTML`/`document.write`/`eval`/`new Function`，禁止用固定 `sleep`/超时做渲染同步 |
+| ORG-19 | **CSP 原样保持**：`northbound/adapters/console/console.go` 的 `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' ws: wss:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'` 不得添加 `unsafe-inline`、`unsafe-eval`、通配符或外部源；禁止内联 `<script>`/`<style>`/`style=` 属性/`on*` 事件属性与内联 import map；htm 仅用运行时模板解析（已核对 htm 3.1.1 发布包无 `eval`/`new Function`），不得引入需要 `unsafe-eval` 的模板预编译方案。新增静态资源必须同步更新 `console.go` 白名单（目录 + 扩展名 allowlist，禁止路径穿越、隐藏文件、未登记扩展与符号链接逃逸），并补测试（可服务、CSP 头、404/穿越拒绝） |
+| ORG-20 | 数据真实性：生产控制台只从真实北向端点（`/hub/v1/*` REST + WSS）取数，禁止内置假数据/演示数据或接口失败回退样例；空态/错误态显式渲染。设计期静态原型只存 `docs/design/prototype/`，不得被部署或作为生产数据源。E2E 依赖的 DOM 契约（`id`、`data-action`、`data-route`、关键 class 与文本）视为测试契约，改动须同批更新 `tests/` 驱动并跑 UI E2E（`TestMS07ConsoleUIEndToEnd`、`TestR20ConsoleUIBridgeEndToEnd`） |
+| ORG-21 | 样式与资源：`web/console/styles.css` 按层拆分（tokens/基础、shell、组件、各层视图）时单 CSS ≤800 行、通过 `<link>` 或顶层样式入口引入（不引入预处理器/构建）；资源不得引用外网 URL；图片用同源或内联 SVG（CSP `img-src 'self' data:`） |
+| ORG-22 | 前端迁移纪律：vanilla 单文件 → Preact 组件树按 CR §6.4 的 F0–F7 子批迁移；每子批保持可运行、`go run ./scripts/check` 与 UI E2E 通过、可独立回滚；迁移期间新旧代码不得同时写同一 DOM 区域；每子批结束删除被替换的旧渲染路径（F7 清除 `renderApp`/`refreshAll`/`handleAction` 遗留） |
+
+### 11.6 卫生、工具链与整改
+
+| 规则 ID | 规则 |
+| --- | --- |
+| ORG-23 | `var/` 仅用于被 `.gitignore` 忽略的运行产物与临时数据；**禁止把需要版本管理的源码、脚本、文档生成器放入 `var/`**；测试/演示进程必须清理自己创建的临时目录（优先 `t.TempDir()`/`os.MkdirTemp` + defer 清理），不得在 `var/` 堆积 `demo-run-*`；`go list ./...` 不得扫描到 `var/` 下的非生成 Go 包（发现即清理或移出模块；`var/gen` 为约定生成树，NC-06） |
+| ORG-24 | 文档 HTML 生成器必须随仓可复现（放 `tools/` 或 `scripts/`，无外网依赖），`docs/design/*.md` 与 `.html` 同源生成；禁止依赖未入库的本机临时脚本（当前 `var/design-gen/` 属存量偏差，CR 批 11 入库）；HTML 自包含、无外网资源（DOC-06） |
+| ORG-25 | 搬迁/拆分纪律：纯移动、纯重命名、纯拆分提交不得夹带逻辑、格式化或行为变更（REV-02）；拆文件代码块逐字不变；提交信息写 `<type>(<scope>): ...` 并记录 `old → new` 映射或引用 CR 映射表；平台/架构差异只用文件名后缀（`_windows.go`/`_linux.go`/`_amd64.go`，NC-07/NAME-03）；测试文件用 `_test.go` |
+| ORG-26 | 存量偏差与新规则执行：CR §0.1 的偏差（入口分散、tests/ 里程碑命名与集中、27 个超大 `.go`、多概念 `types.go`、`northbound` 跨层依赖、`var/` 污染、前端单文件）按 CR §7 分批整改；新增/改动代码不得扩大偏差；评审清单增加：文件位置/命名/大小/类型与方法同文件/测试放置/前端组件模型与 CSP 检查（与 REV-04 并行，不替代 REV-04） |
+| ORG-27 | 复杂度量化指标：文件大小阈值见 ORG-11（单文件 >800 行评审、>1,200 行必拆）；复杂度指标为每个非测试手写 `.go` 函数 **圈复杂度（gocyclo）≤ 15、认知复杂度（gocognit）≤ 20**（按函数声明计，方法与函数一体；函数内闭包按工具口径计入声明函数）。口径与豁免：① 测试文件 `*_test.go` 不纳入复杂度强制门禁——测试天然分支多（2026-12-29 实测测试函数 P90：圈复杂度 34 / 认知复杂度 32），强制限制会逼出人为拆分，测试仍受注释禁令与 800/1,200 行文件阈值约束，由评审把关；② 生成代码（`tools/commentlint/scope.json` 的 `generated_paths`，如 `var/gen`）、`testdata/`、`var/`、`bin/`、`.tools/`、`third_party/` 豁免；③ 新增/改动函数不得超阈值，存量超标只能登记基线并按 CR §7 重构批次逐步下降 |
+| ORG-28 | 基线豁免清单（只减不增）：存量超标函数登记在 `tools/complexitycheck/baseline.json`（每条 `file/package/function/cyclomatic/cognitive` 为基线时上界）；门禁对清单内且未超过上界的函数放行；清单外新增超标、清单内指标恶化、以及已降到阈值内或已消失的失效条目一律 FAIL（失效条目必须从清单删除）。禁止向清单新增条目或放宽上界；每次重构修复后同步收缩清单；清单、阈值与工具版本变更须评审并在 §12 修订历史记录 |
+| ORG-29 | 复杂度工具链固定与离线门禁：gocyclo 固定 **v0.6.0**、gocognit 固定 **v1.3.0**；`tools/complexitycheck/toolchain.json` 锁定模块源 URL 与 source zip SHA256；`go run ./scripts/fetch-complexity` 下载源包、校验 SHA256、从源码构建到 `.tools/complexity/bin/` 并写 `.tools/complexity/toolchain.json`（记录二进制 SHA256；`.tools/` 不入库）；检查器每次运行校验源锁与二进制 SHA256 一致；首次拉取需网络（或本地缓存），拉取完成后 `scripts/check` 的 `complexity` 步骤完全离线可重跑、不依赖 PATH；工具升级/替换须先评审并更新锁文件、重新基线测量与 §12 修订历史 |
+
+## 12. 修订历史
+
+| 版本 | 日期 | 变更 | 影响 |
+| --- | --- | --- | --- |
+| v1.0 | 2026-12-26 | 初版（§1–§10）：注释禁令、目录与命名、错误处理、日志、测试、契约变更、提交与评审、文档同步、自动检查 | MS-00 基线；既有规则编号与语义冻结 |
+| v1.1 | 2026-12-29 | 新增 `§11 代码组织`（`ORG-01..ORG-26`）与 `§12 修订历史`；§0 规则 ID 列表补 `ORG-xx`；文首状态更新为 v1.1；`§1–§10` 全部既有规则原样保留（未改号、未改义、未删减） | 依据 `docs/design/code-organization-review.md`（CR v1.0，2026-12-29）；前端按用户 2026-12-29 17:00 拍板采用 Preact + htm 本地内置零构建、禁外部 CDN/npm、CSP 不放宽；存量偏差按 CR §7 分批整改 |
+| v1.2 | 2026-12-29 | 量化指标补齐：§11 新增 `ORG-27..ORG-29`（圈复杂度 ≤15、认知复杂度 ≤20、测试/生成代码豁免口径、基线清单只减不增、工具固定版本与离线门禁）；§10 新增 `CHK-17` 并更新 `CHK-11`、§1 `SCOPE-03` 的门禁步骤列表（补 `complexity`、`eval`）；文首状态更新为 v1.2；既有规则 ID 未改号、未改义 | 依据 2026-12-29 全仓实测（gocyclo v0.6.0 / gocognit v1.3.0；非测试代码 2,391 函数：圈复杂度 P50=3/P90=14/P95=21/max=148，认知复杂度 P50=2/P90=17/P95=32/max=311；测试函数单独统计 P90=34/32 不纳入强制门禁）；231 个存量超标函数入 `tools/complexitycheck/baseline.json`；`scripts/check` 新增 `complexity` 步骤 |
 
