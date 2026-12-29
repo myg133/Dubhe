@@ -254,3 +254,69 @@ func (p *ms10CutProxy) close() {
 	p.mu.Unlock()
 	p.wg.Wait()
 }
+
+func TestMS10ReworkGatewayStaleRegisterDecision(t *testing.T) {
+	tpKeys, err := sign.GenerateKeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := baseCoreConfig(t)
+	cfg.ExpectedTouchpoints = []config.ExpectedTouchpoint{{
+		TouchpointID: "tp-stale-register", OwnerDept: "it-ops", Scope: "shared",
+		PublicKey: sign.EncodePublicKey(tpKeys.Public),
+	}}
+	a, _ := startCore(t, cfg)
+	if err := a.Registry.Register(&registry.TouchpointInfo{
+		TouchpointID: "tp-stale-register", OwnerDept: "it-ops", Scope: "shared",
+		PublicKey: tpKeys.Public, Connected: true, ConnectionID: "conn-newer",
+		RegisteredAtMs: time.Now().UnixMilli() + 60000,
+		Tools:          map[string]*pb.ToolContract{},
+	}); err != nil {
+		t.Fatalf("seed newer registry record: %v", err)
+	}
+	f := dialFakeTP(t, a.GRPCAddr(), "tp-stale-register", tpKeys)
+	if w := f.sendHello("tp.v1"); !w.Accepted {
+		t.Fatalf("hello rejected: %s", w.RejectReason)
+	}
+	ack := f.sendRegister(testManifest(t, tpKeys, "tp-stale-register"))
+	if ack.Accepted {
+		t.Fatal("stale connection registration was accepted")
+	}
+	if !strings.Contains(ack.Reason, "stale connection") {
+		t.Fatalf("stale rejection reason=%q does not identify stale connection", ack.Reason)
+	}
+	if strings.Contains(ack.Reason, "registry unavailable") {
+		t.Fatalf("stale rejection reason=%q mislabeled registry unavailable", ack.Reason)
+	}
+	var staleRecords []audit.Record
+	var otherDecisions []string
+	waitUntil(t, 3*time.Second, "register_stale audit record", func() bool {
+		recs, lerr := a.Audit.List(0)
+		if lerr != nil {
+			return false
+		}
+		staleRecords = staleRecords[:0]
+		otherDecisions = otherDecisions[:0]
+		for _, rec := range recs {
+			if rec.TouchpointID != "tp-stale-register" {
+				continue
+			}
+			if rec.Decision == "register_stale" {
+				staleRecords = append(staleRecords, rec)
+			}
+			if rec.Decision == "register_rejected" || rec.Decision == "register_unavailable" || rec.Decision == "touchpoint_registered" {
+				otherDecisions = append(otherDecisions, rec.Decision+":"+rec.Detail)
+			}
+		}
+		return len(staleRecords) == 1
+	})
+	if len(otherDecisions) != 0 {
+		t.Fatalf("unexpected register audit decisions: %v", otherDecisions)
+	}
+	if !strings.Contains(staleRecords[0].Detail, "stale connection") || strings.Contains(staleRecords[0].Detail, "registry unavailable") {
+		t.Fatalf("register_stale audit detail=%q wrong classification", staleRecords[0].Detail)
+	}
+	if info, ok := a.Registry.Get("tp-stale-register"); !ok || info == nil || !info.Connected || info.ConnectionID != "conn-newer" {
+		t.Fatalf("stale registration altered newer record: info=%+v", info)
+	}
+}

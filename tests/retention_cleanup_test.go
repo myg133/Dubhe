@@ -2,12 +2,15 @@ package tests
 
 import (
 	"encoding/binary"
+	"encoding/json"
 	"io/fs"
+	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"agentos/core/app"
 	"agentos/core/audit"
 	"agentos/core/config"
 	"agentos/core/governance"
@@ -451,5 +454,183 @@ func TestMS03OverflowEvictedEventReplayable(t *testing.T) {
 	}
 	if logged[0].EventId != "low" || logged[1].EventId != "high" {
 		t.Fatalf("event_log entries: %s, %s", logged[0].EventId, logged[1].EventId)
+	}
+}
+
+func TestR17RetentionDryRunAndCleanup(t *testing.T) {
+	cfg := baseCoreConfig(t)
+	cfg.Retention = config.RetentionConfig{
+		EventRetentionDays: 1, TaskRetentionDays: 1, ApprovalRetentionDays: 1,
+		ReceiptRetentionDays: 1, IdempotencyRetentionDays: 1, UnknownRetentionDays: 1,
+		AuditHotRetentionDays: 1,
+	}
+	cfg.ApplyDefaults()
+	st, err := store.Open(filepath.Join(cfg.DataDir, "core.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	now := time.Now()
+	old := now.Add(-48 * time.Hour)
+	au := audit.New(st)
+	au.SetClock(func() time.Time { return old })
+	if _, err := au.Append(audit.Record{EventType: audit.TypeAdmin, Decision: "old_audit", Detail: "old"}); err != nil {
+		t.Fatal(err)
+	}
+	au.SetClock(time.Now)
+	if _, err := au.Append(audit.Record{EventType: audit.TypeAdmin, Decision: "fresh_audit", Detail: "fresh"}); err != nil {
+		t.Fatal(err)
+	}
+	evOld := &pb.Event{
+		EventId: "evt-r17-old", TouchpointId: "tp-r17", Source: "src-r17", SchemaId: "src.e", SchemaVersion: "1",
+		Cursor: 1, DedupKey: "dk-r17-old", Priority: pb.Event_NORMAL, Sensitivity: "S1",
+		OccurredAtMs: old.UnixMilli(), Payload: []byte(`{"id":"old"}`), TraceId: "t1", EntityId: "e1", EventType: "src.created",
+	}
+	r1, err := st.AppendEvent(evOld, old.UnixMilli(), 60000)
+	if err != nil || r1.Duplicate {
+		t.Fatalf("append old event: %+v %v", r1, err)
+	}
+	if err := st.SetConsumerCursor("consumer_funnel", r1.Record.Seq); err != nil {
+		t.Fatal(err)
+	}
+	oldReceipt := &pb.Receipt{ReceiptId: "rcpt-r17-old", IdempotencyKey: "idem-r17-old", TaskId: "task-r17-old", Decision: "allowed", Outcome: "succeeded", FinishedAtMs: old.UnixMilli()}
+	rawReceipt, _ := store.MarshalProto(oldReceipt)
+	kp, _ := sign.GenerateKeyPair()
+	gov := governance.New(cfg, kp, st, au, registry.New())
+	req := &governance.ApprovalRequirement{ToolName: "svc.write_item", ArgsDigest: "sha256:a", IdempotencyKey: "idem-r17-apr", SideEffect: "REVERSIBLE_WRITE", RequiredApprovals: 1, Risk: "reversible_write", Summary: "old", Rollback: "revert"}
+	gov.SetClock(func() time.Time { return old })
+	apOld, err := gov.CreateApproval("task-r17-clean", "run-1", "step-1", "tp-r17", "requester", "it-ops", "p@v1", "trace-clean", req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := gov.DecideApproval(apOld.ApprovalID, "rejected", "approver-a", "old reject"); err != nil {
+		t.Fatal(err)
+	}
+	state := orchestration.NewStateStore(st)
+	oldTask := &orchestration.TaskState{
+		TaskID: "task-r17-old", RunID: "run-1", WorkflowID: "wf-r17-old", Status: orchestration.TaskSucceeded,
+		TriggerID: "trg", PolicyVersion: "p@v1", DeptID: "it-ops", Requester: "requester",
+		RequesterScope: []string{"svc.read"}, MaxSensitivity: "S1", IntentSummary: "retention old",
+		TraceID: "trace-r17-old", Budget: cfg.Budgets.Default,
+		ApprovalIDs: []string{}, ReceiptIDs: []string{}, Steps: []*orchestration.StepState{},
+		CreatedAtMs: old.UnixMilli(), UpdatedAtMs: old.UnixMilli(), FinishedAtMs: old.UnixMilli(),
+	}
+	if err := state.CreateTask(oldTask); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Update(func(tx *store.Tx) error {
+		return tx.Bucket([]byte(store.BReceipts)).Put([]byte("idem-r17-old"), rawReceipt)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	auditBefore, _ := au.List(0)
+	dry, err := retention.CleanupWithOptions(cfg, st, au, now.UnixMilli(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !dry.DryRun || dry.EventsDeleted != 1 || dry.EventSrcDeleted != 1 || dry.ReceiptsDeleted != 1 ||
+		dry.ApprovalsDeleted != 1 || dry.TasksArchived != 1 || dry.AuditArchived != 1 {
+		t.Fatalf("dry-run stats unexpected: %+v", dry)
+	}
+	if _, ok, _ := state.GetTask("task-r17-old"); !ok {
+		t.Fatalf("dry-run must not delete task")
+	}
+	if _, ok, _ := gov.GetApproval(apOld.ApprovalID); !ok {
+		t.Fatalf("dry-run must not delete approval")
+	}
+	if rec, _ := st.LookupBySourceCursor("src-r17", 1); rec == nil {
+		t.Fatalf("dry-run must not delete event")
+	}
+	if _, ok, _ := state.GetUnknown("task-r17-old", "run-1", "step-1"); ok {
+		t.Fatalf("no unknown expected")
+	}
+	auditAfterDry, _ := au.List(0)
+	if len(auditAfterDry) != len(auditBefore) {
+		t.Fatalf("dry-run must not append audit: before=%d after=%d", len(auditBefore), len(auditAfterDry))
+	}
+	var coldBefore uint64
+	_ = st.View(func(tx *store.Tx) error {
+		coldBefore = store.DecodeBE64(tx.Bucket([]byte(store.BAuditMeta)).Get([]byte("cold_before_seq")))
+		return nil
+	})
+	if coldBefore != 0 {
+		t.Fatalf("dry-run must not move audit cold cursor: %d", coldBefore)
+	}
+	real, err := retention.CleanupWithOptions(cfg, st, au, now.UnixMilli(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if real.DryRun || real.EventsDeleted != 1 || real.EventSrcDeleted != 1 || real.ReceiptsDeleted != 1 ||
+		real.ApprovalsDeleted != 1 || real.TasksArchived != 1 || real.AuditArchived != 1 || real.AuditColdSeq == 0 {
+		t.Fatalf("real cleanup stats unexpected: %+v", real)
+	}
+	if _, ok, _ := state.GetTask("task-r17-old"); ok {
+		t.Fatalf("real cleanup must archive old task")
+	}
+	if _, ok, _ := gov.GetApproval(apOld.ApprovalID); ok {
+		t.Fatalf("real cleanup must delete old approval")
+	}
+	auditAfterReal, _ := au.List(0)
+	retentionAudits := 0
+	for _, rec := range auditAfterReal {
+		if rec.Decision == "retention_cleanup" {
+			retentionAudits++
+		}
+	}
+	if retentionAudits != 1 {
+		t.Fatalf("real cleanup audit records=%d want 1", retentionAudits)
+	}
+	if verify, verr := au.Verify(); verr != nil || !verify.Valid {
+		t.Fatalf("audit chain invalid after retention cleanup: %+v err=%v", verify, verr)
+	}
+}
+
+func TestR17RetentionCleanupEndpointDryRun(t *testing.T) {
+	cfg := baseCoreConfig(t)
+	cfg.Retention.CleanupIntervalMs = 3600000
+	cfg.ApplyDefaults()
+	a, err := app.New(cfg, app.Options{TemporalDisabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(a.Stop)
+	dryResp, dryCode := postControlJSON(t, a.ControlAddr(), "/api/admin/retention/cleanup", map[string]any{"dry_run": true})
+	if dryCode != http.StatusOK || dryResp["ok"] != true || dryResp["dry_run"] != true {
+		t.Fatalf("cleanup dry-run endpoint failed: code=%d resp=%v", dryCode, dryResp)
+	}
+	stats, _ := dryResp["stats"].(map[string]any)
+	if stats["dry_run"] != true {
+		t.Fatalf("cleanup dry-run stats missing dry_run: %v", stats)
+	}
+	realResp, realCode := postControlJSON(t, a.ControlAddr(), "/api/admin/retention/cleanup", map[string]any{})
+	if realCode != http.StatusOK || realResp["ok"] != true || realResp["dry_run"] != false {
+		t.Fatalf("cleanup real endpoint failed: code=%d resp=%v", realCode, realResp)
+	}
+	statsReq := map[string]any{}
+	req, _ := http.NewRequest(http.MethodGet, "http://"+a.ControlAddr()+"/api/admin/storage/stats", nil)
+	req.Header.Set("X-Admin-Token", os.Getenv("AGENTOS_TEST_ADMIN_TOKEN"))
+	httpResp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer httpResp.Body.Close()
+	if httpResp.StatusCode != http.StatusOK {
+		t.Fatalf("storage stats status=%d", httpResp.StatusCode)
+	}
+	if err := json.NewDecoder(httpResp.Body).Decode(&statsReq); err != nil {
+		t.Fatal(err)
+	}
+	if statsReq["audit_chain"] == nil || statsReq["buckets"] == nil || statsReq["db_bytes"] == nil {
+		t.Fatalf("storage stats incomplete: %v", statsReq)
+	}
+	audits, _ := a.Audit.List(0)
+	cleanupAudits := 0
+	for _, rec := range audits {
+		if rec.Decision == "retention_cleanup" {
+			cleanupAudits++
+		}
+	}
+	if cleanupAudits != 1 {
+		t.Fatalf("dry-run must not audit and real run must audit once: count=%d", cleanupAudits)
 	}
 }

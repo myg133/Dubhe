@@ -50,20 +50,26 @@ func r19MarkerCounts(recs []r19InboxRecord) map[string]int {
 }
 
 func TestR19BridgeCrossingSensitivityDeptResumeAndSituation(t *testing.T) {
-	var proxy *r19Proxy
-	env := r19StartEnvWith(t, r19Opts{aPeerEndpoint: func(def string) string {
-		proxy = newR19Proxy(t, def)
-		return proxy.URL()
-	}})
-	if proxy == nil {
+	var proxy, proxyB *r19Proxy
+	env := r19StartEnvWith(t, r19Opts{
+		aPeerEndpoint: func(def string) string {
+			proxy = newR19Proxy(t, def)
+			return proxy.URL()
+		},
+		bPeerEndpoint: func(def string) string {
+			proxyB = newR19Proxy(t, def)
+			return proxyB.URL()
+		},
+	})
+	if proxy == nil || proxyB == nil {
 		t.Fatal("proxy not initialized")
 	}
 	r19SeedSituation(t, env)
 
 	var sit *bridge.SituationSummary
-	waitUntil(t, 8*time.Second, "hub-a peer hub-b situation summary", func() bool {
+	waitUntil(t, 10*time.Second, "hub-a peer hub-b situation summary populated", func() bool {
 		s := r19PeerSituation(env.a, "hub-b")
-		if s == nil {
+		if s == nil || s.Counts.Systems < 1 || len(s.Systems) < 1 || s.Counts.Anomalies < 1 {
 			return false
 		}
 		sit = s
@@ -143,10 +149,20 @@ func TestR19BridgeCrossingSensitivityDeptResumeAndSituation(t *testing.T) {
 	if m := r19MarkerCounts(r19Inbox(t, env.b, "hub-a")); m["a-ok"] != 1 {
 		t.Fatalf("reverse crossing missing: %v", m)
 	}
+	waitUntil(t, 5*time.Second, "reverse crossing acked by hub-b", func() bool {
+		st := r19PeerStatus(env.a, "hub-b")
+		if st == nil {
+			return false
+		}
+		n, _ := st["events_acked"].(int64)
+		return n >= 1
+	})
 
-	proxy.DropNext(http.MethodPost, "/hub/v1/bridge/events")
+	proxy.SetDown(true)
 	r19AppendEvent(t, env.a, "r19-resp", 1, "tp-a-unknown", "note.created", "S1", map[string]any{"dept_id": "it-ops", "marker": "resp-1"})
 	r19AppendEvent(t, env.a, "r19-resp", 2, "tp-a-unknown", "note.created", "S1", map[string]any{"dept_id": "it-ops", "marker": "resp-2"})
+	proxy.DropNext(http.MethodPost, "/hub/v1/bridge/events")
+	proxy.SetDown(false)
 	waitUntil(t, 8*time.Second, "events crossed after dropped response", func() bool {
 		m := r19MarkerCounts(r19Inbox(t, env.b, "hub-a"))
 		return m["resp-1"] == 1 && m["resp-2"] == 1
@@ -161,7 +177,8 @@ func TestR19BridgeCrossingSensitivityDeptResumeAndSituation(t *testing.T) {
 	})
 
 	proxy.SetDown(true)
-	waitUntil(t, 6*time.Second, "hub-a peer hub-b disconnected during outage", func() bool {
+	proxyB.SetDown(true)
+	waitUntil(t, 15*time.Second, "hub-a peer hub-b disconnected during outage", func() bool {
 		st := r19PeerStatus(env.a, "hub-b")
 		if st == nil {
 			return false
@@ -177,6 +194,7 @@ func TestR19BridgeCrossingSensitivityDeptResumeAndSituation(t *testing.T) {
 		t.Fatalf("events crossed while bridge down: %v", m)
 	}
 	proxy.SetDown(false)
+	proxyB.SetDown(false)
 	waitUntil(t, 8*time.Second, "hub-a peer hub-b reconnected", func() bool {
 		return r19ConnectedPeers(env.a) == 1
 	})

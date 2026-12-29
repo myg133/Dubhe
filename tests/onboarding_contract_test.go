@@ -235,3 +235,56 @@ func TestR13OnboardingFilesLFNoBOM(t *testing.T) {
 		}
 	}
 }
+
+func TestR14R15OnboardingDocs(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "docs", "onboarding", "hub-onboarding.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	md := string(raw)
+	for _, needle := range []string{
+		"| POST | `/hub/v1/tasks/{id}/input` |",
+		"waiting_input",
+		"`kind` 合法枚举：`clarification_answer`、`selection`、`upload`、`takeover_request`",
+		`"kind": "clarification_answer"`,
+		"鉴权拒绝审计",
+		"event_type=auth",
+		"GET /hub/v1/audit",
+	} {
+		if !strings.Contains(md, needle) {
+			t.Fatalf("onboarding markdown missing %q", needle)
+		}
+	}
+	jsonRaw, err := os.ReadFile(filepath.Join("..", "docs", "onboarding", "hub-onboarding.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(jsonRaw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	examples, _ := doc["examples"].(map[string]any)
+	taskInput, _ := examples["task_input"].(map[string]any)
+	if taskInput == nil || taskInput["body"] == nil || strAny(taskInput["note"]) == "" {
+		t.Fatalf("json docs task_input example missing: %v", examples)
+	}
+	body, _ := taskInput["body"].(map[string]any)
+	if body["kind"] != "clarification_answer" || body["data"] == nil {
+		t.Fatalf("json docs task_input example body unexpected: %v", body)
+	}
+	eps, _ := doc["rest_endpoints"].([]any)
+	found := false
+	for _, raw := range eps {
+		m, _ := raw.(map[string]any)
+		if m != nil && m["method"] == "POST" && m["path"] == "/hub/v1/tasks/{id}/input" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatal("json docs rest_endpoints missing POST /hub/v1/tasks/{id}/input")
+	}
+	if !strings.Contains(md, "/hub/v1/tasks/{id}/input") {
+		t.Fatal("markdown missing task input endpoint")
+	}
+}

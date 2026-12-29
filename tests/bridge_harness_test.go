@@ -61,6 +61,7 @@ func r19BridgeBase(t *testing.T, coreID, queue, temporalAddr, grpcAddr, northAdd
 
 type r19Opts struct {
 	aPeerEndpoint func(defaultEndpoint string) string
+	bPeerEndpoint func(defaultEndpoint string) string
 }
 
 func r19StartEnv(t *testing.T) *r19Env {
@@ -132,7 +133,13 @@ func r19StartEnvWith(t *testing.T, opt r19Opts) *r19Env {
 		DelegateDept: "it-ops", DelegateScope: []string{"alerting.read", "alerting.ticket.ack"},
 		DelegateMaxSensitivity: "S1",
 		Peers: []config.BridgePeerConfig{{
-			PeerID: "hub-a", CoreID: "hub-a", Endpoint: "http://" + northA,
+			PeerID: "hub-a", CoreID: "hub-a", Endpoint: func() string {
+				ep := "http://" + northA
+				if opt.bPeerEndpoint != nil {
+					return opt.bPeerEndpoint(ep)
+				}
+				return ep
+			}(),
 			PublicKey:    base64.StdEncoding.EncodeToString(kpA.Public),
 			AllowedDepts: []string{"it-ops"}, MaxSensitivity: "S1",
 		}},

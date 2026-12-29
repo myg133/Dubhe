@@ -21,8 +21,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"agentos/core/app"
 	"agentos/core/archive"
 	"agentos/core/audit"
@@ -34,6 +32,7 @@ import (
 	pgstore "agentos/core/store/postgres"
 	"agentos/shared/sign"
 	pb "agentos/var/gen/proto/touchpoint/v1"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type ms10S3Fake struct {
@@ -463,4 +462,120 @@ func TestMS10BackupRestoreDrillPostgresAndObjects(t *testing.T) {
 	}
 	restoredApp.Stop()
 	t.Logf("backup restore drill passed: dump_bytes=%d objects=%d restored_objects=%d audit_valid=%v audit_count=%d db=%s", size, objCount, restoredCount, appVerify.Valid, appVerify.Count, dbName)
+}
+
+func ms10FlipLastByte(t *testing.T, path string) {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read tamper target %s: %v", path, err)
+	}
+	if len(raw) == 0 {
+		t.Fatalf("tamper target %s is empty", path)
+	}
+	raw[len(raw)-1] ^= 0x01
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatalf("write tamper target %s: %v", path, err)
+	}
+}
+
+func TestMS10ReworkObjectDigestAndRestoreVerification(t *testing.T) {
+	ctx := context.Background()
+	payload := []byte(`{"kind":"skill-package","name":"rework-object"}`)
+	digest := sign.DigestBytes(payload)
+	hexDigest := strings.TrimPrefix(digest, "sha256:")
+
+	fileDir := t.TempDir()
+	fileStore, err := objectstore.Open(config.ObjectStoreConfig{Driver: "file", Dir: fileDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotDigest, err := fileStore.Put(ctx, payload)
+	if err != nil || gotDigest != digest {
+		t.Fatalf("file put: digest=%s want=%s err=%v", gotDigest, digest, err)
+	}
+	ms10FlipLastByte(t, filepath.Join(fileDir, "sha256", hexDigest))
+	if _, err := fileStore.Get(ctx, digest); err == nil {
+		t.Fatalf("file Get accepted tampered object content")
+	}
+
+	fake := newMS10S3Fake(t, "agentos-test")
+	endpoint := strings.TrimPrefix(fake.server.URL, "http://")
+	t.Setenv("MS10_REWORK_S3_ACCESS", "test-access")
+	t.Setenv("MS10_REWORK_S3_SECRET", "test-secret-not-real")
+	s3Store, err := objectstore.Open(config.ObjectStoreConfig{
+		Driver: "s3", Endpoint: endpoint, Bucket: "agentos-test", Region: "us-east-1",
+		AccessKeyEnv: "MS10_REWORK_S3_ACCESS", SecretKeyEnv: "MS10_REWORK_S3_SECRET", Prefix: "ms10",
+	})
+	if err != nil {
+		t.Fatalf("open fake s3 store: %v", err)
+	}
+	s3Digest, err := s3Store.Put(ctx, payload)
+	if err != nil || s3Digest != digest {
+		t.Fatalf("s3 put: digest=%s err=%v", s3Digest, err)
+	}
+	fake.mu.Lock()
+	obj := append([]byte(nil), fake.objects["ms10/sha256/"+hexDigest]...)
+	if len(obj) == 0 {
+		fake.mu.Unlock()
+		t.Fatalf("s3 fake object missing")
+	}
+	obj[len(obj)-1] ^= 0x01
+	fake.objects["ms10/sha256/"+hexDigest] = obj
+	fake.mu.Unlock()
+	if _, err := s3Store.Get(ctx, s3Digest); err == nil {
+		t.Fatalf("s3 Get accepted tampered object content")
+	}
+
+	srcStore, err := objectstore.Open(config.ObjectStoreConfig{Driver: "file", Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := srcStore.Put(ctx, payload); err != nil {
+		t.Fatal(err)
+	}
+	backupDir := t.TempDir()
+	objCount, digests, err := backup.BackupObjects(ctx, srcStore, filepath.Join(backupDir, "objects"))
+	if err != nil || objCount != 1 || len(digests) != 1 || digests[0] != digest {
+		t.Fatalf("backup objects: count=%d digests=%v err=%v", objCount, digests, err)
+	}
+	ms10FlipLastByte(t, filepath.Join(backupDir, "objects", "sha256", hexDigest))
+	targetStore, err := objectstore.Open(config.ObjectStoreConfig{Driver: "file", Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := backup.RestoreObjects(ctx, targetStore, filepath.Join(backupDir, "objects")); err == nil {
+		t.Fatalf("RestoreObjects accepted tampered backup object")
+	}
+	if restored, err := targetStore.List(ctx); err != nil || len(restored) != 0 {
+		t.Fatalf("tampered backup object was restored: list=%v err=%v", restored, err)
+	}
+
+	archDir := t.TempDir()
+	archStore, err := objectstore.Open(config.ObjectStoreConfig{Driver: "file", Dir: archDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	refs, err := archive.ArchiveSkillPackages(ctx, archStore, filepath.Join("..", "demo", "skills"))
+	if err != nil || len(refs) == 0 {
+		t.Fatalf("archive skills: refs=%v err=%v", refs, err)
+	}
+	refHex := strings.TrimPrefix(refs[0].Digest, "sha256:")
+	ms10FlipLastByte(t, filepath.Join(archDir, "sha256", refHex))
+	if _, err := archive.RestoreSkillPackage(ctx, archStore, refs[0].Digest, t.TempDir()); err == nil {
+		t.Fatalf("RestoreSkillPackage accepted tampered archived bundle")
+	}
+
+	srcDir := t.TempDir()
+	srcTamperStore, err := objectstore.Open(config.ObjectStoreConfig{Driver: "file", Dir: srcDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := srcTamperStore.Put(ctx, payload); err != nil {
+		t.Fatal(err)
+	}
+	ms10FlipLastByte(t, filepath.Join(srcDir, "sha256", hexDigest))
+	if _, _, err := backup.BackupObjects(ctx, srcTamperStore, filepath.Join(t.TempDir(), "objects")); err == nil {
+		t.Fatalf("BackupObjects accepted tampered source object")
+	}
 }

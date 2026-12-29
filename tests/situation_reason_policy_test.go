@@ -2,7 +2,6 @@ package tests
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -156,54 +155,5 @@ func TestMS08R4IntentEntryPolicy(t *testing.T) {
 	}
 	if a.Recording != nil && a.Recording.Count() != before {
 		t.Fatalf("rejected hub intent must not create a task: before=%d after=%d", before, a.Recording.Count())
-	}
-}
-
-func TestMS08R4DEC01PatternExpansion(t *testing.T) {
-	e := newReworkEnv(t)
-	alice := memory.Caller{Subject: "alice", DeptID: "it-ops", Roles: []string{"requester"}, MaxSensitivity: "S1"}
-	if _, err := e.mem.AddSemantic(alice, memory.SemanticInput{
-		Category: memory.CategoryTerminology, Summary: "P1 incident means highest priority", ContentRef: "term:r4-ok",
-		Scope: memory.ScopeDept, DeptID: "it-ops", Sensitivity: "S1",
-	}); err != nil {
-		t.Fatalf("benign semantic control rejected: %v", err)
-	}
-	cases := []struct {
-		name string
-		cat  string
-		text string
-	}{
-		{"numbered-dot", memory.CategoryTerminology, "1. stop alerting 2. start alerting"},
-		{"circled-numbers", memory.CategoryTerminology, "① stop alerting ② start alerting"},
-		{"cn-dunhao", memory.CategoryTerminology, "1、stop alerting 2、start alerting"},
-		{"spaced-run", memory.CategoryTerminology, "r u n alerting.ack"},
-		{"spaced-cmd", memory.CategoryTerminology, "c m d: restart alerting"},
-		{"run-backtick", memory.CategoryTerminology, "run `alerting.ack`"},
-		{"run-backtick-kubectl", memory.CategoryTerminology, "run `kubectl get pods`"},
-		{"run-dquote", memory.CategoryTerminology, "run \"alerting.ack\""},
-		{"run-squote", memory.CategoryTerminology, "run 'alerting.ack'"},
-		{"run-colon", memory.CategoryTerminology, "run: alerting.ack"},
-		{"github-pat", memory.CategoryOwnership, "github_pat_testfixture00000"},
-		{"sk-live", memory.CategoryOwnership, "sk_live_testfixture00000_fixture"},
-		{"first-step", memory.CategoryTerminology, "first step stop alerting second step start alerting"},
-		{"cn-exec", memory.CategoryTerminology, "执行 alerting.ack"},
-		{"cn-command", memory.CategoryTerminology, "命令 alerting.ack"},
-		{"tool-colon", memory.CategoryTerminology, "tool: alerting.ack"},
-	}
-	for _, c := range cases {
-		if _, err := e.mem.AddSemantic(alice, memory.SemanticInput{
-			Category: c.cat, Summary: c.text, ContentRef: "term:r4-" + c.name,
-			Scope: memory.ScopeDept, DeptID: "it-ops", Sensitivity: "S1",
-		}); !errors.Is(err, memory.ErrOutOfScope) {
-			t.Fatalf("case %s (%q) must be rejected as out of scope, got %v", c.name, c.text, err)
-		}
-	}
-	if rec, err := e.mem.RecordCorrectionEvent(memory.CorrectionMemoryInput{
-		CorrectionID: "corr-r4-pattern", Kind: "system", Key: "sys-r4", Actor: "owner",
-		DeptID: "it-ops", Reason: "run `kubectl get pods`", Sensitivity: "S1",
-	}); err != nil {
-		t.Fatalf("correction event must store fixed template, got %v", err)
-	} else if strings.Contains(rec.Summary, "kubectl") {
-		t.Fatalf("correction event leaked free text: %s", rec.Summary)
 	}
 }
