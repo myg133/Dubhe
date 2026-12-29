@@ -120,7 +120,15 @@ func TestR19BridgeCrossingSensitivityDeptResumeAndSituation(t *testing.T) {
 	if len(r19Inbox(t, env.a, "hub-b")) < 1 {
 		t.Fatalf("no crossing; B-PEER-A=%v A-PEER-B=%v B-AUDIT=%v", r19PeerStatus(env.b, "hub-a"), r19PeerStatus(env.a, "hub-b"), r19AuditDecisions(env.b))
 	}
-	time.Sleep(400 * time.Millisecond)
+	waitUntil(t, 6*time.Second, "crossing blocked counters settled", func() bool {
+		st := r19PeerStatus(env.b, "hub-a")
+		if st == nil {
+			return false
+		}
+		sens, _ := st["events_blocked_sensitivity"].(int64)
+		dept, _ := st["events_blocked_dept"].(int64)
+		return sens >= 1 && dept >= 2
+	})
 	inbox := r19Inbox(t, env.a, "hub-b")
 	if len(inbox) != 1 {
 		t.Fatalf("inbox should contain only the allowed event, got %d: %+v", len(inbox), inbox)
