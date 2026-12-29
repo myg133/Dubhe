@@ -42,7 +42,7 @@ func run() int {
 		{name: "commentlint", args: []string{"go", "run", "./tools/commentlint"}},
 		{name: "commentlint build tree", args: []string{"go", "run", "./tools/commentlint", "--include-build"}},
 		{name: "complexity", args: []string{"go", "run", "./tools/complexitycheck"}},
-		{name: "eval", args: []string{"go", "run", "./eval"}},
+		{name: "eval", args: []string{"go", "run", "./cmd/agentos-eval"}},
 	}
 	if *withRace {
 		steps = append(steps, gateStep{name: "go test -race", args: []string{"go", "test", "-race", "./...", "-count=1"}})

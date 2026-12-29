@@ -19,6 +19,7 @@ import (
 
 	"agentos/core/audit"
 	"agentos/core/config"
+	"agentos/core/hub"
 	"agentos/core/orchestration"
 	"agentos/shared/sign"
 )
@@ -52,28 +53,9 @@ type peerRecord struct {
 	UpdatedAtMs int64  `json:"updated_at_ms,omitempty"`
 }
 
-type PeerSpec struct {
-	PeerID         string   `json:"peer_id"`
-	CoreID         string   `json:"core_id"`
-	Endpoint       string   `json:"endpoint"`
-	PublicKey      string   `json:"public_key"`
-	CAFile         string   `json:"ca_file,omitempty"`
-	AllowedDepts   []string `json:"allowed_depts"`
-	MaxSensitivity string   `json:"max_sensitivity,omitempty"`
-	Note           string   `json:"note,omitempty"`
-	Enabled        *bool    `json:"enabled,omitempty"`
-}
+type PeerSpec = hub.PeerSpec
 
-type PeerPatch struct {
-	CoreID         *string   `json:"core_id,omitempty"`
-	Endpoint       *string   `json:"endpoint,omitempty"`
-	PublicKey      *string   `json:"public_key,omitempty"`
-	CAFile         *string   `json:"ca_file,omitempty"`
-	AllowedDepts   *[]string `json:"allowed_depts,omitempty"`
-	MaxSensitivity *string   `json:"max_sensitivity,omitempty"`
-	Note           *string   `json:"note,omitempty"`
-	Enabled        *bool     `json:"enabled,omitempty"`
-}
+type PeerPatch = hub.PeerPatch
 
 func KeyFingerprint(pub ed25519.PublicKey) string {
 	sum := sha256.Sum256(pub)

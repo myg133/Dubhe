@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"agentos/core/hub"
-	"agentos/core/situation"
 )
 
 func (s *Server) handleSituationREST(w http.ResponseWriter, r *http.Request) {
@@ -56,7 +55,7 @@ func (s *Server) handleSituationCorrectREST(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	cb, ok := s.backend.(interface {
-		CorrectSituation(ctx context.Context, ident hub.Identity, in situation.CorrectionInput) (map[string]any, *hub.HubError)
+		CorrectSituation(ctx context.Context, ident hub.Identity, in hub.SituationCorrectionInput) (map[string]any, *hub.HubError)
 	})
 	if !ok {
 		s.writeHubError(w, hub.NewError(hub.CodeNotFound, "situation correction unavailable"))
@@ -79,7 +78,7 @@ func (s *Server) handleSituationCorrectREST(w http.ResponseWriter, r *http.Reque
 		s.writeHubError(w, herr)
 		return
 	}
-	res, herr := cb.CorrectSituation(r.Context(), ident, situation.CorrectionInput{
+	res, herr := cb.CorrectSituation(r.Context(), ident, hub.SituationCorrectionInput{
 		Kind: req.Kind, Key: req.Key, SystemID: req.SystemID, EntityType: req.EntityType,
 		EntityID: req.EntityID, AnomalyID: req.AnomalyID, FromRef: req.FromRef, ToRef: req.ToRef,
 		EdgeType: req.EdgeType, Changes: req.Changes, Reason: req.Reason,

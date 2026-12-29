@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"strings"
 
-	"agentos/core/bridge"
 	"agentos/core/hub"
 )
 
@@ -17,9 +16,9 @@ type BridgeAdmin interface {
 	DecideJoinRequest(requestID, decision, actor, comment string) (map[string]any, error)
 	AdminJoinRequests() []map[string]any
 	AdminJoinOut() []map[string]any
-	StartJoin(actor string, in bridge.JoinStartInput) (map[string]any, error)
-	AddPeer(actor string, spec bridge.PeerSpec) (map[string]any, error)
-	UpdatePeer(actor, peerID string, patch bridge.PeerPatch) (map[string]any, error)
+	StartJoin(actor string, in hub.JoinStartInput) (map[string]any, error)
+	AddPeer(actor string, spec hub.PeerSpec) (map[string]any, error)
+	UpdatePeer(actor, peerID string, patch hub.PeerPatch) (map[string]any, error)
 	RemovePeer(actor, peerID, reason string) (map[string]any, error)
 	SetPeerEnabled(actor, peerID string, enabled bool) (map[string]any, error)
 	PeerStatus(peerID string) (map[string]any, bool)
@@ -169,7 +168,7 @@ func (s *Server) handleBridgeAdminREST(w http.ResponseWriter, r *http.Request) {
 			writeHubErrorGeneric(w, hub.NewError(hub.CodeUnsupportedType, "strong confirmation is required (confirm=true)"))
 			return
 		}
-		item, err := admin.AddPeer(ident.Subject, bridge.PeerSpec{
+		item, err := admin.AddPeer(ident.Subject, hub.PeerSpec{
 			PeerID: req.PeerID, CoreID: req.CoreID, Endpoint: req.Endpoint, PublicKey: req.PublicKey,
 			CAFile: req.CAFile, AllowedDepts: req.AllowedDepts, MaxSensitivity: req.MaxSensitivity,
 			Note: req.Note, Enabled: req.Enabled,
@@ -203,7 +202,7 @@ func (s *Server) handleBridgeAdminREST(w http.ResponseWriter, r *http.Request) {
 			writeHubErrorGeneric(w, hub.NewError(hub.CodeUnsupportedType, "strong confirmation is required (confirm=true)"))
 			return
 		}
-		item, err := admin.UpdatePeer(ident.Subject, parts[1], bridge.PeerPatch{
+		item, err := admin.UpdatePeer(ident.Subject, parts[1], hub.PeerPatch{
 			CoreID: req.CoreID, Endpoint: req.Endpoint, PublicKey: req.PublicKey, CAFile: req.CAFile,
 			AllowedDepts: req.AllowedDepts, MaxSensitivity: req.MaxSensitivity, Note: req.Note, Enabled: req.Enabled,
 		})
@@ -367,7 +366,7 @@ func (s *Server) handleBridgeAdminREST(w http.ResponseWriter, r *http.Request) {
 			writeHubErrorGeneric(w, hub.NewError(hub.CodeUnsupportedType, "strong confirmation is required (confirm=true)"))
 			return
 		}
-		res, err := admin.StartJoin(ident.Subject, bridge.JoinStartInput{
+		res, err := admin.StartJoin(ident.Subject, hub.JoinStartInput{
 			Endpoint: req.Endpoint, InviteCode: req.InviteCode, AllowedDepts: req.AllowedDepts,
 			MaxSensitivity: req.MaxSensitivity, Note: req.Note, OriginEndpoint: req.OriginEndpoint,
 		})

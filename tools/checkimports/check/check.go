@@ -122,6 +122,10 @@ func isProtoPackage(dep, module string) bool {
 	return under(dep, module+"/proto") || under(dep, module+"/var/gen/proto")
 }
 
+func northboundDepAllowed(dep, module string) bool {
+	return under(dep, module+"/northbound") || under(dep, module+"/core/hub") || under(dep, module+"/shared") || isProtoPackage(dep, module)
+}
+
 func Evaluate(pkgs []Package, module string) []Violation {
 	var out []Violation
 	sort.Slice(pkgs, func(i, j int) bool { return pkgs[i].ImportPath < pkgs[j].ImportPath })
@@ -129,45 +133,110 @@ func Evaluate(pkgs []Package, module string) []Violation {
 		if !under(p.ImportPath, module) {
 			continue
 		}
-		selfAndDeps := make([]string, 0, len(p.Deps)+1)
-		selfAndDeps = append(selfAndDeps, p.ImportPath)
-		selfAndDeps = append(selfAndDeps, p.Deps...)
-		seen := map[string]bool{}
-		for _, dep := range selfAndDeps {
-			if dep == p.ImportPath || seen[dep] || !under(dep, module) {
-				continue
-			}
-			seen[dep] = true
-			switch {
-			case under(p.ImportPath, module+"/core"):
-				if under(dep, module+"/touchpoint") || under(dep, module+"/demo") || under(dep, module+"/scripts") {
-					out = append(out, Violation{Kind: "dependency", Package: p.ImportPath, Detail: "core package must not depend on " + dep})
-				}
-				if under(p.ImportPath, module+"/core/inference") {
-					if dep != module+"/core/inference" && !under(dep, module+"/core/inference") && dep != module+"/core/config" {
-						out = append(out, Violation{Kind: "dependency", Package: p.ImportPath, Detail: "inference may only depend on core/config within module, found " + dep})
-					}
-				}
-			case under(p.ImportPath, module+"/touchpoint"):
-				if under(dep, module+"/core") || under(dep, module+"/demo") || under(dep, module+"/scripts") {
-					out = append(out, Violation{Kind: "dependency", Package: p.ImportPath, Detail: "touchpoint package must not depend on " + dep})
-				}
-			case under(p.ImportPath, module+"/demo"):
-				if under(dep, module+"/core") || under(dep, module+"/touchpoint") || under(dep, module+"/scripts") {
-					out = append(out, Violation{Kind: "dependency", Package: p.ImportPath, Detail: "demo package must not depend on " + dep})
-				}
-			case under(p.ImportPath, module+"/shared"):
-				if !under(dep, module+"/shared") && !isProtoPackage(dep, module) {
-					out = append(out, Violation{Kind: "dependency", Package: p.ImportPath, Detail: "shared package may only depend on proto within module, found " + dep})
-				}
-			case isProtoPackage(p.ImportPath, module):
-				if under(dep, module+"/core") || under(dep, module+"/touchpoint") || under(dep, module+"/demo") || under(dep, module+"/shared") {
-					out = append(out, Violation{Kind: "dependency", Package: p.ImportPath, Detail: "proto package must not depend on " + dep})
-				}
-			}
+		out = append(out, northboundViolations(p, module)...)
+		out = append(out, packageViolations(p, module)...)
+	}
+	return out
+}
+
+func northboundViolations(p Package, module string) []Violation {
+	if !under(p.ImportPath, module+"/northbound") {
+		return nil
+	}
+	direct := p.Imports
+	if len(direct) == 0 {
+		direct = p.Deps
+	}
+	seen := map[string]bool{}
+	var out []Violation
+	for _, dep := range direct {
+		if dep == p.ImportPath || seen[dep] || !under(dep, module) {
+			continue
+		}
+		seen[dep] = true
+		if !northboundDepAllowed(dep, module) {
+			out = append(out, Violation{Kind: "dependency", Package: p.ImportPath, Detail: "northbound package may only depend on core/hub within module, found " + dep})
 		}
 	}
 	return out
+}
+
+func packageViolations(p Package, module string) []Violation {
+	selfAndDeps := make([]string, 0, len(p.Deps)+1)
+	selfAndDeps = append(selfAndDeps, p.ImportPath)
+	selfAndDeps = append(selfAndDeps, p.Deps...)
+	seen := map[string]bool{}
+	var out []Violation
+	for _, dep := range selfAndDeps {
+		if dep == p.ImportPath || seen[dep] || !under(dep, module) {
+			continue
+		}
+		seen[dep] = true
+		out = append(out, depViolations(p.ImportPath, dep, module)...)
+	}
+	return out
+}
+
+func depViolations(pkg, dep, module string) []Violation {
+	var out []Violation
+	if under(pkg, module+"/core") && !under(pkg, module+"/core/app") {
+		if under(dep, module+"/northbound") {
+			out = append(out, Violation{Kind: "dependency", Package: pkg, Detail: "core package other than core/app must not depend on " + dep})
+		}
+		if under(dep, module+"/core/app") {
+			out = append(out, Violation{Kind: "dependency", Package: pkg, Detail: "core package must not depend on core/app, found " + dep})
+		}
+	}
+	return append(out, layerDepViolations(pkg, dep, module)...)
+}
+
+func layerDepViolations(pkg, dep, module string) []Violation {
+	switch {
+	case under(pkg, module+"/core"):
+		if out := forbiddenLayerDep(pkg, dep, module, "core package must not depend on ", "touchpoint", "demo", "scripts", "cmd", "tools"); len(out) > 0 {
+			return out
+		}
+		return inferenceDepViolations(pkg, dep, module)
+	case under(pkg, module+"/touchpoint"):
+		return forbiddenLayerDep(pkg, dep, module, "touchpoint package must not depend on ", "core", "demo", "scripts", "cmd", "tools")
+	case under(pkg, module+"/demo"):
+		return forbiddenLayerDep(pkg, dep, module, "demo package must not depend on ", "core", "touchpoint", "scripts", "cmd", "tools")
+	case under(pkg, module+"/shared"):
+		if !under(dep, module+"/shared") && !isProtoPackage(dep, module) {
+			return []Violation{{Kind: "dependency", Package: pkg, Detail: "shared package may only depend on proto within module, found " + dep}}
+		}
+	case isProtoPackage(pkg, module):
+		if anyUnder(dep, module, "core", "touchpoint", "demo", "shared") {
+			return []Violation{{Kind: "dependency", Package: pkg, Detail: "proto package must not depend on " + dep}}
+		}
+	}
+	return nil
+}
+
+func forbiddenLayerDep(pkg, dep, module, prefix string, names ...string) []Violation {
+	if !anyUnder(dep, module, names...) {
+		return nil
+	}
+	return []Violation{{Kind: "dependency", Package: pkg, Detail: prefix + dep}}
+}
+
+func anyUnder(dep, module string, names ...string) bool {
+	for _, name := range names {
+		if under(dep, module+"/"+name) {
+			return true
+		}
+	}
+	return false
+}
+
+func inferenceDepViolations(pkg, dep, module string) []Violation {
+	if !under(pkg, module+"/core/inference") {
+		return nil
+	}
+	if dep != module+"/core/inference" && !under(dep, module+"/core/inference") && dep != module+"/core/config" {
+		return []Violation{{Kind: "dependency", Package: pkg, Detail: "inference may only depend on core/config within module, found " + dep}}
+	}
+	return nil
 }
 
 func ScanCoreIdentifiers(root, module string) ([]Violation, error) {

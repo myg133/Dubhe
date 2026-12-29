@@ -215,7 +215,7 @@
 
 | 规则 ID | 规则 |
 | --- | --- |
-| ORG-01 | 可执行入口统一放 `cmd/<binary>/main.go`；`core/`、`touchpoint/`、`northbound/`、`shared/`、`demo/`、`osops/` 等库目录只放可导入包，**禁止在库目录内新增 `package main` 或嵌套 `cmd/`**；`scripts/` 仅放 `go run ./scripts/...` 的开发/门禁脚本，`tools/` 放仓库工具。存量偏差（`core/cmd/agentd`、`touchpoint/cmd/touchpointd`、`demo/cmd/demo-system`、`demo/cmd/mcp-server`、`eval/main.go`）按 CR 批 11 迁移，不在功能改动中顺手搬（REV-07） |
+| ORG-01 | 可执行入口统一放 `cmd/<binary>/main.go`；`core/`、`touchpoint/`、`northbound/`、`shared/`、`demo/`、`osops/` 等库目录只放可导入包，**禁止在库目录内新增 `package main` 或嵌套 `cmd/`**；`scripts/` 仅放 `go run ./scripts/...` 的开发/门禁脚本，`tools/` 放仓库工具。CR 批 11 已完成入口归位（`cmd/agentd`、`cmd/touchpointd`、`cmd/demo-system`、`cmd/demo-mcp-server`、`cmd/agentos-eval`），当前无存量偏差，不在功能改动中顺手搬（REV-07） |
 | ORG-02 | `cmd/<binary>/main.go` 只做 flag、配置文件加载、装配库、信号/进程退出，不含业务逻辑与跨包复用类型；业务逻辑进 `core/app` 等库包。入口的进程辅助逻辑（如自重启 relay）随入口迁移，不留在库目录 |
 | ORG-03 | 包名=目录名、小写单词、短名（NAME-02）；新增/重命名顶层目录须先登记 `SD §5.1`（NAME-01）；`core/` 子包按领域划分，不得出现 `util`/`common`/`helper`/`base`/`misc` 包 |
 | ORG-04 | 依赖方向遵循 `SD §5.2` 与 `tools/checkimports`，并补齐以下边界：① `northbound/adapters/*` 与 `northbound` 只依赖 `core/hub` 与 `northbound` 契约/共享包，**不得直接依赖 `core/bridge`、`core/situation`、`core/governance` 等 core 内部包**；② `core` 子包除组合根 `core/app` 外不得依赖 `northbound/*`；③ 任何 `core` 支撑包不得被 `core/app` 反向依赖；④ `eval`、`scripts` 不得被产品包依赖。新增/放宽跨层依赖必须同步更新 `SD §5.2` 与 `tools/checkimports` 规则并经评审 |
@@ -263,7 +263,7 @@
 | 规则 ID | 规则 |
 | --- | --- |
 | ORG-23 | `var/` 仅用于被 `.gitignore` 忽略的运行产物与临时数据；**禁止把需要版本管理的源码、脚本、文档生成器放入 `var/`**；测试/演示进程必须清理自己创建的临时目录（优先 `t.TempDir()`/`os.MkdirTemp` + defer 清理），不得在 `var/` 堆积 `demo-run-*`；`go list ./...` 不得扫描到 `var/` 下的非生成 Go 包（发现即清理或移出模块；`var/gen` 为约定生成树，NC-06） |
-| ORG-24 | 文档 HTML 生成器必须随仓可复现（放 `tools/` 或 `scripts/`，无外网依赖），`docs/design/*.md` 与 `.html` 同源生成；禁止依赖未入库的本机临时脚本（当前 `var/design-gen/` 属存量偏差，CR 批 11 入库）；HTML 自包含、无外网资源（DOC-06） |
+| ORG-24 | 文档 HTML 生成器必须随仓可复现（放 `tools/` 或 `scripts/`，无外网依赖），`docs/design/*.md` 与 `.html` 同源生成；禁止依赖未入库的本机临时脚本（CR 批 11 已将生成器入库到 `scripts/docsgen/`，并移除临时目录）；HTML 自包含、无外网资源（DOC-06） |
 | ORG-25 | 搬迁/拆分纪律：纯移动、纯重命名、纯拆分提交不得夹带逻辑、格式化或行为变更（REV-02）；拆文件代码块逐字不变；提交信息写 `<type>(<scope>): ...` 并记录 `old → new` 映射或引用 CR 映射表；平台/架构差异只用文件名后缀（`_windows.go`/`_linux.go`/`_amd64.go`，NC-07/NAME-03）；测试文件用 `_test.go` |
 | ORG-26 | 存量偏差与新规则执行：CR §0.1 的偏差（入口分散、tests/ 里程碑命名与集中、27 个超大 `.go`、多概念 `types.go`、`northbound` 跨层依赖、`var/` 污染、前端单文件）按 CR §7 分批整改；新增/改动代码不得扩大偏差；评审清单增加：文件位置/命名/大小/类型与方法同文件/测试放置/前端组件模型与 CSP 检查（与 REV-04 并行，不替代 REV-04） |
 | ORG-27 | 复杂度量化指标：文件大小阈值见 ORG-11（单文件 >800 行评审、>1,200 行必拆）；复杂度指标为每个非测试手写 `.go` 函数 **圈复杂度（gocyclo）≤ 15、认知复杂度（gocognit）≤ 20**（按函数声明计，方法与函数一体；函数内闭包按工具口径计入声明函数）。口径与豁免：① 测试文件 `*_test.go` 不纳入复杂度强制门禁——测试天然分支多（2026-12-29 实测测试函数 P90：圈复杂度 34 / 认知复杂度 32），强制限制会逼出人为拆分，测试仍受注释禁令与 800/1,200 行文件阈值约束，由评审把关；② 生成代码（`tools/commentlint/scope.json` 的 `generated_paths`，如 `var/gen`）、`testdata/`、`var/`、`bin/`、`.tools/`、`third_party/` 豁免；③ 新增/改动函数不得超阈值，存量超标只能登记基线并按 CR §7 重构批次逐步下降 |

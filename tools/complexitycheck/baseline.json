@@ -8,14 +8,14 @@
       "cognitive": 12
     },
     {
-      "file": "core/app/app.go",
+      "file": "core/app/situation_loop.go",
       "package": "app",
       "function": "(*App).registrySnapshots",
       "cyclomatic": 18,
       "cognitive": 33
     },
     {
-      "file": "core/app/app.go",
+      "file": "core/app/northbound_setup.go",
       "package": "app",
       "function": "(*App).startNorthbound",
       "cyclomatic": 24,
@@ -232,28 +232,28 @@
       "cognitive": 63
     },
     {
-      "file": "core/config/config.go",
+      "file": "core/config/governance_config.go",
       "package": "config",
       "function": "(*Config).ValidateApprovals",
       "cyclomatic": 20,
       "cognitive": 18
     },
     {
-      "file": "core/config/config.go",
+      "file": "core/config/inference_config.go",
       "package": "config",
       "function": "(*Config).ValidateInference",
       "cyclomatic": 49,
       "cognitive": 61
     },
     {
-      "file": "core/config/config.go",
+      "file": "core/config/security_config.go",
       "package": "config",
       "function": "(*Config).ValidateSecurity",
       "cyclomatic": 35,
       "cognitive": 44
     },
     {
-      "file": "core/config/config.go",
+      "file": "core/config/governance_config.go",
       "package": "config",
       "function": "ValidateBudgetExtension",
       "cyclomatic": 20,
@@ -351,7 +351,7 @@
       "cognitive": 110
     },
     {
-      "file": "core/eval/runner.go",
+      "file": "core/eval/case_run.go",
       "package": "eval",
       "function": "checkExpectations",
       "cyclomatic": 43,
@@ -372,7 +372,7 @@
       "cognitive": 29
     },
     {
-      "file": "core/eval/runner.go",
+      "file": "core/eval/case_run.go",
       "package": "eval",
       "function": "runCase",
       "cyclomatic": 66,
@@ -386,7 +386,7 @@
       "cognitive": 21
     },
     {
-      "file": "core/eval/runner.go",
+      "file": "core/eval/steps.go",
       "package": "eval",
       "function": "runSteps",
       "cyclomatic": 60,
@@ -932,7 +932,7 @@
       "cognitive": 55
     },
     {
-      "file": "core/selfanchor/tools.go",
+      "file": "core/selfanchor/read_tools.go",
       "package": "selfanchor",
       "function": "(*Anchor).toolLogTail",
       "cyclomatic": 27,
@@ -1051,7 +1051,7 @@
       "cognitive": 39
     },
     {
-      "file": "eval/main.go",
+      "file": "cmd/agentos-eval/main.go",
       "package": "main",
       "function": "run",
       "cyclomatic": 34,
@@ -1247,14 +1247,14 @@
       "cognitive": 12
     },
     {
-      "file": "scripts/run-demo/runner/main.go",
+      "file": "scripts/run-demo/runner/northbound_trace.go",
       "package": "main",
       "function": "(*demo).northboundTrace",
       "cyclomatic": 30,
       "cognitive": 38
     },
     {
-      "file": "scripts/run-demo/runner/main.go",
+      "file": "scripts/run-demo/runner/scenario.go",
       "package": "main",
       "function": "(*demo).scenario",
       "cyclomatic": 132,
@@ -1317,32 +1317,25 @@
       "cognitive": 20
     },
     {
-      "file": "shared/obs/recorder.go",
+      "file": "shared/obs/otlp.go",
       "package": "obs",
       "function": "(*Recorder).buildOTLPPayloads",
       "cyclomatic": 45,
       "cognitive": 80
     },
     {
-      "file": "shared/obs/recorder.go",
+      "file": "shared/obs/log.go",
       "package": "obs",
       "function": "(*Recorder).Log",
       "cyclomatic": 16,
       "cognitive": 15
     },
     {
-      "file": "shared/obs/recorder.go",
+      "file": "shared/obs/metrics.go",
       "package": "obs",
       "function": "(*Recorder).overviewLocked",
       "cyclomatic": 22,
       "cognitive": 25
-    },
-    {
-      "file": "tools/checkimports/check/check.go",
-      "package": "check",
-      "function": "Evaluate",
-      "cyclomatic": 31,
-      "cognitive": 47
     },
     {
       "file": "tools/checkimports/check/check.go",
@@ -1597,21 +1590,21 @@
       "cognitive": 116
     },
     {
-      "file": "touchpoint/touchpoint.go",
+      "file": "touchpoint/skills_publish.go",
       "package": "touchpoint",
       "function": "(*Touchpoint).BuildManifest",
       "cyclomatic": 17,
       "cognitive": 28
     },
     {
-      "file": "touchpoint/touchpoint.go",
+      "file": "touchpoint/skills_publish.go",
       "package": "touchpoint",
       "function": "(*Touchpoint).skillSourceFingerprint",
       "cyclomatic": 11,
       "cognitive": 22
     },
     {
-      "file": "touchpoint/touchpoint.go",
+      "file": "touchpoint/skills_publish.go",
       "package": "touchpoint",
       "function": "diffManifests",
       "cyclomatic": 20,

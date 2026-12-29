@@ -36,13 +36,13 @@
 仅 dev/本地部署；生产环境使用公司 OIDC/OAuth 2.1 IdP access token，不使用本方式
 
 ```bash
-go run ./var/cabin1/tools/idp-mint.go -sub <subject> -dept <dept_id> -roles <roles_csv> -scope <scopes_csv> -max-sensitivity <S0-S3> -ttl <duration>
+go run ./scripts/idp-mint -sub <subject> -dept <dept_id> -roles <roles_csv> -scope <scopes_csv> -max-sensitivity <S0-S3> -ttl <duration>
 ```
 
 使用默认值的示例：
 
 ```bash
-go run ./var/cabin1/tools/idp-mint.go -sub user/it-ops -dept it-ops -roles approver -scope "*" -max-sensitivity S1 -ttl 2h
+go run ./scripts/idp-mint -sub user/it-ops -dept it-ops -roles approver -scope "*" -max-sensitivity S1 -ttl 2h
 ```
 
 | 参数 | 默认 | 说明 |

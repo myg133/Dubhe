@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"agentos/core/config"
+	"agentos/core/hub"
 	"agentos/shared/sign"
 )
 
@@ -58,14 +59,7 @@ type joinOutRecord struct {
 	UpdatedAtMs    int64    `json:"updated_at_ms,omitempty"`
 }
 
-type JoinStartInput struct {
-	Endpoint       string   `json:"endpoint"`
-	InviteCode     string   `json:"invite_code"`
-	AllowedDepts   []string `json:"allowed_depts"`
-	MaxSensitivity string   `json:"max_sensitivity,omitempty"`
-	Note           string   `json:"note,omitempty"`
-	OriginEndpoint string   `json:"origin_endpoint,omitempty"`
-}
+type JoinStartInput = hub.JoinStartInput
 
 type JoinRequestBody struct {
 	ProtocolVersion string   `json:"protocol_version"`

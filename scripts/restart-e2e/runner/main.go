@@ -1,16 +1,12 @@
 package main
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
-	"io"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -18,6 +14,7 @@ import (
 	"github.com/google/uuid"
 
 	"agentos/core/config"
+	e2e "agentos/scripts/e2e/harness"
 	"agentos/shared/identity"
 	"agentos/shared/sign"
 	"agentos/shared/temporalcli"
@@ -146,48 +143,20 @@ func info(format string, args ...any) {
 }
 
 func binaryName(name string) string {
-	if runtime.GOOS == "windows" {
-		return name + ".exe"
-	}
-	return name
+	return e2e.BinaryName(name)
 }
 
 func (h *harness) build() error {
-	targets := []struct{ out, pkg string }{
-		{binaryName("demo-system"), "./demo/cmd/demo-system"},
-		{binaryName("mcp-server"), "./demo/cmd/mcp-server"},
-		{binaryName("agentd"), "./core/cmd/agentd"},
-		{binaryName("touchpointd"), "./touchpoint/cmd/touchpointd"},
-	}
-	if err := os.MkdirAll(h.binDir, 0o755); err != nil {
-		return err
-	}
-	for _, t := range targets {
-		cmd := exec.Command("go", "build", "-o", filepath.Join(h.binDir, t.out), t.pkg)
-		cmd.Dir = h.root
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			return fmt.Errorf("build %s: %v\n%s", t.pkg, err, string(out))
-		}
-	}
-	return nil
+	return e2e.Build(h.root, h.binDir, e2e.Targets())
 }
 
 func freeAddr() (string, error) {
-	lis, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		return "", err
-	}
-	addr := lis.Addr().String()
-	_ = lis.Close()
-	return addr, nil
+	addr, _, err := e2e.FreeAddr()
+	return addr, err
 }
 
 func portOf(addr string) int {
-	_, p, _ := net.SplitHostPort(addr)
-	n := 0
-	_, _ = fmt.Sscanf(p, "%d", &n)
-	return n
+	return e2e.PortOf(addr)
 }
 
 func (h *harness) prepare() error {
@@ -501,49 +470,15 @@ func gatewayConnActive(st map[string]any, tpID string) bool {
 }
 
 func waitHTTP(url string, timeout time.Duration) error {
-	hc := &http.Client{Timeout: 1 * time.Second}
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		resp, err := hc.Get(url)
-		if err == nil {
-			_ = resp.Body.Close()
-			if resp.StatusCode == 200 {
-				return nil
-			}
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	return fmt.Errorf("timeout waiting for %s", url)
+	return e2e.WaitHTTP(url, timeout, 100*time.Millisecond)
 }
 
 func waitTCP(addr string, timeout time.Duration) error {
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		conn, err := net.DialTimeout("tcp", addr, 300*time.Millisecond)
-		if err == nil {
-			_ = conn.Close()
-			return nil
-		}
-		time.Sleep(150 * time.Millisecond)
-	}
-	return fmt.Errorf("timeout waiting for tcp %s", addr)
+	return e2e.WaitTCP(addr, timeout, 150*time.Millisecond)
 }
 
 func waitFor(timeout, interval time.Duration, desc string, fn func() (bool, error)) error {
-	deadline := time.Now().Add(timeout)
-	for {
-		ok, err := fn()
-		if err != nil {
-			return err
-		}
-		if ok {
-			return nil
-		}
-		if time.Now().After(deadline) {
-			return fmt.Errorf("timeout waiting for: %s", desc)
-		}
-		time.Sleep(interval)
-	}
+	return e2e.WaitFor(timeout, interval, desc, fn)
 }
 
 func waitChan(ch <-chan struct{}, timeout time.Duration, desc string) error {
@@ -556,137 +491,55 @@ func waitChan(ch <-chan struct{}, timeout time.Duration, desc string) error {
 }
 
 func (h *harness) api(method, path string, body any) (map[string]any, int, error) {
-	return h.doJSON(method, "http://"+h.controlAddr+path, body, map[string]string{"X-Admin-Token": h.adminToken})
+	return e2e.API(h.hc, h.controlAddr, h.adminToken, method, path, body, 16)
 }
 
 func (h *harness) apiAs(subject string, roles []string, method, path string, body any) (map[string]any, int, error) {
-	headers := map[string]string{"X-Admin-Token": h.adminToken}
-	if h.idpSigner != nil {
-		tok, err := h.idpSigner.Sign(identity.Claims{
-			Issuer:    "agentos-local-idp",
-			Subject:   subject,
-			Audience:  []string{"agentos-control"},
-			ExpiresAt: time.Now().Add(5 * time.Minute).Unix(),
-			DeptID:    "it-ops",
-			Roles:     roles,
-			JTI:       "jti-" + subject + "-" + uuid.NewString()[:8],
-		})
-		if err != nil {
-			return nil, 0, err
-		}
-		headers["Authorization"] = "Bearer " + tok
-	}
-	return h.doJSON(method, "http://"+h.controlAddr+path, body, headers)
+	return e2e.APIAs(h.hc, h.controlAddr, h.adminToken, h.idpSigner, subject, roles, method, path, body, 16)
 }
 
 func (h *harness) demoAPI(method, path string, body any) (map[string]any, int, error) {
-	return h.doJSON(method, "http://"+h.demoAddr+path, body, nil)
+	return e2e.DemoAPI(h.hc, h.demoAddr, method, path, body, 16)
 }
 
 func (h *harness) doJSON(method, url string, body any, headers map[string]string) (map[string]any, int, error) {
-	var rd io.Reader
-	if body != nil {
-		b, err := json.Marshal(body)
-		if err != nil {
-			return nil, 0, err
-		}
-		rd = bytes.NewReader(b)
-	}
-	req, err := http.NewRequest(method, url, rd)
-	if err != nil {
-		return nil, 0, err
-	}
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	for k, v := range headers {
-		req.Header.Set(k, v)
-	}
-	resp, err := h.hc.Do(req)
-	if err != nil {
-		return nil, 0, err
-	}
-	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
-	if err != nil {
-		return nil, resp.StatusCode, err
-	}
-	var m map[string]any
-	if err := json.Unmarshal(raw, &m); err != nil {
-		return nil, resp.StatusCode, fmt.Errorf("decode %s %s: %w (body=%s)", method, url, err, short(string(raw)))
-	}
-	return m, resp.StatusCode, nil
+	return e2e.DoJSON(h.hc, method, url, body, headers, 16)
 }
 
 func (h *harness) status() (map[string]any, error) {
-	m, code, err := h.api("GET", "/api/status", nil)
-	if err != nil {
-		return nil, err
-	}
-	if code != 200 {
-		return nil, fmt.Errorf("status HTTP %d: %v", code, m)
-	}
-	return m, nil
+	return e2e.Status(h.hc, h.controlAddr, h.adminToken, 16)
 }
 
 func asMap(v any) map[string]any {
-	if m, ok := v.(map[string]any); ok {
-		return m
-	}
-	return map[string]any{}
+	return e2e.AsMap(v)
 }
 
 func asList(v any) []any {
-	if l, ok := v.([]any); ok {
-		return l
-	}
-	return nil
+	return e2e.AsList(v)
 }
 
 func asStr(v any) string {
-	if s, ok := v.(string); ok {
-		return s
-	}
-	return ""
+	return e2e.AsStr(v)
 }
 
 func asNum(v any) float64 {
-	if f, ok := v.(float64); ok {
-		return f
-	}
-	return 0
+	return e2e.AsNum(v)
 }
 
 func asBool(v any) bool {
-	if b, ok := v.(bool); ok {
-		return b
-	}
-	return false
+	return e2e.AsBool(v)
 }
 
 func short(s string) string {
-	if len(s) <= 16 {
-		return s
-	}
-	return s[:16] + "…"
+	return e2e.Short(s, 16)
 }
 
 func statNum(st map[string]any, key string) int64 {
-	gw := asMap(st["gateway"])
-	stats := asMap(gw["stats"])
-	return int64(asNum(stats[key]))
+	return e2e.StatNum(st, key)
 }
 
 func ackedCursorOf(st map[string]any, source string) int64 {
-	gw := asMap(st["gateway"])
-	for _, c := range asList(gw["connections"]) {
-		cm := asMap(c)
-		acked := asMap(cm["acked_cursors"])
-		if v, ok := acked[source]; ok {
-			return int64(asNum(v))
-		}
-	}
-	return 0
+	return e2e.AckedCursorOf(st, source)
 }
 
 func connOf(st map[string]any, tpID string) map[string]any {

@@ -80,7 +80,7 @@ func TestR13AgentCardDocsURLAndExistingFields(t *testing.T) {
 	}
 	md := string(body)
 	for _, needle := range []string{
-		"星门接入手册", "hub.v1", "OIDC / OAuth 2.1", "go run ./var/cabin1/tools/idp-mint.go",
+		"星门接入手册", "hub.v1", "OIDC / OAuth 2.1", "go run ./scripts/idp-mint",
 		"client.hello", "intent.submit", "task.progress", "task.terminal", "approval.decision", "approval.request",
 		"subscription.set", "subscription.pull", "server.welcome", "error",
 		"/hub/v1/intents", "/hub/v1/tasks/{id}", "/hub/v1/approvals/{id}/decision", "/hub/v1/approvals/batch",
@@ -127,7 +127,7 @@ func TestR13AgentCardDocsURLAndExistingFields(t *testing.T) {
 		t.Fatalf("json docs production auth unexpected: %v", prod)
 	}
 	mint, _ := authDoc["development_local_mint"].(map[string]any)
-	if mint == nil || !strings.Contains(strAny(mint["command"]), "go run ./var/cabin1/tools/idp-mint.go") {
+	if mint == nil || !strings.Contains(strAny(mint["command"]), "go run ./scripts/idp-mint") {
 		t.Fatalf("json docs dev mint unexpected: %v", mint)
 	}
 	params, _ := mint["parameters"].([]any)

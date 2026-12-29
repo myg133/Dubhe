@@ -84,6 +84,55 @@ func TestEvaluateRules(t *testing.T) {
 			wantSub: "shared package may only depend on proto within module",
 		},
 		{
+			name:    "northbound_bridge",
+			pkgs:    []Package{{ImportPath: "agentos/northbound", Deps: []string{"agentos/core/bridge"}}},
+			wantMin: 1,
+			wantSub: "northbound package may only depend on core/hub",
+		},
+		{
+			name:    "northbound_situation",
+			pkgs:    []Package{{ImportPath: "agentos/northbound/situation_memory_rest", Deps: []string{"agentos/core/situation"}}},
+			wantMin: 1,
+			wantSub: "northbound package may only depend on core/hub",
+		},
+		{
+			name:    "northbound_scripts",
+			pkgs:    []Package{{ImportPath: "agentos/northbound", Deps: []string{"agentos/scripts/e2e/harness"}}},
+			wantMin: 1,
+			wantSub: "northbound package may only depend on core/hub",
+		},
+		{
+			name: "northbound_hub_clean",
+			pkgs: []Package{{
+				ImportPath: "agentos/northbound",
+				Deps:       []string{"agentos/core/hub", "agentos/shared/identity", "agentos/var/gen/proto/touchpoint/v1", "agentos/northbound/adapters/a2a"},
+			}},
+			wantMin: 0,
+		},
+		{
+			name:    "core_northbound",
+			pkgs:    []Package{{ImportPath: "agentos/core/hub", Deps: []string{"agentos/northbound"}}},
+			wantMin: 1,
+			wantSub: "core package other than core/app must not depend on agentos/northbound",
+		},
+		{
+			name:    "core_app_northbound_clean",
+			pkgs:    []Package{{ImportPath: "agentos/core/app", Deps: []string{"agentos/northbound", "agentos/core/hub"}}},
+			wantMin: 0,
+		},
+		{
+			name:    "core_dep_app",
+			pkgs:    []Package{{ImportPath: "agentos/core/hub", Deps: []string{"agentos/core/app"}}},
+			wantMin: 1,
+			wantSub: "core package must not depend on core/app",
+		},
+		{
+			name:    "core_cmd",
+			pkgs:    []Package{{ImportPath: "agentos/core/hub", Deps: []string{"agentos/cmd/agentd"}}},
+			wantMin: 1,
+			wantSub: "core package must not depend on agentos/cmd/agentd",
+		},
+		{
 			name: "clean_graph",
 			pkgs: []Package{
 				{ImportPath: "agentos/core/app", Deps: []string{"agentos/core/store", "agentos/core/inference"}},

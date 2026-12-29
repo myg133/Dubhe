@@ -12,6 +12,8 @@ func (s *Service) QuerySituation(ctx context.Context, ident Identity) (map[strin
 	return s.QuerySituationFiltered(ctx, ident, SituationFilter{})
 }
 
+type SituationCorrectionInput = situation.CorrectionInput
+
 type SituationFilter struct {
 	SystemID            string
 	EntityID            string
