@@ -1,0 +1,505 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>天枢 · Dubhe 星门下行回调推送设计（Stargate Callback Push）</title>
+<style>
+:root{--bg:#f3f5f8;--panel:#fff;--ink:#1f2937;--ink-strong:#0f172a;--muted:#64748b;--line:#e2e8f0;--line-strong:#cfd8e3;--soft:#f8fafc;--accent:#1d4ed8;--accent-soft:#eff6ff;--th:#f1f5f9;--code-bg:#0f172a;--code-ink:#e2e8f0;--inline-bg:#eef2f7}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:18px}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC","Source Han Sans SC",sans-serif;font-size:15.5px;line-height:1.78;-webkit-font-smoothing:antialiased}
+a{color:var(--accent);text-decoration:none}
+a:hover{text-decoration:underline}
+.layout{display:grid;grid-template-columns:310px minmax(0,1fr);align-items:start;min-height:100vh}
+.sidebar{position:sticky;top:0;height:100vh;overflow-y:auto;background:var(--panel);border-right:1px solid var(--line);padding:20px 12px 46px}
+.sidebar::-webkit-scrollbar{width:8px}
+.sidebar::-webkit-scrollbar-thumb{background:#dbe2ea;border-radius:8px}
+.side-brand{padding:0 10px 12px;border-bottom:1px solid #eef2f7;margin-bottom:10px}
+.brand-title{display:block;font-size:15px;font-weight:700;color:var(--ink-strong);line-height:1.45}
+.brand-title:hover{text-decoration:none;color:var(--accent)}
+.brand-sub{font-size:12px;color:var(--muted);margin-top:4px}
+.pagenav{display:flex;gap:6px;padding:0 8px 10px;flex-wrap:wrap}
+.pagenav a{font-size:12.5px;padding:4px 10px;border:1px solid #dbe2ea;border-radius:999px;color:#475569;background:#fff}
+.pagenav a.active{background:#0f172a;color:#fff;border-color:#0f172a}
+.pagenav a:hover{text-decoration:none;border-color:#94a3b8}
+.toc{font-size:12.8px}
+.toc ul{list-style:none;margin:0;padding:0}
+.toc li{margin:0}
+.toc a{display:block;padding:4px 9px;color:#475569;border-left:2px solid transparent;border-radius:5px;line-height:1.5;word-break:break-word}
+.toc a:hover{background:#f1f5f9;color:var(--ink-strong);text-decoration:none}
+.toc .toc-h2 > a{font-weight:650;color:var(--ink-strong);font-size:13.1px;margin-top:6px}
+.toc .toc-h3 > a{padding-left:16px;font-size:12.4px}
+.toc a.active{background:var(--accent-soft);color:var(--accent);border-left-color:#2563eb;font-weight:600}
+.content-col{padding:24px 34px 80px;min-width:0}
+.topbar{max-width:1040px;margin:0 auto 14px;display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:12.5px;color:#475569;line-height:1.6}
+.chip{background:#fff;border:1px solid #dbe2ea;border-radius:999px;padding:3px 10px;white-space:nowrap}
+.chip.primary{background:#0f172a;color:#fff;border-color:#0f172a}
+.quick{margin-left:auto;color:var(--muted)}
+.page{max-width:1040px;margin:0 auto;background:var(--panel);border:1px solid var(--line);border-radius:14px;box-shadow:0 10px 32px rgba(15,23,42,.06);padding:44px 58px 56px}
+article{min-width:0}
+h1,h2,h3,h4{color:var(--ink-strong);line-height:1.42;font-weight:700}
+h1{font-size:29px;margin:0 0 16px;letter-spacing:.2px;padding-bottom:16px;border-bottom:1px solid var(--line)}
+h2{position:relative;font-size:22px;margin:40px 0 14px;padding-top:18px;border-top:2px solid var(--line);scroll-margin-top:14px}
+h3{position:relative;font-size:18px;margin:26px 0 10px;scroll-margin-top:14px}
+h4{position:relative;font-size:15.6px;margin:20px 0 8px;color:#172554;scroll-margin-top:14px}
+h2:first-of-type{margin-top:24px}
+.anchor{position:absolute;left:-1.05em;top:0;color:#94a3b8;font-weight:400;opacity:0;transition:opacity .15s;text-decoration:none}
+h2:hover .anchor,h3:hover .anchor,h4:hover .anchor{opacity:1}
+.anchor:hover{text-decoration:none;color:var(--accent)}
+p{margin:9px 0}
+strong{color:var(--ink-strong);font-weight:680}
+article ul,article ol{margin:8px 0 12px;padding-left:1.55em}
+article li{margin:5px 0}
+article li>ul,article li>ol{margin:4px 0 6px}
+article ul{list-style:disc}
+article ul ul{list-style:circle}
+article hr{border:0;border-top:1px solid var(--line);margin:32px 0}
+article blockquote{margin:14px 0 18px;padding:12px 18px;background:var(--soft);border-left:4px solid #64748b;border-radius:0 8px 8px 0;color:#334155}
+article blockquote p{margin:3px 0;font-size:14px;line-height:1.7}
+article blockquote:first-of-type{background:#f1f5f9;border-left-color:#334155}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono","Courier New",monospace;font-size:.88em;background:var(--inline-bg);color:#0f172a;padding:1px 5px;border-radius:4px;border:1px solid #e2e8f0;word-break:break-word}
+pre{margin:14px 0 18px;padding:15px 18px;background:var(--code-bg);color:var(--code-ink);border-radius:9px;overflow-x:auto;line-height:1.58;font-size:13px}
+pre code{background:transparent;border:none;color:inherit;padding:0;font-size:13px;white-space:pre}
+.table-wrap{margin:12px 0 18px;overflow-x:auto;border:1px solid var(--line-strong);border-radius:9px;background:#fff}
+table{border-collapse:collapse;width:100%;margin:0;font-size:13.2px;line-height:1.62}
+thead th{background:var(--th);color:var(--ink-strong);font-weight:700;text-align:left;padding:9px 11px;border-bottom:2px solid var(--line-strong);border-right:1px solid var(--line);vertical-align:top}
+thead th:last-child{border-right:none}
+tbody td{padding:8px 11px;border-top:1px solid var(--line);border-right:1px solid var(--line);vertical-align:top;word-break:break-word}
+tbody td:last-child{border-right:none}
+tbody tr:nth-child(even){background:#fafcfe}
+tbody tr:hover{background:#f5f9ff}
+tbody td:first-child{color:var(--ink-strong)}
+.diagram{margin:16px 0 20px;padding:12px;border:1px solid var(--line);border-radius:12px;background:linear-gradient(180deg,#fbfdff,#f8fafc)}
+.svg-wrap{overflow-x:auto}
+.diagram svg{display:block;width:100%;min-width:760px;height:auto;font-family:inherit}
+.diagram figcaption{font-size:12.5px;color:var(--muted);text-align:center;margin-top:8px}
+.footer-note{max-width:1040px;margin:16px auto 0;text-align:center;color:#7b8a9c;font-size:12px;line-height:1.7}
+.back-top{position:fixed;right:22px;bottom:22px;border:1px solid #cbd5e1;background:#0f172a;color:#fff;font-size:12.5px;padding:8px 12px;border-radius:999px;cursor:pointer;opacity:0;pointer-events:none;transition:opacity .2s;box-shadow:0 6px 18px rgba(15,23,42,.22)}
+.back-top.show{opacity:.92;pointer-events:auto}
+.back-top:hover{opacity:1}
+@media (max-width:1080px){
+  .layout{display:block}
+  .sidebar{position:static;height:auto;max-height:380px;border-right:none;border-bottom:1px solid var(--line);padding:16px 14px 18px}
+  .content-col{padding:18px 12px 64px}
+  .page{padding:26px 18px 36px;border-radius:10px}
+  .topbar{padding:0 4px}
+  .quick{margin-left:0;width:100%}
+  h1{font-size:24px}
+  h2{font-size:20px}
+  h3{font-size:16.8px}
+  .anchor{display:none}
+  table{font-size:12.6px}
+  thead th,tbody td{padding:7px 8px}
+}
+@media print{
+  @page{margin:14mm 12mm}
+  body{background:#fff;font-size:10.5pt;line-height:1.62;color:#000}
+  .layout{display:block}
+  .sidebar,.topbar,.back-top,.footer-note{display:none!important}
+  .content-col{padding:0}
+  .page{max-width:none;border:none;border-radius:0;box-shadow:none;padding:0;margin:0}
+  h1{font-size:20pt;border-bottom:1pt solid #999;padding-bottom:8pt}
+  h2{font-size:15pt;margin:20pt 0 8pt;padding-top:10pt;border-top:1pt solid #bbb}
+  h3{font-size:12.5pt;margin:14pt 0 6pt}
+  h4{font-size:11pt;margin:10pt 0 4pt}
+  h2,h3,h4{break-after:avoid;page-break-after:avoid}
+  .anchor{display:none!important}
+  a{color:#000;text-decoration:none}
+  code{background:#f2f2f2;border:.5pt solid #ccc}
+  pre{background:#f5f5f5;color:#000;border:.5pt solid #ccc;white-space:pre-wrap;word-break:break-word}
+  pre code{color:#000}
+  .table-wrap{overflow:visible;border:.75pt solid #666;border-radius:0}
+  table{font-size:8.8pt;line-height:1.45}
+  thead{display:table-header-group}
+  thead th{background:#eee!important;border-bottom:1pt solid #666;padding:4pt 5pt;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+  tbody td{padding:3.5pt 5pt;border-top:.5pt solid #999}
+  .diagram{break-inside:avoid;border:.5pt solid #999}
+}
+</style>
+</head>
+<body>
+<div class="layout">
+<aside class="sidebar">
+  <div class="side-brand">
+    <a class="brand-title" href="stargate-callback-push.html">天枢 · Dubhe 星门回调推送设计</a>
+    <div class="brand-sub">R-21 · 设计定稿（未实现）</div>
+  </div>
+  <nav class="pagenav"><a href="stargate-callback-push.html" class="active">星门回调推送设计</a></nav>
+  <nav class="toc" aria-label="目录"><ul>
+<li class="toc-h2"><a href="#h-1">0. 结论速览</a></li>
+<li class="toc-h2"><a href="#h-2">1. 背景、目标与非目标</a></li>
+<li class="toc-h3"><a href="#h-3">1.1 现状与缺口</a></li>
+<li class="toc-h3"><a href="#h-4">1.2 本刀设计目标（六块）</a></li>
+<li class="toc-h3"><a href="#h-5">1.3 非目标与硬边界</a></li>
+<li class="toc-h3"><a href="#h-6">1.4 术语与概念口径（DEC-131）</a></li>
+<li class="toc-h3"><a href="#h-7">1.5 并行任务核查（如实记录）</a></li>
+<li class="toc-h2"><a href="#h-8">2. 协议层设计</a></li>
+<li class="toc-h3"><a href="#h-9">2.1 <code>client.hello</code> 回调声明</a></li>
+<li class="toc-h3"><a href="#h-10">2.2 challenge 握手与配置变更规则</a></li>
+<li class="toc-h3"><a href="#h-11">2.3 POST 通知信封与验签</a></li>
+<li class="toc-h3"><a href="#h-12">2.4 拉取与查询端点</a></li>
+<li class="toc-h3"><a href="#h-13">2.5 通知类型枚举与负载裁剪</a></li>
+<li class="toc-h3"><a href="#h-14">2.6 错误码（下一刀登记，本刀不改 SD §8.9）</a></li>
+<li class="toc-h3"><a href="#h-15">2.7 接入手册章节草案（下一刀生成，本刀不改手册）</a></li>
+<li class="toc-h2"><a href="#h-16">3. 投递管道与数据模型</a></li>
+<li class="toc-h3"><a href="#h-17">3.1 组件链路</a></li>
+<li class="toc-h3"><a href="#h-18">3.2 持久数据模型（bbolt 新桶，下一刀登记 TBL-C-30..32）</a></li>
+<li class="toc-h3"><a href="#h-19">3.3 收件箱、seq 游标与 pull 共存</a></li>
+<li class="toc-h3"><a href="#h-20">3.4 投递状态机</a></li>
+<li class="toc-h3"><a href="#h-21">3.5 重试、退避与死信降级</a></li>
+<li class="toc-h3"><a href="#h-22">3.6 队列深度、速率与配额约束</a></li>
+<li class="toc-h2"><a href="#h-23">4. 安全、治理与配额</a></li>
+<li class="toc-h3"><a href="#h-24">4.1 SSRF 防护策略</a></li>
+<li class="toc-h3"><a href="#h-25">4.2 认证、凭据与双向认证</a></li>
+<li class="toc-h3"><a href="#h-26">4.3 安全威胁清单与逐条对策</a></li>
+<li class="toc-h3"><a href="#h-27">4.4 治理、自注册与审计闭环</a></li>
+<li class="toc-h3"><a href="#h-28">4.5 配额与配置草案</a></li>
+<li class="toc-h2"><a href="#h-29">5. 与现有订阅 / WS streaming / pull 的关系</a></li>
+<li class="toc-h3"><a href="#h-30">5.1 三种下行模式对比</a></li>
+<li class="toc-h3"><a href="#h-31">5.2 共存与路由规则</a></li>
+<li class="toc-h3"><a href="#h-32">5.3 seq 语义对照</a></li>
+<li class="toc-h3"><a href="#h-33">5.4 降级与恢复路径</a></li>
+<li class="toc-h2"><a href="#h-34">6. A2A PushNotificationConfig 对齐</a></li>
+<li class="toc-h3"><a href="#h-35">6.1 映射到同一管道</a></li>
+<li class="toc-h3"><a href="#h-36">6.2 线格式与生命周期</a></li>
+<li class="toc-h2"><a href="#h-37">7. 测试方案与验收</a></li>
+<li class="toc-h3"><a href="#h-38">7.1 单元测试清单（下一刀实现，全部零注释）</a></li>
+<li class="toc-h3"><a href="#h-39">7.2 E2E 场景</a></li>
+<li class="toc-h3"><a href="#h-40">7.3 实测验收（宿主 agent <code>bot-launcher</code> 第一个回调客户端）</a></li>
+<li class="toc-h3"><a href="#h-41">7.4 门禁与证据</a></li>
+<li class="toc-h2"><a href="#h-42">8. 待用户拍板的设计取舍</a></li>
+<li class="toc-h2"><a href="#h-43">9. 下一刀实现工作包与边界</a></li>
+<li class="toc-h3"><a href="#h-44">9.1 工作包（仅规划，本刀不改代码）</a></li>
+<li class="toc-h3"><a href="#h-45">9.2 边界与残余（诚实）</a></li>
+<li class="toc-h2"><a href="#h-46">10. DEC 登记、roadmap 增量与本刀记录</a></li>
+<li class="toc-h3"><a href="#h-47">10.1 DEC-138（已登记至 SD §10）</a></li>
+<li class="toc-h3"><a href="#h-48">10.2 roadmap R-21（已登记至 roadmap §1.4 / §6）</a></li>
+<li class="toc-h3"><a href="#h-49">10.3 本刀变更、验证与并行记录</a></li>
+  </ul></nav>
+</aside>
+<div class="content-col">
+  <div class="topbar">
+    <span class="chip primary">离线阅读版</span>
+    <span class="chip">自包含 · 无外网资源</span>
+    <span class="chip">配套：系统设计 / 开发规范 / 路线图 / MS-11 决策门 / MS-13 评估</span>
+    <span class="quick"><a href="#top">返回顶部 ↑</a></span>
+  </div>
+  <div class="page" id="top">
+  <article>
+<h1>天枢 · Dubhe 星门下行回调推送设计（Stargate Callback Push）</h1>
+<blockquote><p>状态：设计定稿 · 2026-12-29（本刀只设计，不改代码、不部署；实现为下一刀，启动前待用户拍板 §8 取舍项）</p><p>依据：用户 2026-12-29 23:46 确认要做「缺的那块」——星核主动向不常驻的外部 agent 投递通知（回调推送），先明确工作内容；范围为主对话已确认的六块（协议层、投递管道、安全、治理与配额、A2A 对齐、测试方案与实测验收）</p><p>关联：<code>docs/design/system-design.md</code> §3.3 / §8.3 / §8.5 / §8.9 / §10 DEC-138；<code>docs/design/roadmap.md</code> §1.4 R-21；<code>docs/design/star-bridge-design.md</code> 体例参照；下一刀同步 <code>docs/onboarding/hub-onboarding.md</code> 手册章节与 <code>docs/design/system-design.md</code> 契约主表</p><p>概念命名：遵循 DEC-131，正文用「星核 / 星门 / 星锚 / 星桥 / 外部 agent」具体概念，机器层字段保持 <code>callback_*</code>、<code>hub.v1</code> 等既有命名</p><p>并行说明：另一任务「星门读请求审计补全」（会话 <code>mvs_ef49ed96ae744eb0ab36d570fb41140c</code>，worktree <code>.worktrees/stargate-read-audit</code>，分支 <code>feat/stargate-read-audit</code>）开工前核查时状态 <code>started</code>，正在修改 <code>core/hub/auth.go</code>、<code>northbound/{auth,server}.go</code> 及 <code>web/console</code> 读审计代码；本刀在独立 worktree <code>.worktrees/stargate-callback-push</code>（分支 <code>docs/stargate-callback-push</code>）只改 <code>docs/design/</code> 与 roadmap，不触碰其代码文件；读审计口径衔接见 §4.4</p><p>说明：本文不含任何密钥、令牌、私钥或真实回调地址；示例均为占位文本</p></blockquote>
+<h2 id="h-1"><a class="anchor" href="#h-1">#</a>0. 结论速览</h2>
+<div class="table-wrap"><table><thead><tr><th>维度</th><th>设计结论</th></tr></thead><tbody><tr><td>定位</td><td>星门（北向接入网关）为不常驻的外部 agent 增加 HTTPS 回调推送通道，作为现有订阅的第三种下行形态；不替代 WS streaming/pull，不新增权威状态</td></tr><tr><td>协议声明</td><td><code>client.hello</code> 新增可选 <code>callback</code> 对象：<code>url</code> + <code>credential{hmac_secret, bearer_token?}</code> + <code>notify{types, topics, filters?}</code>；缺省时与现行行为逐字一致；<code>capabilities.push</code> 语义不变</td></tr><tr><td>控制权验证</td><td>注册后星门向 <code>callback.url</code> 发送 HMAC 签名 challenge POST，接收端在时限内回显 <code>challenge_id + nonce</code> 才置 <code>active</code>；变更 URL 或凭据重新 challenge；旧配置在新 challenge 成功前保持有效，成功后原子切换</td></tr><tr><td>通知类型</td><td>枚举仅三类：<code>event</code>（普通订阅事件）、<code>task.terminal</code>（任务终态）、<code>approval.request</code>（待审批请求）；按既有可见性/敏感度裁剪，每个 hub 事件对每个订阅至多生成一条通知</td></tr><tr><td>投递管道</td><td>新增 bbolt 持久回调收件箱与每订阅单调 <code>seq</code>；回调投递与拉取共用同一收件箱与游标；<code>delivery_id</code> 稳定实现重试幂等；支持退避重试、死信、降级为 pull、断线补拉</td></tr><tr><td>POST 信封</td><td><code>callback.v1</code> JSON 信封（<code>seq/主题/通知类型/时间戳/负载</code>）；请求头携带 <code>X-Dubhe-Signature: sha256=&lt;HMAC-SHA256(secret, timestamp + &quot;.&quot; + raw_body)&gt;</code>、<code>X-Dubhe-Delivery-Id</code>、<code>X-Dubhe-Timestamp</code> 等；接收端 2xx 视为确认，按 <code>delivery_id</code>/<code>seq</code> 去重，时间戳窗默认 ±5 分钟防重放</td></tr><tr><td>安全</td><td>仅 HTTPS；默认拒绝环回/内网/链路本地/云元数据/CGNAT/组播等保留网段；DNS 解析与连接时双重校验并钉住 IP、禁重定向、禁代理；可配精确 <code>allowed_hosts</code> 白名单，私网/回环例外需显式 <code>allow_private=true</code> + <code>allowed_private_hosts</code>；可选 agent 签发 Bearer 实现双向认证；凭据加密存储、不落日志/审计</td></tr><tr><td>审计闭环</td><td>每次投递尝试写一条 append-only 签名审计记录（新增 <code>event_type=callback</code>），与并行读审计任务的 <code>event_type=auth</code>（<code>decision=allowed</code>）共同构成外部 agent 的「读 + 推」完整审计闭环；不含密钥、令牌、完整 URL、响应体或业务正文</td></tr><tr><td>治理与配额</td><td>已认证 IdP 主体在 <code>client.hello</code> 自注册自己的回调，无需人工审批，全程审计；默认总开关关闭；订阅数、队列深度、TTL、投递速率、全局速率、challenge 频率均有上限</td></tr><tr><td>A2A 对齐</td><td><code>tasks/pushNotificationConfig/set|get|list|delete</code> 与 <code>SendMessage.configuration.pushNotificationConfig</code> 映射到同一挑战、收件箱、投递与审计管道；A2A 线格式为任务作用域 Task 载荷，Agent Card <code>pushNotifications</code> 随开关置真</td></tr><tr><td>测试与验收</td><td>单测覆盖 URL/SSRF、challenge、签名、收件箱 seq、重试/死信、配额、审计、A2A、通道优先级；E2E 覆盖注册→推送→验签→断线补投→死信→pull 兜底；实测验收以宿主 agent <code>bot-launcher</code> 作为第一个回调客户端</td></tr><tr><td>当前状态</td><td>仅完成设计文档与 SD DEC-138 / roadmap R-21 登记；未改产品代码、未部署、VM 零变更；下一刀按 §9 工作包实现</td></tr></tbody></table></div>
+<h2 id="h-2"><a class="anchor" href="#h-2">#</a>1. 背景、目标与非目标</h2>
+<h3 id="h-3"><a class="anchor" href="#h-3">#</a>1.1 现状与缺口</h3>
+<ol><li><strong>现有订阅推送只在 WS 连接存活期间有效</strong>：<code>northbound.Server</code> 为每个 WS 会话在内存中维护 <code>Subscriptions</code> 与 <code>Pull</code> 队列；<code>dispatchEvent</code> 把事件写入 <code>Session.Out</code>（容量 256），写失败或队列满时把该会话标记为 push 不可用并降级到会话内 <code>subscription.pull</code>。WS 断开后会话 TTL（默认 30 分钟）到期即清理，未投递事件不跨会话保留。</li><li><strong>现有拉取依赖会话或轮询</strong>：<code>GET /hub/v1/notifications</code> 需要找到该主体的在线会话，<code>subscription.pull</code> 的 <code>seq</code> 是会话内拉取序号（从 1 递增，新会话为空）；不常驻的外部 agent 无法靠固定游标跨重启补拉。</li><li><strong>现有 hub 订阅 feed 是内存派生态</strong>：<code>core/hub.PollEvents</code> 以 40ms 轮询任务/审批/漏斗/审计/态势变化派生 <code>Event{seq,topic,...}</code>，内存保存最近 1024 条，<code>feedSeq</code> 重启归零；这套序号只适合在线会话增量推送，不能直接作为持久回调游标。</li><li><strong>A2A 尚无 push</strong>：Agent Card 的 <code>capabilities.pushNotifications</code> 固定为 <code>false</code>，A2A 适配器只有 <code>SendMessage/SendStreamingMessage/GetTask/ListTasks</code>，没有 <code>PushNotificationConfig</code> 方法；外部 A2A agent 只能轮询或依赖 SSE 连接。</li><li><strong>审批通知 Webhook 是审批专用路径</strong>：<code>core/notify</code> 只发送审批待办/提醒的固定摘要，不支持订阅范围、多通知类型、challenge、持久补拉或 A2A 映射，不能直接复用来承载通用回调推送。</li></ol>
+<p>因此需要补齐「星核主动向不常驻外部 agent 投递通知」：有身份、有范围、有控制权验证、有持久游标、有安全出站、有重试死信、有审计与配额，并且与现有 WS streaming/pull 三种下行模式共存。</p>
+<h3 id="h-4"><a class="anchor" href="#h-4">#</a>1.2 本刀设计目标（六块）</h3>
+<ol><li><strong>协议层</strong>：<code>client.hello</code> 回调声明（<code>callback_url</code> + 凭据 + 通知范围）、challenge 握手（nonce 回显证明控制权）、向后兼容、手册章节草案。</li><li><strong>投递管道</strong>：持久订阅收件箱与 <code>seq</code> 游标（与 pull 共存、幂等、断线补拉）、POST 信封（seq/主题/HMAC 签名/时间戳防重放）、退避重试与死信降级、通知类型枚举（事件/任务终态/审批请求）。</li><li><strong>安全</strong>：SSRF 防护（https、禁内网段、白名单可配）、可选双向认证（agent 发的 Bearer 凭据）、每次投递进签名审计链（与并行读审计任务合成闭环）。</li><li><strong>治理与配额</strong>：requester 自注册 + 审计、变更 URL 重新 challenge、投递速率与队列深度限额。</li><li><strong>A2A 对齐</strong>：<code>PushNotificationConfig</code> 映射到同一管道。</li><li><strong>测试方案</strong>：单测清单 + E2E 场景（注册→推送→验签→断线补投→死信→pull 兜底）+ 实测验收（宿主 agent <code>bot-launcher</code> 当第一个回调客户端）。</li></ol>
+<h3 id="h-5"><a class="anchor" href="#h-5">#</a>1.3 非目标与硬边界</h3>
+<ul><li>本刀<strong>不改任何代码</strong>、不改设计外文档、不部署、VM 零变更；实现是下一刀，启动前先等用户对 §8 的取舍项拍板。</li><li><strong>不改变现有 WS streaming 与 pull 语义</strong>：既有客户端的 <code>client.hello</code>、<code>capabilities.push</code> 协商、<code>subscription.set/push/pull</code>、<code>GET /hub/v1/notifications</code>（不带 <code>callback_id</code> 时）保持原行为；回调声明只增加可选路径。</li><li><strong>不保证 exactly-once</strong>：回调是 at-least-once；接收端必须以 <code>delivery_id</code> / <code>(callback_id, seq)</code> 幂等去重，重复投递与 pull 重叠读取是预期现象。</li><li><strong>回调不是授权通道</strong>：回调只做唤醒与摘要；审批决定、任务操作、急停/接管等仍必须由外部 agent 凭自己的 IdP 令牌走既有 REST/WS，信封不携带审批票据、带外链接、IdP 令牌、RequesterToken、原始工具参数或系统凭据。</li><li><strong>不改写权威状态</strong>：通知是派生数据；外部 agent 收到通知后仍以 <code>GET /hub/v1/tasks/{id}</code>、<code>GET /hub/v1/approvals/{id}</code> 等权威查询为准。</li><li><strong>v1 不提供</strong>：回调出站 mTLS（只提供 HMAC + 可选 Bearer，mTLS client cert 列为后续）、控制台新页面（后续可基于 <code>GET /hub/v1/callbacks</code> 与审计呈现）、跨星核多实例回调调度（星门当前单实例；多实例需共享队列/选主，列为边界）、任意第三方 Webhook 管理后台。</li><li>不新增第二套身份、授权、任务或审批状态机；回调订阅只复用 <code>hub.Identity</code> 与现有可见性/敏感度裁剪。</li></ul>
+<h3 id="h-6"><a class="anchor" href="#h-6">#</a>1.4 术语与概念口径（DEC-131）</h3>
+<div class="table-wrap"><table><thead><tr><th>概念</th><th>含义</th></tr></thead><tbody><tr><td>星核</td><td><code>agentd</code> 进程；持有权威状态与治理关口</td></tr><tr><td>星门</td><td>北向接入网关 <code>northbound/</code>；本设计的协议、订阅、回调收件箱与出站投递都归它</td></tr><tr><td>星锚</td><td>南向系统连接（原「系统触点」）；与回调客户端无关</td></tr><tr><td>星桥</td><td>核间联邦机制；与回调客户端无关</td></tr><tr><td>外部 agent</td><td>使用星门接入协议/A2A 的外部非人类客户端；本设计的服务对象</td></tr><tr><td>回调订阅</td><td>外部 agent 以 IdP 身份在星门登记的一条持久通知订阅；具有 <code>callback_id</code>、持久 <code>seq</code> 与回调收件箱</td></tr><tr><td>回调端点</td><td>外部 agent 自己运行的 HTTPS 接收端，即 <code>callback.url</code></td></tr></tbody></table></div>
+<p>界面文案（如有后续展示）使用「星门 · 回调订阅」等具体概念，不使用泛称「触点」；机器字段 <code>callback_*</code>、<code>hub.v1</code>、<code>touchpoint_id</code> 等不因概念文案改名。</p>
+<h3 id="h-7"><a class="anchor" href="#h-7">#</a>1.5 并行任务核查（如实记录）</h3>
+<ul><li>开工前核查时间：2026-12-29 23:48–23:50（本地时间）。</li><li>并行任务「星门读请求审计补全」会话 <code>mvs_ef49ed96ae744eb0ab36d570fb41140c</code> 状态 <code>started</code>，正在独立 worktree <code>D:\Projects\agent_OS\.worktrees\stargate-read-audit</code>（分支 <code>feat/stargate-read-audit</code>）改代码：已观察到 <code>core/hub/auth.go</code>、<code>northbound/auth.go</code>、<code>northbound/server.go</code>、<code>web/console/js/api/client.js</code>、<code>web/console/js/lib/format.js</code>；其设计决定为「外部主体认证 GET 全量写 <code>event_type=auth</code>、<code>decision=allowed</code> 的精简 JSON 审计；控制台通过 <code>X-Client-Id: console-web</code> 识别并采用首次必记、其后每 300 次采样 1 条」。</li><li>本刀 worktree <code>D:\Projects\agent_OS\.worktrees\stargate-callback-push</code>（分支 <code>docs/stargate-callback-push</code>）只修改 <code>docs/design/stargate-callback-push.md</code>/<code>.html</code>、<code>docs/design/system-design.md</code>/<code>.html</code>（仅 DEC-138 行）、<code>docs/design/roadmap.md</code>/<code>.html</code>（R-21 条目、进度补充与状态表行）；与读审计任务修改的代码文件不重叠，未改动其文件；审计口径在 §4.4 对齐。</li></ul>
+<h2 id="h-8"><a class="anchor" href="#h-8">#</a>2. 协议层设计</h2>
+<h3 id="h-9"><a class="anchor" href="#h-9">#</a>2.1 <code>client.hello</code> 回调声明</h3>
+<p>在 <code>client.hello</code> 的 payload 中新增<strong>可选</strong>对象 <code>callback</code>；既有字段、<code>client_type</code> 枚举、<code>capabilities</code> 协商、首帧/重复 hello 规则保持不变。只有显式携带 <code>callback</code> 的客户端才会启用回调，且不要求 <code>streaming=true</code>。</p>
+<div class="table-wrap"><table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>定义与约束</th></tr></thead><tbody><tr><td><code>callback</code></td><td>object</td><td>否</td><td>回调声明。缺省 = 不声明；旧客户端完全不受影响；同连接重复 hello 仍按既有规则 400 <code>ERR_CN_UNSUPPORTED_TYPE</code>，变更配置需新建 WSS 连接重发 hello（或走 A2A 方法）</td></tr><tr><td><code>callback.url</code></td><td>string</td><td>是</td><td>回调端点绝对 URL；只允许 <code>https://</code>；禁止 userinfo、fragment、query（v1 不允许查询串，避免密钥进 URL/日志与签名歧义）；大小写归一化 host；默认端口 443；长度 ≤ 2048；解析到私网/环回等按 §4.1 处理</td></tr><tr><td><code>callback.credential</code></td><td>object</td><td>是</td><td>回调凭据集合；只接受当前连接 TLS 内传输，服务端加密存储，不回显、不写日志/审计</td></tr><tr><td><code>callback.credential.hmac_secret</code></td><td>string</td><td>是</td><td>HMAC-SHA256 共享密钥的 base64url（无 padding），解码后长度 32–64 字节；用于信封、challenge 签名；轮换通过重新 hello 并重新 challenge 完成</td></tr><tr><td><code>callback.credential.bearer_token</code></td><td>string</td><td>否</td><td>外部 agent（回调接收端）签发给星核的不透明 Bearer 凭据；长度 1–4096 字节，禁止控制字符/换行；每次回调 POST（含 challenge）放在 <code>Authorization: Bearer &lt;value&gt;</code>；省略则不做双向 Bearer 认证</td></tr><tr><td><code>callback.notify</code></td><td>object</td><td>是</td><td>通知范围；与订阅 <code>filters</code> 一起决定哪些事件进入回调收件箱</td></tr><tr><td><code>callback.notify.types</code></td><td>string[]</td><td>是</td><td>非空、去重后至少 1 项；合法枚举 <code>event</code>、<code>task.terminal</code>、<code>approval.request</code>；未知值 400 <code>ERR_CN_UNSUPPORTED_TYPE</code></td></tr><tr><td><code>callback.notify.topics</code></td><td>string[]</td><td>否</td><td>既有订阅主题子集：<code>funnel</code>、<code>tasks</code>、<code>approvals</code>、<code>audit</code>、<code>situation</code>、<code>notices</code>；省略时默认 <code>[&quot;tasks&quot;,&quot;approvals&quot;]</code>；包含 <code>task.terminal</code> 时必须含 <code>tasks</code>；包含 <code>approval.request</code> 时必须含 <code>approvals</code>；非法主题 400</td></tr><tr><td><code>callback.notify.filters</code></td><td>object</td><td>否</td><td>既有过滤键子集：<code>dept_id</code>、<code>task_id</code>、<code>requester</code>；<code>requester</code> 必须等于认证主体 <code>sub</code>（否则 403/400）；未知键 400；过滤器只缩小范围，不能扩大可见性/敏感度</td></tr><tr><td><code>capabilities.push</code></td><td>bool</td><td>否</td><td>维持原语义：仅控制 WS 会话内 <code>subscription.push</code> 与降级协商；回调声明与它独立，不因声明 callback 改写能力协商结果</td></tr></tbody></table></div>
+<p>原生回调订阅的自然键为 <code>(认证主体 sub, client_id)</code>：同一主体同一 <code>client_id</code> 只有一个原生回调订阅，服务端分配 <code>callback_id</code>（<code>cb-</code> + 12 位十六进制），重连同一配置复用该 <code>callback_id</code>、收件箱与 <code>seq</code>；不同 <code>client_id</code> 可各自声明，受每主体订阅配额限制。<code>client.hello</code> 示例（仅展示 payload，外层仍为既有 <code>hub.v1</code> 信封）：</p>
+<pre><code>{
+  &quot;client_id&quot;: &quot;host-agent-bot-launcher&quot;,
+  &quot;client_type&quot;: &quot;other&quot;,
+  &quot;capabilities&quot;: {
+    &quot;streaming&quot;: false,
+    &quot;approval_ui&quot;: false,
+    &quot;rich_media&quot;: false,
+    &quot;push&quot;: true,
+    &quot;async&quot;: true,
+    &quot;max_message_bytes&quot;: 65536
+  },
+  &quot;locale&quot;: &quot;zh&quot;,
+  &quot;idp_token&quot;: &quot;&lt;IdP access token&gt;&quot;,
+  &quot;callback&quot;: {
+    &quot;url&quot;: &quot;https://host-agent.example:8443/hooks/dubhe&quot;,
+    &quot;credential&quot;: {
+      &quot;hmac_secret&quot;: &quot;&lt;base64url-32B-shared-secret&gt;&quot;,
+      &quot;bearer_token&quot;: &quot;&lt;optional-agent-issued-token&gt;&quot;
+    },
+    &quot;notify&quot;: {
+      &quot;types&quot;: [&quot;event&quot;, &quot;task.terminal&quot;, &quot;approval.request&quot;],
+      &quot;topics&quot;: [&quot;tasks&quot;, &quot;approvals&quot;],
+      &quot;filters&quot;: {&quot;dept_id&quot;: &quot;it-ops&quot;}
+    }
+  }
+}</code></pre>
+<p><code>server.welcome</code> 仅在本次 hello 携带 <code>callback</code> 时增加可选字段（旧客户端不声明则无该字段，JSON 输出与现行一致）：</p>
+<pre><code>{
+  &quot;callback&quot;: {
+    &quot;callback_id&quot;: &quot;cb-7f3a9c2d1e4b&quot;,
+    &quot;state&quot;: &quot;challenge_pending&quot;,
+    &quot;challenge_id&quot;: &quot;chl-2c0d8e1a9f3b&quot;,
+    &quot;expires_at_ms&quot;: 1798560060000,
+    &quot;notify&quot;: {
+      &quot;types&quot;: [&quot;event&quot;, &quot;task.terminal&quot;, &quot;approval.request&quot;],
+      &quot;topics&quot;: [&quot;tasks&quot;, &quot;approvals&quot;],
+      &quot;filters&quot;: {&quot;dept_id&quot;: &quot;it-ops&quot;}
+    }
+  }
+}</code></pre>
+<p><code>state</code> 取值：<code>challenge_pending</code>、<code>active</code>、<code>rejected</code>、<code>degraded</code>、<code>expired</code>、<code>revoked</code>。当 <code>security.callback_push.enabled=false</code> 或 URL 策略拒绝时，hello 仍成功（客户端可继续用 WS/pull），<code>callback.state=rejected</code> 且 <code>reason</code> 只返回通用类别（<code>disabled</code> / <code>url_blocked</code>），详细原因只进审计，避免把内网策略当探测预言机。</p>
+<p>服务端在 challenge 结果变化后通过既有 WS 连接推送新增的可选消息 <code>callback.status</code>（旧客户端永不触发、也不会收到）：</p>
+<pre><code>{
+  &quot;v&quot;: &quot;hub.v1&quot;,
+  &quot;id&quot;: &quot;msg-6a1b0c2d3e4f&quot;,
+  &quot;type&quot;: &quot;callback.status&quot;,
+  &quot;ts_ms&quot;: 1798560001200,
+  &quot;session_id&quot;: &quot;sess-0123456789ab&quot;,
+  &quot;payload&quot;: {
+    &quot;callback_id&quot;: &quot;cb-7f3a9c2d1e4b&quot;,
+    &quot;state&quot;: &quot;active&quot;,
+    &quot;reason&quot;: &quot;challenge_verified&quot;,
+    &quot;expires_at_ms&quot;: 1798646401200
+  }
+}</code></pre>
+<h3 id="h-10"><a class="anchor" href="#h-10">#</a>2.2 challenge 握手与配置变更规则</h3>
+<p><strong>目的</strong>：证明声明者确实控制 <code>callback.url</code> 对应的 HTTPS 接收端，且防止未验证端点/内部服务被当作回调目标。<strong>流程</strong>：</p>
+<pre><code>外部 agent                        星门（northbound）                       回调接收端
+    |-- client.hello(callback) --------&gt;|                                      |
+    |&lt;-- server.welcome(pending) -------| 校验 schema/凭据/URL 策略            |
+    |                                   | 生成 callback_id + challenge_id     |
+    |                                   | 存 pending(nonce_hash, TTL)         |
+    |                                   |-- POST challenge（HMAC + nonce）---&gt;|
+    |                                   |&lt;-- 200 {challenge_id, nonce} -------|
+    |                                   | 校验 nonce + TTL，置 active         |
+    |&lt;-- callback.status(active) -------| 写审计 callback/challenge_succeeded |
+    |-- （可断开 WS，订阅持久保留）       |                                      |</code></pre>
+<ul><li><strong>challenge 请求</strong>：POST 到 <code>callback.url</code>，使用与通知信封相同的签名/时间戳/可选 Bearer 头；<code>X-Dubhe-Challenge-Id</code> 标识挑战。请求体：</li></ul>
+<pre><code>{
+  &quot;v&quot;: &quot;callback.v1&quot;,
+  &quot;kind&quot;: &quot;challenge&quot;,
+  &quot;callback_id&quot;: &quot;cb-7f3a9c2d1e4b&quot;,
+  &quot;challenge_id&quot;: &quot;chl-2c0d8e1a9f3b&quot;,
+  &quot;nonce&quot;: &quot;&lt;base64url-24B-random&gt;&quot;,
+  &quot;ts_ms&quot;: 1798560000000,
+  &quot;expires_at_ms&quot;: 1798560060000,
+  &quot;sender&quot;: {&quot;core_id&quot;: &quot;hub-a&quot;}
+}</code></pre>
+<ul><li><strong>接收端应答</strong>：HTTP 2xx（5 秒内）且响应体为 JSON <code>{&quot;challenge_id&quot;:&quot;chl-...&quot;,&quot;nonce&quot;:&quot;&lt;原样回显&gt;&quot;}</code>；同时校验 HMAC 签名、时间戳窗、可选 Bearer。响应体上限 4 KiB；不跟随重定向；非 JSON/不匹配/超时/3xx 均失败。</li><li><strong>有效期与重试</strong>：<code>challenge_ttl_ms</code> 默认 60000（可配范围 5000–600000，待用户拍板默认值见 §8 OPEN-02）；TTL 内最多投递 3 次（首次立即，重试退避 1s/2s，只对网络错误/超时/5xx 重试）；同一 <code>challenge_id</code>、<code>nonce</code> 不变；nonce 只存哈希，一次性使用。过期或次数耗尽 → <code>state=rejected</code>，写 <code>callback/challenge_failed</code> 审计；不放大扫描（challenge 创建本身受 §4.5 频率限制）。</li><li><strong>激活与有效期</strong>：成功 → <code>state=active</code>，<code>expires_at_ms = now + subscription_ttl_ms</code>（默认 86400000，见 §8 OPEN-04）；写 <code>callback/challenge_succeeded</code> 审计并推送 <code>callback.status</code>。订阅持久化在 bbolt，<strong>不随 WS 断开而删除</strong>；重新 hello 且配置指纹（URL、凭据、通知范围）未变且仍 active 时，仅续期/刷新身份快照并复用 <code>callback_id</code>/收件箱/<code>seq</code>，不重复 challenge。</li><li><strong>变更 URL 或凭据</strong>：重新建立 WSS 连接发 hello（同 <code>(sub, client_id)</code>）→ 生成新 <code>challenge_id</code>、复用原 <code>callback_id</code> 与收件箱 <code>seq</code>；在新 challenge 成功前<strong>旧 URL/凭据保持 active 并继续投递</strong>（避免通知空窗），成功后原子切换端点/凭据/通知范围并写 <code>callback/config_changed</code> 审计；challenge 失败则丢弃待替换配置，旧配置继续有效。仅修改 <code>notify</code> 范围/过滤器（URL/凭据不变）时在 active 状态下校验后立即生效并写 <code>callback/config_changed</code>，不强制重新 challenge；若订阅当前为 <code>challenge_pending</code>/<code>degraded</code>/<code>expired</code>，任何变更都要重新 challenge。</li><li><strong>到期、撤销与降级恢复</strong>：超过 <code>expires_at_ms</code> 无续期 → <code>expired</code>，停止入队与投递并写 <code>callback/expired</code> 审计；已入队项保留至 TTL，可通过 pull 读出。<code>DELETE /hub/v1/callbacks/{id}</code> → <code>revoked</code>，删除密文凭据并停止投递，写 <code>callback/revoked</code> 审计。<code>degraded</code> 需重新 hello/重 challenge 成功才能回到 <code>active</code>（见 §3.5）。</li><li><strong>状态查询</strong>：<code>GET /hub/v1/callbacks</code> 返回当前主体所有回调订阅的状态视图（见 §2.4），供无 WS 会话的 agent 轮询 challenge 结果。</li></ul>
+<h3 id="h-11"><a class="anchor" href="#h-11">#</a>2.3 POST 通知信封与验签</h3>
+<p><strong>请求头</strong>（所有通知与 challenge 共用）：</p>
+<div class="table-wrap"><table><thead><tr><th>头</th><th>必填</th><th>示例/格式</th><th>说明</th></tr></thead><tbody><tr><td><code>Content-Type</code></td><td>是</td><td><code>application/json</code></td><td>UTF-8 JSON 原始体</td></tr><tr><td><code>User-Agent</code></td><td>是</td><td><code>Dubhe-Callback/1.0</code></td><td>固定标识</td></tr><tr><td><code>X-Dubhe-Callback-Id</code></td><td>是</td><td><code>cb-7f3a9c2d1e4b</code></td><td>回调订阅 ID</td></tr><tr><td><code>X-Dubhe-Delivery-Id</code></td><td>是</td><td><code>dlv-2a91c6e4b8d0f317</code></td><td>稳定幂等键，重试不变</td></tr><tr><td><code>X-Dubhe-Seq</code></td><td>是</td><td><code>42</code></td><td>该订阅收件箱持久序号</td></tr><tr><td><code>X-Dubhe-Notification-Type</code></td><td>是</td><td><code>task.terminal</code></td><td>三枚举之一；challenge 为 <code>challenge</code></td></tr><tr><td><code>X-Dubhe-Attempt</code></td><td>是</td><td><code>1</code></td><td>第几次投递尝试，从 1 递增</td></tr><tr><td><code>X-Dubhe-Timestamp</code></td><td>是</td><td><code>1798560123456</code></td><td>Unix 毫秒；必须等于 body <code>ts_ms</code></td></tr><tr><td><code>X-Dubhe-Signature</code></td><td>是</td><td><code>sha256=&lt;64位小写hex&gt;</code></td><td><code>HMAC-SHA256(hmac_secret, X-Dubhe-Timestamp + &quot;.&quot; + 原始 body 字节)</code> 的十六进制</td></tr><tr><td><code>Authorization</code></td><td>否</td><td><code>Bearer &lt;agent签发凭据&gt;</code></td><td>仅当声明了 <code>callback.credential.bearer_token</code> 时发送</td></tr></tbody></table></div>
+<p><strong>通知信封 JSON 示例</strong>（<code>callback.v1</code>，<code>task.terminal</code>）：</p>
+<pre><code>{
+  &quot;v&quot;: &quot;callback.v1&quot;,
+  &quot;kind&quot;: &quot;notification&quot;,
+  &quot;callback_id&quot;: &quot;cb-7f3a9c2d1e4b&quot;,
+  &quot;delivery_id&quot;: &quot;dlv-2a91c6e4b8d0f317&quot;,
+  &quot;seq&quot;: 42,
+  &quot;notification_type&quot;: &quot;task.terminal&quot;,
+  &quot;topic&quot;: &quot;tasks&quot;,
+  &quot;ts_ms&quot;: 1798560123456,
+  &quot;attempt&quot;: 1,
+  &quot;sender&quot;: {&quot;core_id&quot;: &quot;hub-a&quot;},
+  &quot;sensitivity&quot;: &quot;S1&quot;,
+  &quot;trace_id&quot;: &quot;0123456789abcdef0123456789abcdef&quot;,
+  &quot;payload&quot;: {
+    &quot;task_id&quot;: &quot;task-0123456789ab&quot;,
+    &quot;state&quot;: &quot;succeeded&quot;,
+    &quot;status&quot;: &quot;succeeded&quot;,
+    &quot;terminal&quot;: true,
+    &quot;summary&quot;: &quot;已核对工单并完成更新&quot;,
+    &quot;manifest_id&quot;: &quot;mf-0123456789ab&quot;,
+    &quot;audit_receipt&quot;: {
+      &quot;audit_id&quot;: &quot;aud-0123456789ab&quot;,
+      &quot;seq&quot;: 231,
+      &quot;record_hash&quot;: &quot;sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef&quot;
+    }
+  }
+}</code></pre>
+<div class="table-wrap"><table><thead><tr><th>字段</th><th>类型</th><th>说明</th></tr></thead><tbody><tr><td><code>v</code></td><td>string</td><td>固定 <code>callback.v1</code></td></tr><tr><td><code>kind</code></td><td>string</td><td><code>notification</code>；challenge 请求为 <code>challenge</code></td></tr><tr><td><code>callback_id</code></td><td>string</td><td>回调订阅 ID</td></tr><tr><td><code>delivery_id</code></td><td>string</td><td>稳定投递 ID：<code>dlv-</code> + <code>sha256(&quot;callback.v1|&quot; + callback_id + &quot;|&quot; + seq)</code> 前 16 位十六进制；所有重试共用，接收端据此幂等</td></tr><tr><td><code>seq</code></td><td>int64</td><td>订阅收件箱持久序号，从 1 单调递增，回调与 pull 共用</td></tr><tr><td><code>notification_type</code></td><td>string</td><td><code>event</code> / <code>task.terminal</code> / <code>approval.request</code></td></tr><tr><td><code>topic</code></td><td>string</td><td>产生该通知的既有订阅主题（如 <code>tasks</code>、<code>approvals</code>、<code>funnel</code>、<code>situation</code>、<code>audit</code>、<code>notices</code>）</td></tr><tr><td><code>ts_ms</code></td><td>int64</td><td>本次尝试的发送时间（毫秒）；与 <code>X-Dubhe-Timestamp</code> 相同；重试时刷新</td></tr><tr><td><code>attempt</code></td><td>int</td><td>当前尝试序号（从 1 起），重试递增</td></tr><tr><td><code>sender.core_id</code></td><td>string</td><td>星核 <code>core_id</code>，便于接收端区分来源</td></tr><tr><td><code>sensitivity</code></td><td>string</td><td>事件敏感度 <code>S0</code>–<code>S3</code>（沿用现有分级）</td></tr><tr><td><code>trace_id</code></td><td>string</td><td>可选；取自事件/请求 trace，缺失时省略</td></tr><tr><td><code>payload</code></td><td>object</td><td>按 §2.5 经可见性/敏感度裁剪后的通知数据；不含票券、令牌或凭据</td></tr></tbody></table></div>
+<p><strong>验签、时间窗与幂等</strong>：</p>
+<ul><li>签名原文严格为 <code>X-Dubhe-Timestamp + &quot;.&quot; + 原始请求体字节</code>，与现有 <code>core/notify</code> 的 Webhook 约定一致；接收端用常量时间比较，不做 JSON 重排后再签名。</li><li>接收端校验 <code>X-Dubhe-Timestamp == body.ts_ms</code>，且 <code>|now_ms - ts_ms| &lt;= timestamp_window_ms</code>（默认 300000，即 ±5 分钟）；超窗直接拒绝。</li><li>重试<strong>沿用同一 <code>delivery_id</code></strong>，但刷新 <code>ts_ms</code>、<code>attempt</code> 并重新签名（避免旧时间戳被时间窗拒绝）；接收端必须以 <code>delivery_id</code>（至少保留一个重试/死信窗口）和 <code>(callback_id, seq)</code> 去重。</li><li>成功确认：HTTP 2xx（建议 200 或 204，5 秒超时）；响应体最多读取 4 KiB 后丢弃，不作为业务回执。重定向（3xx）不跟随、按不可重试处理。</li><li>回调信封不是授权：不得包含 <code>ticket</code>、<code>out_of_band_url</code>、<code>IdP token</code>、<code>RequesterToken</code>、<code>hmac_secret</code>、<code>bearer_token</code> 或原始工具参数；审批动作必须由外部 agent 持自己的 IdP 令牌调用 REST/WS 完成。</li></ul>
+<h3 id="h-12"><a class="anchor" href="#h-12">#</a>2.4 拉取与查询端点</h3>
+<p>在保持现有接口兼容的前提下增加回调视图：</p>
+<div class="table-wrap"><table><thead><tr><th>端点/消息</th><th>变更</th><th>语义</th></tr></thead><tbody><tr><td><code>GET /hub/v1/notifications</code></td><td>增可选查询参数 <code>callback_id</code></td><td>不带 <code>callback_id</code>：严格沿用现行会话内 pull 队列行为（<code>session_id</code>/<code>since_seq</code>/<code>after_seq</code>/<code>Last-Event-ID</code>）；带 <code>callback_id</code>：按认证主体校验拥有权后，从该回调的持久收件箱读取 <code>seq &gt; since_seq</code> 的条目（<code>limit</code> 1–200），响应 <code>{callback_id, events, next_seq, latest_seq}</code>，每条含 <code>seq/notification_type/topic/ts_ms/delivery_id/delivery_state/payload/attempts</code>。读取不改变投递/重试状态，也不产生回调确认</td></tr><tr><td>WS <code>subscription.pull</code></td><td>payload 增可选 <code>callback_id</code></td><td>省略时保持会话内拉取；给出 <code>callback_id</code> 时读取同一持久回调收件箱，语义与 REST 一致；需属于当前会话主体</td></tr><tr><td><code>GET /hub/v1/callbacks</code></td><td>新增只读</td><td>认证同上；返回当前主体的回调订阅摘要数组 <code>{callbacks:[{callback_id,state,url_host,url_path_sha256,notify,next_seq,delivered_seq,queue_depth,dead_letter_count,expires_at_ms,challenge_id?,last_error_class?,created_at_ms,updated_at_ms}]}</code>；绝不返回凭据、完整 URL 查询串、请求/响应体或内网拒绝细节</td></tr><tr><td><code>DELETE /hub/v1/callbacks/{callback_id}</code></td><td>新增</td><td>仅订阅拥有者可撤销；置 <code>revoked</code>、删除密文凭据、停止入队与投递、写 <code>callback/revoked</code> 审计；返回 <code>{revoked:true}</code>；不存在或非本主体 404 <code>ERR_CN_NOT_FOUND</code></td></tr><tr><td><code>GET /hub/v1/callbacks</code> 的根级别名</td><td>沿用既有规则</td><td>按既有 <code>/hub/v1/</code> 前缀剥离兼容别名的约定自动等价；不另设语义不同的路径</td></tr></tbody></table></div>
+<h3 id="h-13"><a class="anchor" href="#h-13">#</a>2.5 通知类型枚举与负载裁剪</h3>
+<p>通知类型仅为三值；每个 hub 派生事件对每个回调订阅按「首个匹配」生成至多一条收件箱条目，避免同一事件重复推送：</p>
+<div class="table-wrap"><table><thead><tr><th><code>notification_type</code></th><th>来源条件（hub 事件）</th><th>可见性与范围</th><th><code>payload</code> 摘要</th></tr></thead><tbody><tr><td><code>event</code></td><td>其余匹配主题的事件：<code>funnel</code>、<code>tasks</code>（非终态）、<code>approvals</code>（非 pending）、<code>audit</code>、<code>situation</code>、<code>notices</code></td><td>复用 <code>canSeeTopicEvent</code>、<code>filterMatches</code>、<code>allowedForCeiling</code>；<code>situation</code> 继续只发结构化提示/裁剪摘要，不泄漏明细；<code>approvals</code> 非 pending 仅按既有订阅可见性</td><td>与现有 <code>subscription.push.data</code> 同源；<code>task.progress</code> 类包含任务步骤摘要；<code>audit</code> 为每条新审计记录字段；不附加额外敏感数据</td></tr><tr><td><code>task.terminal</code></td><td><code>topic=tasks</code> 且 <code>data.terminal=true</code></td><td>仅任务请求人（<code>subject == requester</code>）且敏感度 ≤ 请求人上限；与其他可见性规则一致</td><td>任务终态摘要：<code>task_id/state/status/run_id/summary/terminal/manifest_id/manifest_hash/artifacts/audit_receipt/error?</code> 等（与现有 <code>task.terminal</code> 同源，不含原始工具参数）</td></tr><tr><td><code>approval.request</code></td><td><code>topic=approvals</code> 且 <code>status=pending</code></td><td>仅合格审批人（<code>ApproverEligible</code>）且非请求人本人、敏感度 ≤ 上限（沿用 <code>dispatchEvent</code> 审批分支）</td><td><code>approval_id/task_id/run_id/step_id/tool_name/risk/args_digest/summary/request_summary/impact/rollback/required_approvals/expires_at_ms/status/requester/dept_id/side_effect</code>；<strong>不包含</strong> <code>ticket</code>、<code>out_of_band_url</code>、审批动作链接</td></tr></tbody></table></div>
+<p>优先级顺序：<code>task.terminal</code> &gt; <code>approval.request</code> &gt; <code>event</code>。若 <code>types</code> 未包含对应类型，则该事件不生成回调条目；若 <code>types</code> 含 <code>event</code> 且事件不满足上述两类专门条件，则按 <code>topics</code> 与 filters 生成 <code>event</code>。<code>notify.topics</code> 的默认值为 <code>[&quot;tasks&quot;,&quot;approvals&quot;]</code>；要接收 <code>funnel</code>/<code>situation</code>/<code>audit</code>/<code>notices</code> 必须在 <code>topics</code> 显式列出。<code>approval.request</code> 与既有 <code>notices</code> 审批提醒是不同来源事件，若客户端同时订阅 <code>notices</code> 且启用 <code>event</code>，会分别按两个 hub 事件序号收到通知，属明确配置结果而非重复投递。</p>
+<p><code>payload</code> 在入队时按订阅主体身份快照做一次可见性/敏感度裁剪并固化到收件箱；投递时不再重新授权（避免同一通知在重试时因角色临时变化产生不同内容）。订阅续期（重新 hello）会刷新身份快照与上限；这一「身份快照到订阅 TTL 到期」的滞后边界见 §9.2。</p>
+<h3 id="h-14"><a class="anchor" href="#h-14">#</a>2.6 错误码（下一刀登记，本刀不改 SD §8.9）</h3>
+<p>既有错误码尽量复用：<code>ERR_CN_AUTH_INVALID</code>（401）、<code>ERR_CN_FORBIDDEN</code>（403）、<code>ERR_CN_NOT_FOUND</code>（404）、<code>ERR_CN_RATE_LIMITED</code>（429，带 <code>retry_after_ms</code>/<code>Retry-After</code>）、<code>ERR_CN_UNSUPPORTED_TYPE</code>（400）。下一刀新增登记到 SD §8.9：</p>
+<div class="table-wrap"><table><thead><tr><th>错误码</th><th>HTTP</th><th>触发</th></tr></thead><tbody><tr><td><code>ERR_CN-25</code> <code>ERR_CN_CALLBACK_REJECTED</code></td><td>400</td><td>A2A PushNotificationConfig 或回调管理请求被 URL 策略/SSRF 规则拒绝（消息只返回通用类别；详细原因写审计）。原生 <code>client.hello</code> 不因 URL 策略拒绝而失败，而是在 <code>server.welcome.callback.state=rejected</code> 返回</td></tr><tr><td><code>ERR_CFG-31</code></td><td>启动失败</td><td><code>security.callback_push</code> 配置非法（负数/越界阈值、<code>enabled=true</code> 但未启用北向、<code>allow_private=true</code> 但 <code>allowed_private_hosts</code> 为空、白名单条目格式非法、CA 文件缺失等）</td></tr></tbody></table></div>
+<h3 id="h-15"><a class="anchor" href="#h-15">#</a>2.7 接入手册章节草案（下一刀生成，本刀不改手册）</h3>
+<p>下一刀在 <code>docs/onboarding/hub-onboarding.md</code>/<code>.json</code> 由生成器新增 <code>§3.11 回调推送（R-21，可选）</code> 与 REST 端点表补充，内容至少包括：开关前提 <code>security.callback_push.enabled=true</code>；<code>client.hello.callback</code> 完整字段与最小示例；challenge 接收端校验（验签 + 回显 JSON）；通知信封与验签伪代码；2xx 确认、<code>delivery_id</code>/<code>seq</code> 去重、退避重试与死信/pull 兜底；<code>callback_id</code> pull 示例与 <code>GET /hub/v1/callbacks</code>；A2A <code>PushNotificationConfig</code> 方法映射；错误码与安全边界（回调不携带审批票据、动作走 IdP REST/WS）。手册生成器同步新增 JSON 结构字段与契约测试，确保示例与 SD/设计文档一致且不含任何真实密钥。</p>
+<h2 id="h-16"><a class="anchor" href="#h-16">#</a>3. 投递管道与数据模型</h2>
+<h3 id="h-17"><a class="anchor" href="#h-17">#</a>3.1 组件链路</h3>
+<pre><code>hub.PollEvents (40ms 轮询，派生 Event)
+  -&gt; northbound.dispatchEvent
+     -&gt; 可见性/敏感度/过滤器（复用现有规则）
+     -&gt; 回调订阅匹配（按 (subject, client_id) / A2A task 订阅）
+     -&gt; bbolt 事务：callback_subs.next_seq++，写 callback_inbox(seq, delivery_id, payload)
+  -&gt; callback worker（独立 goroutine，不阻塞 pollLoop / WS）
+     -&gt; 取最早待投递条目（queued/retry_wait；按 OPEN-01 顺序策略）
+     -&gt; SSRF 安全 HTTP client（TLS/校验 IP/无重定向/超时）
+     -&gt; POST callback.url（callback.v1 或 A2A Task 载荷 + 签名头）
+     -&gt; 2xx：delivered；可重试失败：retry_wait；永久失败/耗尽：dead_letter
+     -&gt; 每次尝试：audit.Logger.Append(callback/*)
+  -&gt; pull 读取视图
+     -&gt; GET /hub/v1/notifications?callback_id=&amp;since_seq= 或 WS subscription.pull{callback_id}
+     -&gt; 读取同一 callback_inbox（不改变投递状态）</code></pre>
+<h3 id="h-18"><a class="anchor" href="#h-18">#</a>3.2 持久数据模型（bbolt 新桶，下一刀登记 TBL-C-30..32）</h3>
+<div class="table-wrap"><table><thead><tr><th>桶（建议名）</th><th>键</th><th>值（概念字段）</th><th>说明与保留</th></tr></thead><tbody><tr><td><code>callback_subs</code></td><td><code>callback_id</code></td><td><code>CallbackSubscription{callback_id, subject, dept_id, max_sensitivity, client_id, source(native|a2a), wire_profile(native.callback.v1|a2a.task.v1), task_id?, url, url_host, url_path_sha256, credential_sealed, types[], topics[], filters{}, state, next_seq, delivered_seq, dead_letter_count, created_at_ms, updated_at_ms, expires_at_ms, last_error_class?, pending_config?, challenge_id?}</code></td><td>持久订阅；凭据用 AES-256-GCM 密封（密钥文件默认 <code>&lt;data_dir&gt;/callback-push.key</code> 0600）；到期/撤销后保留 7 天供审计对账，再清理</td></tr><tr><td><code>callback_inbox</code></td><td><code>&lt;callback_id&gt;\x00&lt;8字节大端 seq&gt;</code></td><td><code>CallbackItem{seq, delivery_id, notification_type, topic, sensitivity, payload_json, enqueue_at_ms, state(queued|in_flight|retry_wait|delivered|dead_letter), attempts, next_attempt_at_ms, lease_until_ms, last_http_status?, last_error_class?, delivered_at_ms?, dead_letter_at_ms?, expires_at_ms}</code></td><td>持久收件箱/投递队列；同订阅 <code>seq</code> 单调递增；条目 TTL 默认 24h（<code>max_queue_age_ms</code>），过期清理并写摘要审计</td></tr><tr><td><code>callback_challenges</code></td><td><code>challenge_id</code></td><td><code>{challenge_id, callback_id, subject, client_id, url, nonce_hash, attempts, state, created_at_ms, expires_at_ms}</code></td><td>challenge 一次性 nonce 哈希与状态；成功后删除或保留至过期供审计对账；按时清理</td></tr></tbody></table></div>
+<p>不把回调数据塞进既有 <code>kv</code>（避免与运行期策略键混用、便于独立清理统计）；不复用 <code>Session.Pull</code> 内存队列（生命周期和持久性不同）。下一刀在 SD §8.4 登记 TBL-C-30..32，并扩展 <code>retention.Cleanup</code> 清理过期条目/订阅/challenge。实例内由单进程串行化 bbolt 事务；多实例共享回调调度列为边界（§9.2）。</p>
+<h3 id="h-19"><a class="anchor" href="#h-19">#</a>3.3 收件箱、seq 游标与 pull 共存</h3>
+<ul><li><strong>seq 分配</strong>：每个回调订阅独立维护持久 <code>next_seq</code>（从 1 起），入队时在 bbolt 写事务中自增并写入条目；回调信封、pull 响应和 <code>GET /hub/v1/callbacks</code> 都使用同一个 <code>seq</code>。跨 WS 断开、星核重启保持连续，不随后端 feedSeen/内存 <code>feedSeq</code> 重置。</li><li><strong>delivery_id</strong>：<code>dlv-</code> + <code>sha256(&quot;callback.v1|&quot; + callback_id + &quot;|&quot; + seq)</code> 前 16 位十六进制；根据 <code>(callback_id, seq)</code> 确定性派生，重试与重启后不变，用作接收端幂等键与审计关联 ID。</li><li><strong>与 pull 共存</strong>：回调 worker 与 pull 读取同一 <code>callback_inbox</code>，但职责不同：<ul><li>worker 根据条目的投递状态（<code>queued/retry_wait</code>）决定何时 POST；只有 HTTP 2xx 才将条目置 <code>delivered</code>；</li><li>pull 按客户端传入 <code>since_seq</code> 返回后续 <code>seq</code> 条目（含状态字段），<strong>不改变投递状态、不阻止重试、也不代替 2xx 确认</strong>；客户端以 <code>delivery_id</code>/<code>seq</code> 去重即可安全地同时使用两种模式；</li><li>即使 pull 已读取某通知，回调仍会投递直至 2xx 或转死信；这是 at-least-once 的明确语义，不得假定 pull 读取即 ack；若用户希望只拉取不推送，可在 hello 不声明 <code>callback</code>，或调用 <code>DELETE /hub/v1/callbacks/{id}</code> 后仅用既有会话 pull/回调 pull 读保留条目（保留期内）。</li></ul></li><li><strong>断线补投</strong>：外部 agent 注册后即可断开 WS；星核继续把匹配事件写入它的收件箱并异步投递。端点暂时不可达时条目保留在 <code>retry_wait</code>/<code>dead_letter</code>，agent 重连后可用 <code>GET /hub/v1/notifications?callback_id=...&amp;since_seq=...</code> 或 WS <code>subscription.pull{callback_id}</code> 从断点补拉；重连 hello 且配置指纹未变时复用 <code>callback_id</code> 与 <code>seq</code>，无需重新 challenge；若已过期/降级，重 challenge 成功后继续从收件箱未终态条目与新 <code>seq</code> 推进。</li><li><strong>重复抑制</strong>：入队以 <code>(callback_id, seq)</code> 唯一；同一订阅同一 <code>seq</code> 永不覆盖；delivery worker 通过 bbolt 租约 <code>in_flight</code> 与 <code>lease_until_ms</code> 避免多 worker 重复抓取（单实例内也防重入）；进程崩溃后租约到期的 <code>in_flight</code> 重置为 <code>queued</code> 重试（同一 <code>delivery_id</code>）。</li><li><strong>保留与清理</strong>：条目 <code>expires_at_ms = enqueue_at_ms + max_queue_age_ms</code>（默认 24h）；<code>delivered</code>/<code>dead_letter</code> 保留至 TTL 供幂等/pull 对账，之后清理。<code>retention.Cleanup</code> 扩展清理三类桶；清理数量进观测指标，不写逐条审计（避免清理自激审计膨胀），可由 <code>retention_cleanup</code> 汇总审计记录统计。</li><li><strong>已知边界（重启窗口）</strong>：<code>callback_inbox</code> 持久化的是「已入队」条目；入队源仍是现有内存 <code>hub.PollEvents</code> 派生 feed。若星核在状态变化与下一次 40ms 轮询入队之间崩溃，该条派生通知可能未入队（与现有 WS 推送同一源边界）。回调定位为唤醒+摘要，不替代权威查询；任务/审批状态可从存储/API 重查。该边界写入 §9.2，不在本刀扩展现有事件日志。</li></ul>
+<h3 id="h-20"><a class="anchor" href="#h-20">#</a>3.4 投递状态机</h3>
+<p><strong>订阅状态机</strong>：</p>
+<pre><code>                      +---- challenge 失败/超时/次数耗尽 ----+
+                      v                                      |
+ [新建/变更] --&gt; challenge_pending --challenge 2xx+nonce--&gt; active
+                      |                                      |  ^
+                      | URL 策略拒绝（hello 不失败）          |  | 重新 hello + challenge 成功
+                      v                                      v  |
+                   rejected &lt;---------------------- degraded（仅 pull，停止回调投递）
+                                                         ^
+                                                         | 401/403、死信阈值、队列溢出
+                                                         |
+ active --TTL 到期--&gt; expired                  active --DELETE--&gt; revoked</code></pre>
+<p><strong>条目投递状态机</strong>：</p>
+<pre><code>                 +---------------- 可重试失败（网络/超时/408/425/429/5xx）----------------+
+                 v                                                                     |
+ [入队] --&gt; queued --worker 租约--&gt; in_flight --2xx--&gt; delivered (终态)                 |
+              ^                       |                                                 |
+              |                       +--不可重试（3xx/4xx 除 408/425/429）或达 max_attempts或TTL--&gt; dead_letter (终态)
+              |                                                                         |
+              +----------------------- retry_wait &lt;--退避时间到/重新调度------------------+</code></pre>
+<div class="table-wrap"><table><thead><tr><th>状态转移</th><th>触发</th><th>动作与审计</th></tr></thead><tbody><tr><td><code>→ challenge_pending</code></td><td>首次 hello/A2A set 声明合法 callback，或 URL/凭据变更，或 degraded/expired 后重新声明</td><td>生成 challenge_id/nonce（存哈希）、TTL；发送 challenge POST；<code>callback/subscribed</code> 或 <code>callback/rechallenge_started</code></td></tr><tr><td><code>challenge_pending → active</code></td><td>challenge 收到 2xx 且 <code>challenge_id</code>+<code>nonce</code> 精确匹配且未过期</td><td>持久化 active、设置 <code>expires_at_ms</code>；原子切换 pending 配置（如有）；<code>callback/challenge_succeeded</code>；WS 推送 <code>callback.status</code></td></tr><tr><td><code>challenge_pending → rejected</code></td><td>超时/次数耗尽/nonce 不匹配/非法响应</td><td>丢弃待替换配置；已有 active 保留；<code>callback/challenge_failed</code></td></tr><tr><td><code>active → degraded</code></td><td>投递收到 401/403，或窗口内死信达到阈值（默认 3 条/10 分钟），或队列溢出</td><td>停止回调 HTTP 投递，仍保留收件箱供 pull；<code>callback/degraded</code>；WS 推送 <code>callback.status</code></td></tr><tr><td><code>degraded → challenge_pending</code></td><td>重新 hello（同配置也要求重新 challenge）或 A2A set 触发</td><td>重新验证 URL/凭据控制权；成功后恢复 active，继续处理未终态条目（死信不自动重试）</td></tr><tr><td><code>active → expired</code></td><td><code>now &gt; expires_at_ms</code>（无 hello 续期）</td><td>停止入队与投递；保留收件箱到条目 TTL；<code>callback/expired</code></td></tr><tr><td><code>active/degraded → revoked</code></td><td>拥有者调用 DELETE</td><td>删除密文凭据、停止投递；保留审计与状态摘要；<code>callback/revoked</code></td></tr><tr><td><code>queued → in_flight</code></td><td>worker 取得租约（<code>lease_until_ms = now + request_timeout_ms + 2s</code>）</td><td>写 <code>callback/delivery_attempt</code> 前的调度日志（可选）与计数</td></tr><tr><td><code>in_flight → delivered</code></td><td>HTTP 2xx</td><td>写 <code>delivered</code> 与 <code>delivery</code> 审计；推进连续 <code>delivered_seq</code>（仅当 seq 连续）</td></tr><tr><td><code>in_flight → retry_wait</code></td><td>可重试错误/状态码且未达 <code>max_attempts</code> 且未超条目 TTL</td><td><code>attempts++</code>，计算 <code>next_attempt_at_ms</code>（退避+Retry-After）；写 <code>callback/retry</code> 审计</td></tr><tr><td><code>retry_wait → in_flight</code></td><td><code>now &gt;= next_attempt_at_ms</code> 且订阅 active</td><td>重新签名（刷新 ts/attempt），沿用 delivery_id</td></tr><tr><td><code>in_flight/retry_wait → dead_letter</code></td><td>不可重试 3xx/4xx（除 408/425/429），或 <code>attempts &gt;= max_attempts</code>，或条目 TTL 到期</td><td>停止自动重试，保留条目供 pull；写 <code>callback/dead_letter</code> 审计；命中降级阈值则订阅转 <code>degraded</code></td></tr><tr><td><code>delivered/dead_letter → 清除</code></td><td>条目 TTL 到期/清理任务</td><td>从收件箱删除；不重写业务状态</td></tr></tbody></table></div>
+<p><strong>顺序策略（OPEN-01）</strong>：默认（建议）对每个订阅同一时刻最多 1 个 <code>in_flight</code>，按 <code>seq</code> 升序投递；队头条目处于 <code>retry_wait</code> 时后续条目等待（队头阻塞），当队头条目转 <code>dead_letter</code> 后继续下一条；永久毒丸不会无限阻塞。若用户选择并行投递，可设每订阅并发上限 <code>max_in_flight&gt;1</code>（建议上限 4），必须同时引入连续确认水位/乱序窗口测试；当前设计的状态机与字段可支持，但默认实现建议先严格顺序。</p>
+<h3 id="h-21"><a class="anchor" href="#h-21">#</a>3.5 重试、退避与死信降级</h3>
+<div class="table-wrap"><table><thead><tr><th>项目</th><th>规则（默认值，可配置）</th></tr></thead><tbody><tr><td>单次请求超时</td><td>5 秒总超时，连接/ TLS 握手 2 秒；响应体最多读取 4 KiB，连接不跟随重定向</td></tr><tr><td>可重试失败</td><td>网络错误、连接超时、TLS 握手失败（不含证书校验永久错误？证书错误按安全失败不可重试，写 <code>dead_letter</code>+审计）、HTTP 408/425/429/5xx；优先尊重 429 的 <code>Retry-After</code>（不超过 <code>backoff_max_ms</code>）</td></tr><tr><td>不可重试失败</td><td>3xx（禁止重定向）、400/401/403/404/405/410/413/422 等其它 4xx、TLS 证书校验失败、响应体不合法（若实现不解析响应体则不涉及）→ 直接 <code>dead_letter</code>；401/403 另外立即将订阅置 <code>degraded</code></td></tr><tr><td>退避策略</td><td>指数退避 <code>min(backoff_max_ms, backoff_base_ms * 2^(attempt-1))</code>，基础默认 1000ms、上限默认 300000ms、抖动 ±20%；<code>max_attempts</code> 默认 8；<code>Retry-After</code> 超过剩余预算时按上限截断</td></tr><tr><td>死信</td><td>达到 <code>max_attempts</code> 或不可重试失败 → 该条目 <code>dead_letter</code>，保留在收件箱供 pull 直到 TTL；不自动重投；默认不因死信删除数据；下一刀可实现管理员/agent 显式重放接口（本设计不定义）</td></tr><tr><td>降级</td><td>连续/窗口内死信阈值（默认 10 分钟内 ≥3 条）或 401/403 或队列溢出 → 订阅 <code>degraded</code>（停止自动回调，pull 仍可读）；不自动恢复，需重新 hello/重 challenge 成功；写 <code>callback/degraded</code> 与 <code>callback/status</code></td></tr><tr><td>恢复</td><td>重新 challenge 成功 → <code>active</code>；worker 继续处理 <code>queued/retry_wait</code>；<code>dead_letter</code> 保持终态（可通过 pull 读取或后续显式重放）；新事件继续从 <code>next_seq</code> 入队</td></tr><tr><td>审计写入失败</td><td>每次尝试写一条 <code>callback</code> 审计；沿既有 <code>audit.failure_mode</code>：<code>outbox</code> 时入队补写；<code>block</code> 模式若审计写入失败，本次投递置 <code>dead_letter</code> 并将订阅置 <code>degraded</code>，禁止继续无审计投递</td></tr><tr><td>观测</td><td>指标 <code>agentos.callback.{enqueued,delivered,failed,dead_letter,degraded,queue_depth,challenge}</code>（标签仅状态/类型，不含 URL/凭据）；日志只记 <code>callback_id/delivery_id/seq/attempt/error_class</code>，不写完整 URL/响应体/密钥</td></tr></tbody></table></div>
+<h3 id="h-22"><a class="anchor" href="#h-22">#</a>3.6 队列深度、速率与配额约束</h3>
+<ul><li><strong>队列深度</strong>：每订阅 <code>max_queue_depth</code> 默认 512，条目 TTL 默认 24h。入队时若超限：优先驱逐最旧的 <code>event</code> 条目并写 <code>callback/queue_dropped</code> 审计/指标；<code>task.terminal</code> 与 <code>approval.request</code> 不被静默驱逐。若队列全为受保护条目且已满：该订阅转 <code>degraded</code>（<code>reason=queue_overflow</code>），停止继续入队并写审计，已有条目保留供 pull；不静默删除受保护通知（代价是新通知可能未入队，客户端应以权威查询兜底，见 §9.2）。</li><li><strong>投递速率</strong>：每订阅每分钟最多 <code>rate_limit_per_min</code> 次 HTTP 尝试（默认 60，含 challenge 之外的投递；challenge 另计），全局每分钟最多 <code>global_rate_limit_per_min</code> 次（默认 600），全局并发 <code>max_in_flight_global</code> 默认 16、每主机并发默认 4。使用令牌桶；桶空时 <code>retry_wait</code> 延后（受条目 TTL 约束），受保护通知优先调度；超限导致的丢弃只可能发生在 <code>event</code> 入队/队头溢出，并写 <code>callback/rate_limited</code>/<code>callback/queue_dropped</code> 审计。</li><li><strong>订阅配额</strong>：每主体默认最多 4 个回调订阅（含 A2A task 级配置）；每 challenge 默认每主体 10 分钟 5 次、全局 10 分钟 20 次；超限 429 <code>ERR_CN_RATE_LIMITED</code> 并写审计。</li><li><strong>凭据/配置大小</strong>：URL ≤2048，HMAC secret 解码 32–64B，Bearer ≤4096B，通知类型/主题/过滤器限长。</li><li><strong>清理</strong>：保留期清理扩展涵盖 <code>callback_inbox</code>/<code>callback_subs</code>/<code>callback_challenges</code>；清理不触碰审计链。</li></ul>
+<h2 id="h-23"><a class="anchor" href="#h-23">#</a>4. 安全、治理与配额</h2>
+<h3 id="h-24"><a class="anchor" href="#h-24">#</a>4.1 SSRF 防护策略</h3>
+<p>回调出站请求全部经统一 <code>CallbackHTTPClient</code>，<strong>所有</strong>通知与 challenge 请求必须走同一校验器，禁止任何旁路直连：</p>
+<ol><li><strong>URL 语法</strong>：只接受绝对 <code>https://</code>；拒绝 userinfo、fragment、query（v1）、空 host、控制字符、超长 URL；host 归一化小写并去尾点；显式端口只允许 443 或 <code>allowed_ports</code>（默认只允许 443，以及白名单显式端口如 <code>8443</code>）；不允许 IP 简写/八进制/十六进制形式。</li><li><strong>解析与 IP 校验</strong>：在建立连接前与 <code>DialContext</code> 连接时各解析一次，拒绝任何解析结果为禁止网段的地址：IPv4 <code>0.0.0.0/8</code>、<code>10.0.0.0/8</code>、<code>100.64.0.0/10</code>、<code>127.0.0.0/8</code>、<code>169.254.0.0/16</code>（含云元数据 <code>169.254.169.254</code>）、<code>172.16.0.0/12</code>、<code>192.0.0.0/24</code>、<code>192.0.2.0/24</code>、<code>192.168.0.0/16</code>、<code>198.18.0.0/15</code>、<code>198.51.100.0/24</code>、<code>203.0.113.0/24</code>、<code>224.0.0.0/4</code>、<code>240.0.0.0/4</code>、<code>255.255.255.255/32</code>；IPv6 <code>::/128</code>、<code>::1/128</code>、<code>::ffff:0:0/96</code>（按 IPv4 规则检查映射地址）、<code>64:ff9b::/96</code>、<code>100::/64</code>、<code>2001:db8::/32</code>、<code>fc00::/7</code>、<code>fe80::/10</code>、<code>ff00::/8</code>。所有解析结果任一落入禁止网段即拒绝。</li><li><strong>白名单与私网例外</strong>：<code>security.callback_push.allowed_hosts</code> 可配精确 <code>host</code> 或 <code>host:port</code> 列表（不允许通配符/URL/路径）；非空时只允许列表内目标且仍执行上述 IP 校验；私网/环回/链路本地目标默认永不投递，只有同时满足 <code>allow_private=true</code>、目标精确列在 <code>allowed_private_hosts</code>（建议独立于 <code>allowed_hosts</code>）时才允许，并写 <code>callback/config_changed</code>/<code>callback/blocked_ssrf</code> 审计。默认 <code>enabled=false</code>、<code>allow_private=false</code>、两份白名单为空。宿主 <code>bot-launcher</code> 验收若监听 <code>127.0.0.1</code>，仅在实验配置显式打开该例外（见 §8 OPEN-03）。</li><li><strong>防 DNS rebinding/TOCTOU</strong>：<code>DialContext</code> 自己解析并校验全部 IP，选一个通过校验的 IP 直接 <code>net.Dialer.DialContext(ctx, &quot;tcp&quot;, ip:port)</code>，TLS <code>ServerName</code> 仍为原 hostname，避免解析后换 IP；禁用环境代理（<code>Transport.Proxy = nil</code>），避免 <code>HTTP_PROXY</code> 绕过 IP 校验；不复用未经校验的代理连接。</li><li><strong>重定向/响应处理</strong>：<code>CheckRedirect</code> 直接返回错误（3xx 视为不可重试失败）；响应体限读 4 KiB 并丢弃；不解析响应执行任何指令；只接受 TLS 1.2+；可选 <code>security.callback_push.ca_file</code> 为私有 CA（例如宿主本机回调证书）提供信任根，绝不提供跳过校验/不安全 TLS 开关。</li><li><strong>端口/出向限制</strong>：默认只允许 443；其他端口必须显式配置在 <code>allowed_ports</code> 且目标在允许列表；部署侧仍建议以出向防火墙/Egress Policy 作为第二道防线（设计文档不依赖单点防护）。</li><li><strong>Challenge 防护</strong>：challenge 只在已认证 hello/A2A set 之后触发，先做 URL 策略校验再发请求；受 challenge 频率限制；错误响应只返回通用 <code>url_blocked</code>，详细原因只写审计，避免被当作内网扫描器。</li></ol>
+<h3 id="h-25"><a class="anchor" href="#h-25">#</a>4.2 认证、凭据与双向认证</h3>
+<ul><li><strong>星核 → 回调接收端</strong>：HMAC-SHA256 签名（必选，见 §2.3）；可选 <code>Authorization: Bearer &lt;agent 签发凭据&gt;</code>。两者叠加时构成双向认证：回调接收端验证星核签名/时间戳，星核出示接收端签发的 Bearer；链路本身由 TLS 保护。</li><li><strong>外部 agent → 星核</strong>：注册、拉取、查询、撤销全部复用既有 IdP 令牌与 <code>hub.Identity</code>（从令牌重建 <code>sub/dept_id/roles/scope/max_sensitivity/jti</code>）；不新增静态令牌。<code>client.hello</code> 内的 <code>callback</code> 仅能注册到认证主体自己的 <code>(sub, client_id)</code> 命名空间；<code>callback_id</code>/<code>cleanup</code> 的跨主体访问返回 404/403。</li><li><strong>凭据存储</strong>：<code>hmac_secret</code> 与 <code>bearer_token</code> 仅在服务端内存与 bbolt 密文中存在；使用 <code>security.callback_push.secret_key_file</code>（默认 <code>&lt;data_dir&gt;/callback-push.key</code>，首次启用自动生成，权限 0600）派生的 AES-256-GCM 密钥加密；<code>GET /callbacks</code>、审计、日志、错误体、指标、onboarding 手册均不回显；内存中仅在签名时使用并避免 fmt/日志打印；撤销时删除密文。</li><li><strong>不交换的凭据</strong>：回调信封不携带 IdP token、RequesterToken、审批票据（<code>ticket</code>）、带外审批 URL、星核私钥或内部服务凭据；回调 URL 不允许 query 以免把凭据放进 URL。</li><li><strong>密钥轮换</strong>：外部 agent 重新 hello 提交新 <code>hmac_secret</code>/<code>bearer_token</code> → 重新 challenge（旧配置保持到成功）；成功后旧密钥立即不再用于新签名；进行中的单个 HTTP 请求使用其开始时的快照，切换后新尝试用新密钥。</li><li><strong>边界</strong>：v1 不支持回调接收端 mTLS 客户端证书（未来可作为 <code>callback.credential</code> 的可选扩展）；<code>bearer_token</code> 轮换依赖外部 agent 主动重新 hello，过期订阅需续期。</li></ul>
+<h3 id="h-26"><a class="anchor" href="#h-26">#</a>4.3 安全威胁清单与逐条对策</h3>
+<div class="table-wrap"><table><thead><tr><th>#</th><th>威胁</th><th>影响</th><th>对策</th></tr></thead><tbody><tr><td>T1</td><td>SSRF：回调 URL 指向环回/内网/链路本地/云元数据/IPv6 内网/保留网段</td><td>借星核探测或访问内网服务/元数据</td><td>仅 HTTPS；解析+连接两次 IP 校验；完整禁止网段表；默认拒绝；精确白名单 + <code>allow_private</code> 双保险；禁重定向；禁代理；独立 <code>CallbackHTTPClient</code>（§4.1）</td></tr><tr><td>T2</td><td>DNS rebinding / TOCTOU 解析到公网后连到内网</td><td>绕过域名/IP 校验</td><td><code>DialContext</code> 在连接时解析并钉住已校验 IP；TLS <code>ServerName</code> 保持原 host；禁代理；连接超时 2s；每次尝试重新校验</td></tr><tr><td>T3</td><td>未验证端点/抢先注册（声明别人 URL 或内部路径）</td><td>窃取通知或伪造接收端</td><td>challenge POST 带 HMAC + 一次性 nonce，接收端必须精确回显 <code>challenge_id + nonce</code>；nonce 存哈希、短 TTL、限次/限频率；变更 URL/凭据强制重新 challenge；旧配置待新成功后才切换</td></tr><tr><td>T4</td><td>窃听/篡改/重放通知</td><td>伪造通知或重放旧通知</td><td>TLS 校验（可选私有 CA，不跳过校验）；HMAC-SHA256 覆盖时间戳+原始 body，常量时间比较；±5 分钟时间窗；每次重试刷新 <code>ts_ms</code> 与签名；接收端按稳定 <code>delivery_id</code>/<code>(callback_id,seq)</code> 去重；可选 agent 签发 Bearer</td></tr><tr><td>T5</td><td>凭据泄漏（日志/审计/API/DB 备份）</td><td>攻击者伪造回调或读取通知</td><td>凭据 AES-256-GCM 密封，密钥文件 0600；不回显/不写日志/审计/指标；URL 禁止 query/fragment/userinfo，审计只记 host+路径哈希；信封不含 ticket/IdP/RequesterToken；撤销删密文</td></tr><tr><td>T6</td><td>身份/租户越权（猜 <code>callback_id</code>、读他人收件箱）</td><td>跨用户读取通知或劫持回调</td><td>订阅归属 <code>(subject, client_id)</code> / A2A <code>(subject, task_id)</code>；所有端点按认证主体校验拥有权；pull 与回调共用可见性/敏感度裁剪；跨主体统一 404/403 并写 <code>auth/denied</code> 审计</td></tr><tr><td>T7</td><td>把回调当授权通道（伪造审批动作/命令注入）</td><td>绕过治理关口</td><td>回调只发通知与摘要；不含 ticket/OOB 链接/令牌/原始工具参数；审批决定、任务操作、急停/接管仍必须走 IdP REST/WS；回调签名不授予任何权限</td></tr><tr><td>T8</td><td>恶意/故障回调端点拖垮核心（慢响应、无限响应、连接风暴）</td><td>占满 goroutine/连接/队列</td><td>独立异步 worker，不阻塞 <code>pollLoop</code>；连接 2s/总 5s 超时；响应 4 KiB；每主机/全局并发上限；每订阅/全局速率限制；队列深度/TTL；失败退避、死信、降级 pull</td></tr><tr><td>T9</td><td>通知风暴/队列耗尽/审计链膨胀</td><td>存储膨胀、审计链影响业务</td><td>每订阅队列 512 上限与 24h TTL；事件类型/主题过滤器只收所需；超限优先丢弃旧 <code>event</code> 并审计；受保护通知不静默驱逐但可降级停入队；每次尝试一条精简审计且受速率限制（默认 ≤60/min/订阅、600/min 全局）</td></tr><tr><td>T10</td><td>A2A 配置越权/任务枚举</td><td>对他人任务注册回调或探测任务是否存在</td><td>A2A 方法复用 IdP 身份与 <code>QueryTask</code> 可见性；配置绑定主体+taskId；未知/不可见返回 404；删除/变更仅拥有者；Agent Card 能力只按开关声明</td></tr><tr><td>T11</td><td>配置误开/白名单过宽</td><td>私网被扫描或通知外泄</td><td>默认 <code>enabled=false</code>/<code>allow_private=false</code>/无白名单；启动校验 <code>ERR_CFG-31</code>；私有例外独立列表 + 审计；白名单条目精确 host[:port] 禁通配符；每项配置变更写审计</td></tr><tr><td>T12</td><td>Challenge 扫描/放大</td><td>借 challenge 探测大量 URL 或打满出口</td><td>challenge 仅对已认证身份触发；频率上限（主体/全局）；同 URL 单次注册只发一次 challenge（TTL 内最多 3 次退避重试）；只返回通用错误类别；失败计入审计</td></tr><tr><td>T13</td><td>敏感数据过度下发/审批票据泄漏</td><td>回调接收端/日志持有高敏数据或审批票券</td><td>复用可见性与敏感度上限裁剪；超限不生成条目（不降级为明文）；situation 只发结构化提示；approval.request 明确排除 ticket/OOB/令牌/原始参数；S2/S3 仅摘要计数</td></tr><tr><td>T14</td><td>审计写入失败造成无记录投递</td><td>投递不可追溯</td><td>每次尝试写 <code>event_type=callback</code> 审计；<code>outbox</code> 补写；<code>block</code> 模式写入失败即将该条目置 <code>dead_letter</code> 并把订阅降级停投（§3.5）；审计 detail 固定 schema 防止日志注入</td></tr><tr><td>T15</td><td>旧配置/旧凭据残留</td><td>轮换后旧端点仍收到通知</td><td>URL/凭据变更先新 challenge，成功后原子切换并立即使旧密钥失效；撤销删除密文凭据；过期停止入队与投递；内存缓冲区在替换后丢弃引用</td></tr></tbody></table></div>
+<h3 id="h-27"><a class="anchor" href="#h-27">#</a>4.4 治理、自注册与审计闭环</h3>
+<ul><li><strong>自注册</strong>：认证主体在 <code>client.hello</code> 中声明自己的 <code>callback</code>（或经 A2A <code>tasks/pushNotificationConfig/set</code>）即可注册/续期自己的回调订阅，<strong>不需要管理员事先审批</strong>；服务端检查 <code>security.callback_push.enabled</code>、身份拥有权、配额与 URL 策略。每次注册/变更/撤销/降级/过期写审计；ops 之后可通过控制面审计与 <code>GET /hub/v1/callbacks</code> 观察，无需新增审批队列（回调是通知通道，不产生业务动作）。</li><li><strong>变更 URL 重新 challenge</strong>：任何 URL 或凭据变更都触发新 challenge（§2.2）；通知范围/过滤器变更在 active 状态下立即生效但写 <code>callback/config_changed</code> 审计；非 active 状态一律重新 challenge。</li><li><strong>审计事件模型（下一刀在 <code>core/audit</code> 新增只增类型 <code>callback</code>，不改 Record 字段/哈希算法/旧记录解码）</strong>：</li></ul>
+<div class="table-wrap"><table><thead><tr><th><code>decision</code> / 场景</th><th>触发</th><th><code>detail</code> 固定 JSON 字段（示例，不含敏感值）</th></tr></thead><tbody><tr><td><code>subscribed</code> / <code>config_changed</code></td><td>hello/A2A 注册或变更</td><td><code>{&quot;callback_id&quot;,&quot;client_id&quot;,&quot;host&quot;,&quot;path_sha256&quot;,&quot;types&quot;:[],&quot;topics&quot;:[],&quot;state&quot;,&quot;changed&quot;:[],&quot;correlation_id&quot;}</code></td></tr><tr><td><code>challenge_sent</code> / <code>challenge_succeeded</code> / <code>challenge_failed</code></td><td>challenge 生命周期</td><td><code>{&quot;callback_id&quot;,&quot;challenge_id&quot;,&quot;attempt&quot;,&quot;outcome&quot;,&quot;error_class?&quot;,&quot;elapsed_ms&quot;}</code></td></tr><tr><td><code>delivery_attempt</code> / <code>delivered</code> / <code>retry</code> / <code>dead_letter</code></td><td><strong>每次 HTTP 投递尝试</strong>（含最终结果）</td><td><code>{&quot;callback_id&quot;,&quot;delivery_id&quot;,&quot;seq&quot;,&quot;notification_type&quot;,&quot;topic&quot;,&quot;attempt&quot;,&quot;host&quot;,&quot;http_status?&quot;,&quot;outcome&quot;,&quot;error_class?&quot;,&quot;elapsed_ms&quot;}</code></td></tr><tr><td><code>degraded</code> / <code>recovered</code> / <code>expired</code> / <code>revoked</code></td><td>订阅状态变化</td><td><code>{&quot;callback_id&quot;,&quot;previous_state&quot;,&quot;state&quot;,&quot;reason&quot;,&quot;dead_letter_count&quot;,&quot;queue_depth&quot;}</code></td></tr><tr><td><code>blocked_ssrf</code> / <code>rate_limited</code> / <code>queue_dropped</code></td><td>策略/配额拦截</td><td><code>{&quot;callback_id?&quot;,&quot;host?&quot;,&quot;reason&quot;,&quot;limit&quot;,&quot;observed&quot;}</code>（reason 用枚举类别，不写策略细节/URL 路径）</td></tr></tbody></table></div>
+<p>审计顶层字段沿用现有 <code>Record</code>：<code>event_type=callback</code>、<code>decision</code>、<code>requester_id</code>/<code>dept_id</code>/<code>principal</code>（注册归属主体）、<code>trace_id</code>/<code>correlation_id</code>（能取到时）、<code>detail</code> 固定 JSON；<code>audit.Logger.Append</code> 的 <code>failure_mode</code> 语义不变（outbox 补写；block 模式拒绝继续无审计投递，见 §3.5）。回调 URL 只写 <code>host</code> 与 <code>path_sha256</code>；不写原始 URL（路径可能含令牌）、查询串、凭据、通知 payload、响应体或异常堆栈。</p>
+<ul><li><strong>与并行读审计任务的闭环</strong>：并行任务「星门读请求审计补全」（<code>feat/stargate-read-audit</code>）正在为外部主体的认证读取增加 <code>event_type=auth</code>、<code>decision=allowed</code> 的精简 JSON 审计（控制台经 <code>X-Client-Id: console-web</code> 识别并首次必记+采样 1/300，外部主体全量）。本设计的外部 agent 交互因此形成完整链路：<ol><li>注册/变更：<code>callback/*</code>（本设计）；</li><li>主动拉取/查询：<code>GET /hub/v1/notifications?callback_id=...</code>、<code>GET /hub/v1/callbacks</code>、任务/审批查询 → 读审计任务的 <code>auth/allowed</code>；</li><li>被动接收：每次回调投递尝试 → <code>callback/delivered|retry|dead_letter</code>（<strong>全量不采样</strong>，受速率上限约束）；</li><li>拒绝：认证/授权拒绝 → 既有 <code>auth/denied</code>（R-14，DEC-118）。 两侧共享 <code>requester_id/dept_id</code> 主体语义与固定 JSON <code>detail</code> 口径，均进同一条签名审计链；本设计不修改读审计代码，若其字段名/采样细节最终定稿不同，以合并后的 SD 为准。</li></ol></li><li><strong>审计可见性</strong>：<code>GET /hub/v1/audit</code> 审计链验证覆盖上述 <code>callback</code> 记录；<code>verify valid=true</code> 为实测验收必查项。</li></ul>
+<h3 id="h-28"><a class="anchor" href="#h-28">#</a>4.5 配额与配置草案</h3>
+<p>配置建议置于 <code>core.json</code> 的 <code>security.callback_push</code> 下（下一刀实现并登记 SD §8.5、错误码 §8.9；本刀不修改配置代码/运行配置）：</p>
+<pre><code>{
+  &quot;security&quot;: {
+    &quot;callback_push&quot;: {
+      &quot;enabled&quot;: false,
+      &quot;allowed_hosts&quot;: [],
+      &quot;allowed_private_hosts&quot;: [],
+      &quot;allow_private&quot;: false,
+      &quot;allowed_ports&quot;: [443],
+      &quot;ca_file&quot;: &quot;&quot;,
+      &quot;secret_key_file&quot;: &quot;&quot;,
+      &quot;challenge_ttl_ms&quot;: 60000,
+      &quot;subscription_ttl_ms&quot;: 86400000,
+      &quot;connect_timeout_ms&quot;: 2000,
+      &quot;request_timeout_ms&quot;: 5000,
+      &quot;max_attempts&quot;: 8,
+      &quot;backoff_base_ms&quot;: 1000,
+      &quot;backoff_max_ms&quot;: 300000,
+      &quot;timestamp_window_ms&quot;: 300000,
+      &quot;max_queue_depth&quot;: 512,
+      &quot;max_queue_age_ms&quot;: 86400000,
+      &quot;rate_limit_per_min&quot;: 60,
+      &quot;global_rate_limit_per_min&quot;: 600,
+      &quot;max_in_flight&quot;: 1,
+      &quot;max_in_flight_global&quot;: 16,
+      &quot;max_subscriptions_per_subject&quot;: 4,
+      &quot;challenge_rate_limit_per_10min&quot;: 5,
+      &quot;max_body_bytes&quot;: 262144
+    }
+  }
+}</code></pre>
+<div class="table-wrap"><table><thead><tr><th>配置项</th><th>默认</th><th>说明与校验</th></tr></thead><tbody><tr><td><code>enabled</code></td><td><code>false</code></td><td>总开关；关闭时忽略 callback 声明（hello 返回 rejected/disabled），不改变既有 WS/pull</td></tr><tr><td><code>allowed_hosts</code> / <code>allowed_private_hosts</code></td><td><code>[]</code></td><td>精确 <code>host</code> 或 <code>host:port</code> 白名单；不允许通配符/路径/scheme；<code>allowed_private_hosts</code> 为空时私网永不投递</td></tr><tr><td><code>allow_private</code></td><td><code>false</code></td><td>私网/环回例外总闸；为 true 但 <code>allowed_private_hosts</code> 为空时启动报 <code>ERR_CFG-31</code></td></tr><tr><td><code>allowed_ports</code></td><td><code>[443]</code></td><td>允许的出站端口；必须显式列出非 443 端口（如宿主 bot-launcher 端口）</td></tr><tr><td><code>ca_file</code></td><td>空</td><td>可选额外信任 CA（PEM）；不覆盖系统校验、不允许跳过校验</td></tr><tr><td><code>secret_key_file</code></td><td><code>&lt;data_dir&gt;/callback-push.key</code></td><td>凭据密封密钥文件（0600，自动生成）；<code>enabled=true</code> 且为空时用默认路径</td></tr><tr><td><code>challenge_ttl_ms</code></td><td><code>60000</code></td><td>5000–600000；challenge 失效/重试窗口（OPEN-02）</td></tr><tr><td><code>subscription_ttl_ms</code></td><td><code>86400000</code></td><td>订阅有效期（天）；hello 续期重置；过期为 expired（OPEN-04）</td></tr><tr><td><code>connect_timeout_ms</code> / <code>request_timeout_ms</code></td><td><code>2000</code> / <code>5000</code></td><td>连接与总请求超时；均为正且 request ≥ connect</td></tr><tr><td><code>max_attempts</code> / <code>backoff_base_ms</code> / <code>backoff_max_ms</code></td><td><code>8</code> / <code>1000</code> / <code>300000</code></td><td>重试上限与指数退避；base ≤ max</td></tr><tr><td><code>timestamp_window_ms</code></td><td><code>300000</code></td><td>防重放时间窗；正数且建议 ≤ 600000</td></tr><tr><td><code>max_queue_depth</code> / <code>max_queue_age_ms</code></td><td><code>512</code> / <code>86400000</code></td><td>每订阅队列深度与条目 TTL；正整数</td></tr><tr><td><code>rate_limit_per_min</code> / <code>global_rate_limit_per_min</code></td><td><code>60</code> / <code>600</code></td><td>投递尝试令牌桶速率；positive</td></tr><tr><td><code>max_in_flight</code> / <code>max_in_flight_global</code></td><td><code>1</code> / <code>16</code></td><td>每订阅与全局并发；<code>max_in_flight</code> 对应 OPEN-01（默认 1 严格顺序）</td></tr><tr><td><code>max_subscriptions_per_subject</code></td><td><code>4</code></td><td>每主体回调订阅上限（含 A2A task 级配置）</td></tr><tr><td><code>challenge_rate_limit_per_10min</code></td><td><code>5</code></td><td>每主体 challenge 频率；全局默认 20（可固定/扩展）</td></tr><tr><td><code>max_body_bytes</code></td><td><code>262144</code></td><td>回调信封最大字节数；超限不截断、按不可重试失败处理</td></tr></tbody></table></div>
+<h2 id="h-29"><a class="anchor" href="#h-29">#</a>5. 与现有订阅 / WS streaming / pull 的关系</h2>
+<h3 id="h-30"><a class="anchor" href="#h-30">#</a>5.1 三种下行模式对比</h3>
+<div class="table-wrap"><table><thead><tr><th>模式</th><th>传输与生命周期</th><th>声明/订阅</th><th>收件箱与游标</th><th>确认/重试</th><th>适用场景</th></tr></thead><tbody><tr><td>WS 实时推送（既有）</td><td><code>/hub/v1/ws</code> 会话存续期间；会话 TTL 30min 滑动；断线即失</td><td><code>subscription.set{topics,filters}</code>；<code>capabilities.push</code> 协商</td><td><code>Session.Out</code> 容量 256；<code>subscription.push</code> 的 <code>seq</code> 是内存 hub feed seq，断线/重启重算</td><td>WS 帧无显式逐条 ack；写失败/队满降级到会话内 pull 并写 <code>push_mode:push-&gt;pull</code> 审计</td><td>在线 Web/桌面/IM/CLI；低延迟控制与交互消息</td></tr><tr><td>拉取（既有 + 扩展）</td><td>WS <code>subscription.pull</code> 或 <code>GET /hub/v1/notifications</code>；按需拉取</td><td>会话内 pull 无需额外声明；回调 pull 需已有 <code>callback_id</code></td><td>旧会话 pull：内存 <code>Session.Pull</code>，<code>seq</code> 从 1 递增、新会话空、上限 1024；回调 pull：bbolt 持久收件箱，<code>seq</code> 跨断线/重启保留</td><td>pull 不重试；由客户端 <code>since_seq</code> 游标控制；回调 pull 不代替 2xx 确认</td><td>兜底、离线补拉、回调降级、轮询型客户端</td></tr><tr><td>回调推送（本设计）</td><td>HTTPS POST 到 <code>callback.url</code>；订阅持久，不要求 WS 在线</td><td><code>client.hello</code> 可选 <code>callback</code> + challenge；或 A2A <code>PushNotificationConfig</code>；通知类型/主题过滤</td><td>每订阅 bbolt 持久收件箱与单调 <code>seq</code>；<code>delivery_id</code> 幂等；与回调 pull 共用</td><td>每订阅单并发顺序投递（OPEN-01）；HTTP 2xx ack；失败退避重试、死信、降级 pull</td><td>不常驻外部 agent、A2A 客户端、离线通知与唤醒</td></tr></tbody></table></div>
+<h3 id="h-31"><a class="anchor" href="#h-31">#</a>5.2 共存与路由规则</h3>
+<ol><li><strong>同主体同 <code>client_id</code> 的通道选择</strong>：外部 agent 在 hello 声明了 <code>callback</code> 且 <code>callback</code> 状态为 <code>active</code> 时，匹配其 <code>notify</code> 范围（types × topics × filters）且通过可见性/敏感度裁剪的事件 → 写入回调持久收件箱并由回调 worker 投递；<strong>同一事件不再经该主体的 WS 会话重复发送</strong>（<code>subscription.push</code>/<code>task.terminal</code>/<code>approval.request</code>/<code>notice.proactive</code> 等匹配事件抑制 WS 推送），从源头避免双通道重复。未声明 callback、callback 为 <code>challenge_pending</code>/<code>rejected</code>/<code>expired</code>/<code>revoked</code>，或事件不在 <code>notify</code> 范围内时，沿用既有 WS 推送路径（会话在线且支持 push；否则会话 pull）。</li><li><strong><code>degraded</code> 时</strong>：回调停止自动 HTTP 投递；若该主体仍有在线 WS 会话，仍可按既有规则接收 WS 推送/会话 pull；离线时用 <code>GET /hub/v1/notifications?callback_id=...&amp;since_seq=...</code> 从持久收件箱补拉。降级不会删除收件箱数据。</li><li><strong><code>capabilities.push</code> 与降级审计不变</strong>：旧客户端 capabilities 协商、<code>push_mode:push-&gt;pull</code> 降级记录与 <code>server.welcome</code> 字段保持原样；回调声明不修改 <code>capabilities.push</code> 值、不产生旧式 push 降级审计；回调自身状态变化走 <code>callback/*</code> 审计与 <code>callback.status</code>。</li><li><strong>pull 与回调互不替代、不互相确认</strong>：同一收件箱两种读法，客户端以 <code>delivery_id</code>/<code>seq</code> 去重；pull 始终可用（<code>callback_id</code> 存在且在保留期/未撤销前），不因 pull 读取而跳过回调重试，也不因回调成功而删除 pull 仍应可见的 TTL 内条目（<code>delivered</code> 条目在 TTL 内可被 pull 读到，便于核对）。</li><li><strong>旧客户端逐字兼容</strong>：不发送 <code>callback</code> 的 hello 不产生 <code>welcome.callback</code>、不收到 <code>callback.status</code>；<code>GET /hub/v1/notifications</code> 不带 <code>callback_id</code> 时仍走 <code>findSessionForIdentity</code> + <code>ReadPull</code> 旧路径；WS <code>subscription.pull</code> 不带 <code>callback_id</code> 时仍走 <code>Session.ReadPull</code>；<code>subscription.set/push/pull</code> 行为与错误码不变。</li><li><strong>同时声明 WS 订阅与回调</strong>：允许同一 hello 同时设置 <code>subscription.set</code> 与 <code>callback</code>；匹配回调范围的事件只走回调（见规则 1），非回调范围的事件（如客户端只订阅了 <code>funnel</code> 但回调只含 <code>task.terminal</code>）仍可由 WS 订阅推送/会话 pull 接收；两者互不覆盖订阅表（回调 <code>notify</code> 独立于 <code>subscription.set</code>，但共用相同的可见性/过滤器语义）。</li></ol>
+<h3 id="h-32"><a class="anchor" href="#h-32">#</a>5.3 seq 语义对照</h3>
+<div class="table-wrap"><table><thead><tr><th>序号名</th><th>归属/存储</th><th>生命周期</th><th>用途</th></tr></thead><tbody><tr><td>hub feed <code>seq</code></td><td><code>core/hub.Service.events</code> 内存环形（保留最近 1024）</td><td>进程重启归零；40ms 轮询派生</td><td>现有 WS <code>subscription.push</code>/会话内事件增量；不作为持久回调游标</td></tr><tr><td>会话 pull <code>seq</code></td><td><code>northbound.Session.PullSeq</code> 内存</td><td>单 WS 会话；TTL/断线清理；新会话从 1 开始</td><td>旧 <code>subscription.pull</code> / 不带 <code>callback_id</code> 的 <code>GET /hub/v1/notifications</code></td></tr><tr><td>回调收件箱 <code>seq</code></td><td><code>callback_inbox</code> bbolt（每订阅）</td><td>跨 WS 断线、跨星核重启保留；TTL 清理</td><td>回调信封 <code>seq</code>、<code>X-Dubhe-Seq</code>、回调 pull <code>since_seq</code>/<code>latest_seq</code>、<code>delivery_id</code> 派生、审计对账</td></tr></tbody></table></div>
+<p>三套序号互不混用：回调收件箱 <code>seq</code> 是持久通知序号，与 hub feed <code>seq</code> 不要求相等；<code>trace_id</code>（若事件带）与 <code>delivery_id</code> 用于跨日志/审计关联。</p>
+<h3 id="h-33"><a class="anchor" href="#h-33">#</a>5.4 降级与恢复路径</h3>
+<ul><li>回调正常：持久收件箱 → worker 投递 → 2xx → <code>delivered</code>；pull 可读但不影响投递。</li><li>回调失败：可重试 → <code>retry_wait</code> 退避；达上限/永久失败 → <code>dead_letter</code>（条目保留、pull 可读）；401/403 或死信阈值/队满 → 订阅 <code>degraded</code>，停回调。</li><li>离线兜底：agent 随时可用 <code>GET /hub/v1/notifications?callback_id=...&amp;since_seq=...</code>（带自身 IdP token）从持久收件箱拉取；即使回调从未成功或已降级，只要订阅/条目未过期仍可拉取；拉取读取受读审计（<code>auth/allowed</code>，并行任务）覆盖。</li><li>恢复：agent 重新 hello（同配置 active 只续期；degraded/expired 或 URL/凭据变化则 challenge）或 A2A set + challenge 成功 → active；worker 继续未终态条目；<code>dead_letter</code> 保持终态（需要时通过 pull 处理后由客户端自行推进其业务状态，下一刀可扩展显式重放）。</li></ul>
+<h2 id="h-34"><a class="anchor" href="#h-34">#</a>6. A2A PushNotificationConfig 对齐</h2>
+<h3 id="h-35"><a class="anchor" href="#h-35">#</a>6.1 映射到同一管道</h3>
+<p>A2A 客户端通过既有 JSON-RPC <code>POST /hub/v1/a2a</code>（别名 <code>/a2a/v1</code>，<code>Authorization: Bearer &lt;IdP token&gt;</code>）配置回调。新增方法（兼容既有大小写别名风格）：</p>
+<ul><li><code>tasks/pushNotificationConfig/set</code>（别名 <code>pushNotificationConfig/set</code>）</li><li><code>tasks/pushNotificationConfig/get</code>（别名 <code>pushNotificationConfig/get</code>）</li><li><code>tasks/pushNotificationConfig/list</code>（别名 <code>pushNotificationConfig/list</code>）</li><li><code>tasks/pushNotificationConfig/delete</code>（别名 <code>pushNotificationConfig/delete</code>）</li><li>以及 <code>SendMessage</code>/<code>message/send</code> 参数中可选的 <code>configuration.pushNotificationConfig</code>：与 set 同语义，绑定到本次返回任务。</li></ul>
+<div class="table-wrap"><table><thead><tr><th>A2A 字段/参数</th><th>映射到回调管道</th><th>说明</th></tr></thead><tbody><tr><td><code>taskId</code></td><td>订阅作用域 <code>filters.task_id = taskId</code>；<code>topics=[&quot;tasks&quot;,&quot;approvals&quot;]</code>；<code>types=[&quot;event&quot;,&quot;task.terminal&quot;,&quot;approval.request&quot;]</code>；<code>wire_profile=&quot;a2a.task.v1&quot;</code></td><td>需通过 <code>QueryTask</code> 可见性校验（请求人或授权角色；不可见/不存在返回 JSON-RPC 错误，不泄漏任务存在性）</td></tr><tr><td><code>pushNotificationConfig.id</code></td><td><code>callback_id</code>（客户端建议 ID；省略则服务端生成 <code>cb-...</code>）</td><td>同一 <code>(subject, taskId)</code> 下唯一；重复 id 且字段不同 → 409 <code>ERR_CN_CONFLICT</code>；保留归属校验</td></tr><tr><td><code>pushNotificationConfig.url</code></td><td><code>callback.url</code></td><td>完全复用 HTTPS/SSRF/白名单/防 DNS rebinding/challenge 规则</td></tr><tr><td><code>pushNotificationConfig.token</code></td><td><code>callback.credential.bearer_token</code></td><td>作为 <code>Authorization: Bearer</code> 发送到 A2A 回调 URL；a2a 标准字段，不回显/不审计</td></tr><tr><td><code>pushNotificationConfig.authentication</code></td><td>仅接受 <code>Bearer</code> scheme（可取 credentials 作 <code>bearer_token</code> 等价物）</td><td>其它 scheme 不支持 → JSON-RPC error（<code>ERR_CN_UNSUPPORTED_TYPE</code>），不静默忽略</td></tr><tr><td><code>pushNotificationConfig.signingSecret</code>（Dubhe 扩展，可选）</td><td><code>callback.credential.hmac_secret</code></td><td>若省略，服务端随机生成 32B HMAC secret，并在 <code>set</code> 响应扩展字段 <code>signingSecret</code> 返回一次（后续不回显，<code>get/list</code> 永不返回）；客户端保存后用于验签</td></tr><tr><td>响应扩展</td><td><code>state</code>（<code>challenge_pending</code>/<code>active</code>/<code>rejected</code>）、<code>challenge_id</code>、<code>expires_at_ms</code>、<code>signingSecret?</code>（仅生成时一次）</td><td>保留 A2A 基本响应形状 <code>{taskId, pushNotificationConfig{...}}</code> 并附加这些字段；challenge 由外部接收端按 §2.2 回显完成，客户端可用 get/list 或 <code>GET /hub/v1/callbacks</code> 查询状态</td></tr></tbody></table></div>
+<h3 id="h-36"><a class="anchor" href="#h-36">#</a>6.2 线格式与生命周期</h3>
+<ul><li><strong>线格式</strong>：<code>wire_profile=a2a.task.v1</code> 时，回调 POST 的 body 是 A2A Task 对象（根字段 <code>id/contextId/kind/status/artifacts/metadata</code>，由星门 <code>a2a.BuildTask</code> 从该任务权威状态生成/裁剪），不再外包一层 <code>callback.v1</code>；请求头仍携带 <code>X-Dubhe-Callback-Id</code>、<code>X-Dubhe-Delivery-Id</code>、<code>X-Dubhe-Seq</code>、<code>X-Dubhe-Notification-Type</code>、<code>X-Dubhe-Timestamp</code>、<code>X-Dubhe-Signature</code> 与可选 <code>Authorization: Bearer</code>；HMAC 签名覆盖实际发送的 Task JSON 原始字节。这样标准 A2A 客户端无需解析自定义信封即可消费 Task 对象，同时 Dubhe 侧验签/序列/审计仍统一。</li><li><strong>触发映射</strong>：A2A 配置绑定 taskId 后，匹配事件（任务状态变更、终态、待审批）写入与原生相同的收件箱；投递时按订阅主体重新校验任务可见性并构造 Task 快照；任务不可见/不存在按不可重试失败入死信并审计。</li><li><strong>权限/生命周期</strong>：<code>set/get/list/delete</code> 全部要求 Bearer IdP 身份并校验任务可见性与配置归属；<code>delete</code> 删除凭据并停止投递；<code>list</code> 返回该任务的配置（不含 token/signingSecret）；订阅配额（每主体 4 个）与原生共享；<code>GET /hub/v1/callbacks</code> 同时可见 <code>source=a2a</code>、<code>task_id</code>、<code>wire_profile</code> 摘要。</li><li><strong>Agent Card</strong>：<code>/.well-known/agent-card.json</code> 的 <code>capabilities.pushNotifications</code> 从固定 <code>false</code> 改为<strong>动态</strong>：<code>security.callback_push.enabled &amp;&amp; northbound 已启用</code> 时为 <code>true</code>，否则 <code>false</code>；其余 Agent Card 字段不变，旧客户端不受影响。</li><li><strong>未实现边界</strong>：A2A <code>pushNotificationConfig</code> 的签名 secret 扩展为 Dubhe 兼容扩展；非支持 <code>authentication.schemes</code> 显式拒绝；A2A push 的流式/多任务聚合不在本设计范围。</li></ul>
+<h2 id="h-37"><a class="anchor" href="#h-37">#</a>7. 测试方案与验收</h2>
+<h3 id="h-38"><a class="anchor" href="#h-38">#</a>7.1 单元测试清单（下一刀实现，全部零注释）</h3>
+<div class="table-wrap"><table><thead><tr><th>测试点</th><th>文件建议（概念命名）</th><th>断言要点</th></tr></thead><tbody><tr><td>hello 回调声明与向后兼容</td><td><code>northbound/callback_protocol_test.go</code></td><td>无 <code>callback</code> 的 hello/welcome 与旧行为一致；callback 字段枚举/必填/类型非法 400；<code>capabilities.push</code> 语义不变；重复 hello 仍 400；welcome.callback 字段只在声明时出现</td></tr><tr><td>URL/SSRF 策略</td><td><code>northbound/callback_url_test.go</code></td><td>https-only、query/fragment/userinfo 拒绝、私网/环回/链路本地/元数据/CGNAT/IPv6 ULA/映射地址拒绝、DNS 解析私网拒绝、重定向拒绝、代理禁用、白名单精确匹配、<code>allow_private</code> 双闸、端口校验、<code>err_cfg</code> 校验</td></tr><tr><td>challenge 握手</td><td><code>northbound/callback_challenge_test.go</code></td><td>正确 nonce 回显激活；错误/缺失/过期 nonce 拒绝；超时/重试上限；变更 URL/凭据重新 challenge；失败保留旧 active、成功原子切换；审计事件与状态推送</td></tr><tr><td>签名与时间窗</td><td><code>northbound/callback_signature_test.go</code></td><td>HMAC 向量与常量时间比较；篡改 body/ts/attempt 失败；时间窗边界；重试刷新 ts/attempt 但 delivery_id 不变；可选 Bearer 头仅在配置时出现；secret 不出现在任何返回/日志</td></tr><tr><td>收件箱、seq 与 pull</td><td><code>northbound/callback_inbox_test.go</code></td><td>每订阅 seq 单调持久（重启/重连恢复）；delivery_id 确定性；<code>since_seq</code> pull 返回相同条目且不改变投递状态；重复入队不覆盖；TTL/队列深度/溢出策略；<code>GET /callbacks</code> 不泄密</td></tr><tr><td>重试/退避/死信/降级</td><td><code>northbound/callback_delivery_test.go</code></td><td>2xx delivered；可重试状态/网络错误的指数退避与 Retry-After 上限；4xx/3xx 不可重试；max_attempts 后 dead_letter 保留可 pull；401/403/阈值触发 degraded；re-challenge 恢复；审计失败 outbox/block 行为</td></tr><tr><td>配额与速率</td><td><code>northbound/callback_quota_test.go</code></td><td>每主题/全局速率令牌桶；队列上限与受保护通知保留；每主体订阅上限、challenge 频率；超限审计；空/默认配置行为</td></tr><tr><td>审计链与读审计衔接</td><td><code>tests/callback_audit_test.go</code></td><td>每次尝试各一条 <code>callback</code> 审计；detail 固定字段/无密钥/无 URL 路径/无 payload；链 valid；与 <code>auth/allowed</code> 读审计并存验证</td></tr><tr><td>A2A 映射</td><td><code>northbound/adapters/a2a/push_config_test.go</code></td><td>set/get/list/delete、字段映射、任务可见性/归属、重复 id 冲突、bearer 与一次性 signingSecret、Agent Card pushNotifications 开关、Task 载荷与签名头</td></tr><tr><td>通道优先级</td><td><code>tests/callback_channels_test.go</code></td><td>callback active 时同事件抑制 WS 重复推送；degraded/无 callback 时 WS/pull 仍工作；pull 与回调共存幂等；三套 seq 不混用</td></tr></tbody></table></div>
+<h3 id="h-39"><a class="anchor" href="#h-39">#</a>7.2 E2E 场景</h3>
+<ol><li><strong>注册→推送→验签→pull 对账</strong>：启动真实 app + 测试 HTTPS 回调接收端；mint 开发态 IdP token；WS hello 声明 callback；接收端验证 HMAC challenge 并回显 nonce；<code>callback.status active</code>；触发任务终态、待审批请求与订阅事件（<code>funnel</code>/<code>situation</code> 等按范围）；接收端校验签名/时间戳/<code>seq</code>/<code>notification_type</code>/裁剪负载；返回 2xx；断言收件箱 <code>delivered</code>、pull <code>since_seq</code> 返回同 seq、审计链含 callback 记录且 <code>valid=true</code>。</li><li><strong>断线补投与幂等</strong>：注册后关闭 WS；触发多条通知；回调接收端前两次返回 500/超时后恢复；断言重试同 <code>delivery_id</code>、刷新 <code>ts_ms</code>/<code>attempt</code>；重连同一配置 hello 不重复 challenge 且复用 <code>callback_id</code>/seq；pull 从旧游标补拉不漏不重（接收端以 delivery_id 去重）；再触发新事件继续推送。</li><li><strong>死信→降级→pull 兜底→恢复</strong>：接收端持续 500 或 401；断言 <code>max_attempts</code> 后 <code>dead_letter</code>、订阅 <code>degraded</code>、停止更多回调；<code>GET /hub/v1/notifications?callback_id=...&amp;since_seq=</code> 仍能读到队列/死信条目（按 TTL）；重新 hello + challenge 成功后恢复 active 且新事件继续投递，死信保持可读；审计记录完整。</li><li><strong>SSRF 负例</strong>：分别在 hello/A2A set 里尝试 <code>http://</code>、<code>127.0.0.1</code>、<code>169.254.169.254</code>、私网段、解析到私网的域名、指向本地监听的 302 重定向；断言无任何内部监听请求命中，<code>blocked_ssrf</code> 审计/通用错误；白名单+<code>allow_private=true</code> 精确允许时才放行受控测试端点。</li><li><strong>pull 兜底与三模式共存</strong>：同一身份同时订阅 WS 与 callback；断言匹配事件只到一处（回调），非匹配主题仍走 WS；WS 断开后回调继续、pull 可补；回调降级后 WS/pull 可用；旧客户端（无 callback）全流程回归不变。</li><li><strong>A2A PushNotificationConfig</strong>：经 <code>/hub/v1/a2a</code> 对任务 set 配置（带 token）、完成 challenge；任务进入 waiting_approval/终态时收到 A2A Task 根对象 POST，验签+Bearer 校验通过；get/list/delete 正常；删除后不再投递；Agent Card <code>pushNotifications=true</code>（开关关闭时为 false）。</li><li><strong>配额/风暴</strong>：短时注入超速率/超队列事件；断言 <code>event</code> 被丢弃并写 <code>callback/rate_limited</code>/<code>queue_dropped</code> 审计，<code>task.terminal</code>/<code>approval.request</code> 不被静默驱逐；队列满且无普通事件时订阅降级停入队；恢复后 pull 可读；审计链仍 valid。</li><li><strong>读审计闭环</strong>：外部主体调用 <code>GET /hub/v1/notifications?callback_id=...</code> 产生 <code>auth/allowed</code>（按并行任务定稿的字段/采样规则），与回调 <code>callback/*</code> 审计在同一链；控制台 <code>X-Client-Id: console-web</code> 采样不适用于外部 agent。</li></ol>
+<h3 id="h-40"><a class="anchor" href="#h-40">#</a>7.3 实测验收（宿主 agent <code>bot-launcher</code> 第一个回调客户端）</h3>
+<ul><li><strong>前置条件与分工</strong>：宿主 agent <code>bot-launcher</code> 提供 HTTPS 回调接收端（支持校验 HMAC、可选 Bearer、回显 challenge、按 <code>delivery_id</code> 去重、返回 2xx/指定错误码）；若其当前只能 HTTP/无签名能力，下一刀先补 bot-launcher 侧接收器（属宿主侧，不属本仓库代码），并在证据中记录其配置/证书指纹。实验部署（cabin1 或专用测试星核）显式开启 <code>security.callback_push.enabled=true</code>，按需配置精确白名单（本机回环需 <code>allow_private=true</code> + <code>allowed_private_hosts</code> + <code>allowed_ports</code>，仅实验配置，见 OPEN-03），并配置 <code>ca_file</code> 或系统信任其回调证书。</li><li><strong>验收步骤</strong>：<ol><li>启动星核并记录审计基线（<code>GET /api/audit/verify</code> 或 <code>/hub/v1/audit</code> valid）。</li><li>用既有 <code>scripts/idp-mint</code> 铸造 bot-launcher 主体开发态 IdP 令牌；WS 建立会话发送带 <code>callback</code> 的 hello；bot-launcher 收到 challenge POST，校验 HMAC/时间戳/Bearer，回显 <code>challenge_id + nonce</code>；确认 <code>callback.status active</code> 与 <code>callback/challenge_succeeded</code> 审计。</li><li>断开 WS（模拟非驻留），通过真实意图/任务/审批场景触发 <code>task.terminal</code> 与 <code>approval.request</code>（至少各 1 条）及 1 条普通订阅事件；bot-launcher 收到 POST，逐条验签/验时间窗/解码/校验裁剪字段，并返回 2xx；验证回调信封不含 ticket/令牌/密钥；用 <code>GET /hub/v1/notifications?callback_id=...&amp;since_seq=...</code> 对账同 <code>seq</code>；验证 <code>delivery_id</code> 幂等。</li><li>故障演练：停止 bot-launcher 或将接收端临时切到 500/超时，触发通知验证指数退避重试与 <code>retry</code> 审计；持续失败触发 <code>dead_letter</code>/<code>degraded</code>，用 pull 读取兜底；恢复接收端并重新 hello/challenge，验证后续通知恢复、死信留存可读；如需也可用 401 验证立即降级。</li><li>核对 <code>GET /hub/v1/audit</code> 链 <code>valid=true</code>，审计包含全部 <code>callback/*</code> 尝试记录与 pull 读审计；记录计数与哈希摘要；导出证据（脱敏，无密钥/令牌/完整 URL 查询串）至 <code>var/callback-push-evidence/</code>（含 check 日志、bot-launcher 验收报告、审计验证 JSON、配置脱敏快照）。</li></ol></li><li><strong>通过标准</strong>：challenge 成功并可复现拒绝路径；至少 3 类通知（普通事件/任务终态/审批请求）收到并可验签；断线后补拉与回调续投成功且按 delivery_id 无重复业务处理；死信/pull 兜底与恢复路径通过；审计链 valid 且无密钥泄漏；旧 WS/pull/E2E 回归全过。</li></ul>
+<h3 id="h-41"><a class="anchor" href="#h-41">#</a>7.4 门禁与证据</h3>
+<ul><li>本刀（仅文档）：<code>GOMAXPROCS=2 go run ./scripts/check</code> 全量日志通过（记录见 §10.3），不部署、VM 零变更、不改产品代码。</li><li>下一刀（实现）：按测试文件跑单测与 E2E；完整 <code>GOMAXPROCS=2 go run ./scripts/check</code> 全量日志、<code>go run ./scripts/check -race -skip-demo</code> 全量日志；实测验收证据与审计链校验；零注释（<code>commentlint</code> 通过）；不引入新依赖。</li></ul>
+<h2 id="h-42"><a class="anchor" href="#h-42">#</a>8. 待用户拍板的设计取舍</h2>
+<div class="table-wrap"><table><thead><tr><th>编号</th><th>取舍点</th><th>选项与代价</th><th>建议默认</th></tr></thead><tbody><tr><td>OPEN-01</td><td><strong>严格顺序 vs 并行投递</strong></td><td>A. 每订阅单并发严格按 seq 顺序：实现简单、游标/幂等清晰；慢端点/退避会阻塞后续通知，毒丸需死信释放队头。B. 每订阅有界并行（如 2–4）：吞吐更好、审批不被普通事件阻塞；需处理乱序确认/连续水位窗口，测试复杂度更高</td><td>建议 A（严格顺序，<code>max_in_flight=1</code>）；<code>task.terminal</code>/<code>approval.request</code> 可后续再加独立快车道；用户可指定 B 及并发上限</td></tr><tr><td>OPEN-02</td><td><strong>challenge 失效时间与重试</strong></td><td>TTL 默认 60s（可配 5s–600s）；TTL 内最多 3 次退避重试。短 TTL 降低探测窗口但慢回调更易失败；长 TTL 容错但 pending 状态更久</td><td>建议 TTL 60s、3 次（首试+1s/2s 重试）；用户可定 30s/120s 等</td></tr><tr><td>OPEN-03</td><td><strong>私网/回环白名单例外（bot-launcher 宿主机）</strong></td><td>默认禁私网/环回；若 bot-launcher 监听 <code>127.0.0.1</code>/VM 私网，需要 <code>allow_private=true</code> + <code>allowed_private_hosts</code> 精确例外（建议仅实验/宿主配置，生产默认关闭）；或者要求回调端点暴露公网 HTTPS。前者方便验收但扩大攻击面（靠白名单+审计+出口策略约束）</td><td>建议保留双闸例外（默认关闭），仅在 cabin1 宿主验收配置显式开启并锁精确 <code>host:port</code>；生产是否允许该例外请用户拍板</td></tr><tr><td>OPEN-04</td><td><strong>回调订阅有效期 TTL</strong></td><td>默认 24h 滑动（每次 hello 续期），降低 IdP 权限快照滞后；过短导致非驻留 agent 频繁重连，过长导致角色/授权变更滞后</td><td>建议 24h 滑动续期；用户可要求 7d 或更长</td></tr><tr><td>OPEN-05</td><td><strong>A2A 回调 payload 形态</strong></td><td>A. <code>a2a.task.v1</code>：body 根为 A2A Task 对象，复用同一投递/头/签名/审计管道（标准 A2A 客户端可直读）；B. 全部统一 <code>callback.v1</code> 信封（一致但 A2A 客户端需适配）</td><td>建议 A + 同一管道头/HMAC；A2A HMAC secret 服务端生成并在 set 返回一次</td></tr><tr><td>OPEN-06</td><td><strong>死信/降级/配额默认值</strong></td><td><code>max_attempts=8</code>、退避 1s–5min ±20%、时间窗 5min、401/403 或 10 分钟内 3 条死信触发 degraded、队列 512/24h、60/min/订阅与 600/min 全局。阈值越低越早降级保护核心但可能误降级；越高越容错但队列和审计压力更大</td><td>建议采用上述默认；用户可调整阈值/时间窗</td></tr></tbody></table></div>
+<h2 id="h-43"><a class="anchor" href="#h-43">#</a>9. 下一刀实现工作包与边界</h2>
+<h3 id="h-44"><a class="anchor" href="#h-44">#</a>9.1 工作包（仅规划，本刀不改代码）</h3>
+<ol><li><strong>配置、存储与凭据</strong>：<code>core/config</code> 增 <code>security.callback_push</code>（<code>ERR_CFG-31</code> 校验）；<code>core/store</code> 新增 <code>callback_subs</code>/<code>callback_inbox</code>/<code>callback_challenges</code> 与 TBL-C 登记；AES-GCM 密封凭据与密钥文件；<code>retention</code> 扩展清理。</li><li><strong>协议与注册</strong>：<code>northbound</code> 处理 hello <code>callback</code>、<code>server.welcome.callback</code>、<code>callback.status</code>、challenge 校验器/状态机、<code>GET /hub/v1/callbacks</code>、<code>DELETE /hub/v1/callbacks/{id}</code>、<code>GET /hub/v1/notifications</code> 与 <code>subscription.pull</code> 的 <code>callback_id</code> 扩展。</li><li><strong>投递 worker 与出站安全</strong>：事件匹配/入队（复用可见性裁剪与过滤器）、持久 seq/delivery_id、worker 租约与状态机、<code>CallbackHTTPClient</code>（SSRF/DNS 钉住/禁代理/禁重定向/TLS/超时）、HMAC/时间戳/Bearer 头、重试退避/死信/降级、速率与队列限额、指标/日志脱敏。</li><li><strong>审计与读审计衔接</strong>：<code>core/audit</code> 新增只增 <code>TypeCallback=&quot;callback&quot;</code>；固定 detail schema；outbox/block 行为；与并行任务合并后的 <code>auth/allowed</code> 共同验证闭环。</li><li><strong>A2A 与手册</strong>：<code>northbound/adapters/a2a</code> 新增 push config 方法、Task 载荷 profile、Agent Card 动态 <code>pushNotifications</code>；<code>scripts/docsgen/build-onboarding.mjs</code> 增 §3.11 手册章节与契约测试；SD/roadmap 契约主表、TBL-C、§8.5/§8.9/§10 同步并重建 HTML。</li><li><strong>测试与验收</strong>：§7 单测/E2E/回归；<code>go run ./scripts/check</code> 与 <code>-race -skip-demo</code> 全量日志；宿主 <code>bot-launcher</code> 首次实测与证据 <code>var/callback-push-evidence/</code>。</li></ol>
+<h3 id="h-45"><a class="anchor" href="#h-45">#</a>9.2 边界与残余（诚实）</h3>
+<ul><li><strong>At-least-once</strong>：重复回调、回调和 pull 重叠是预期；接收端必须幂等（<code>delivery_id</code>/<code>seq</code>），不承诺 exactly-once。</li><li><strong>核心重启窗口</strong>：已入 <code>callback_inbox</code> 的条目、订阅、seq、challenge 持久；<code>hub.PollEvents</code> 仍未持久化，星核在 40ms 轮询入队前崩溃可能丢失未入队的派生通知（与现有 WS 推送同一边界），以任务/审批权威查询补偿；本设计不修改 hub feed 持久化。</li><li><strong>单实例</strong>：回调调度依赖 bbolt 单进程锁；星门目前单实例部署，多实例共享收件箱/选主/跨核去重为后续边界。</li><li><strong>身份快照滞后</strong>：订阅按最近一次 hello/A2A set 的身份快照与上限入队，直到 TTL 到期或重新注册；TTL 默认 24h，缩短 TTL 可降低滞后但增加重连；权限撤销/角色变化即时性依赖既有 IdP token 过期及重新注册。</li><li><strong>凭据密钥</strong>：AES-GCM 密钥为本地文件（0600），未接 KMS/HSM；备份包含数据目录时需同时保护密钥文件；密钥丢失需外部 agent 重新 hello 提交凭据（旧密文不可解）。</li><li><strong>回调出站 mTLS</strong>：v1 未实现；需要更强双向认证的部署可等待后续扩展或依赖 HMAC+Bearer+TLS。</li><li><strong>A2A 兼容</strong>：<code>signingSecret</code> 返回扩展字段与 push config 状态字段为 Dubhe 扩展；标准 A2A 客户端可忽略，但 HMAC 校验需按本设计头实现或仅依赖 TLS+token。</li><li><strong>bot-launcher 前置</strong>：宿主 <code>bot-launcher</code> 的 HTTPS 接收端/验签/去重能力属宿主侧前置，不在本仓库代码内；若不具备则需先补宿主侧接收器再实测。</li><li><strong>控制台 UI</strong>：本设计不新增控制台页面；后续展示以 <code>GET /hub/v1/callbacks</code> 与审计数据为源，遵循 DEC-131 概念命名。</li></ul>
+<h2 id="h-46"><a class="anchor" href="#h-46">#</a>10. DEC 登记、roadmap 增量与本刀记录</h2>
+<h3 id="h-47"><a class="anchor" href="#h-47">#</a>10.1 DEC-138（已登记至 SD §10）</h3>
+<p><code>DEC-138</code>：星门下行回调推送设计定稿（R-21；用户 2026-12-29 23:46 确认要做「缺的那块」；本刀只设计不改代码）。登记内容：六块设计（<code>client.hello</code> 可选回调声明 + challenge 防控制权、持久回调收件箱/seq 与 pull 共存、<code>callback.v1</code> 信封/HMAC/时间戳/重试/死信/pull 降级、SSRF/双向认证/每次投递 <code>callback</code> 审计与读审计闭环、requester 自注册与配额、A2A PushNotificationConfig 同管道、单测/E2E/bot-launcher 验收）；待用户拍板 6 项（OPEN-01..06）；文档 <code>docs/design/stargate-callback-push.md</code>/<code>.html</code>；未实现、未改产品代码、未部署。</p>
+<h3 id="h-48"><a class="anchor" href="#h-48">#</a>10.2 roadmap R-21（已登记至 roadmap §1.4 / §6）</h3>
+<p><code>R-21</code>：星门下行回调推送（设计定稿，待用户拍板；下一刀实现）——主要落点 <code>northbound/callback_*</code>、<code>core/config</code>（<code>security.callback_push</code>）、<code>core/store</code>（callback 桶）、<code>core/audit</code>（<code>callback</code> 事件类型）、<code>northbound/adapters/a2a</code>（PushNotificationConfig）、<code>scripts/docsgen/build-onboarding.mjs</code>（手册章节）、<code>tests/callback_*_test.go</code>；当前状态：设计完成（2026-12-29，DEC-138，未实现）；已登记本设计文档与 §8 待拍板项。</p>
+<h3 id="h-49"><a class="anchor" href="#h-49">#</a>10.3 本刀变更、验证与并行记录</h3>
+<ul><li>变更文件（仅文档）：<code>docs/design/stargate-callback-push.md</code>/<code>.html</code>（新增）；<code>docs/design/system-design.md</code>/<code>.html</code>（§10 新增 DEC-138 行）；<code>docs/design/roadmap.md</code>/<code>.html</code>（§1.1 进度补充、§1.4 R-21 行、§6 状态表行）。未改 <code>scripts/docsgen/build.mjs</code>、任何产品代码、配置或部署；未部署、VM 零变更；未改 <code>docs/onboarding/</code>（手册章节仅在本设计 §2.7 草案，下一刀实现生成器同步）。</li><li>验证：<code>GOMAXPROCS=2 go run ./scripts/check</code> → <code>[check] PASS</code>（<code>generate</code>/<code>gofmt</code>/<code>go vet</code>/<code>go test</code>（<code>agentos/tests</code> 142.420s）/<code>checkimports</code>/<code>commentlint</code> 含 <code>--include-build</code>/<code>complexity</code>/<code>eval</code> EVAL PASS/<code>run-demo</code> DEMO PASS；全量日志 <code>var/callback-push-evidence/check.log</code>，sha256 <code>560692b5bd196dc4b556fa04c55460a6c28451ac3ab37b16dfc0bbd56707d191</code>）；新文档与生成 HTML 均为 UTF-8 无 BOM/LF，HTML 自包含无外网资源；未部署、未改产品代码、VM 零变更。</li><li>并行记录：开工前核查读审计任务会话 <code>started</code>、worktree <code>.worktrees/stargate-read-audit</code>、分支 <code>feat/stargate-read-audit</code>，在改 <code>core/hub/auth.go</code>、<code>northbound/{auth,server}.go</code>、<code>web/console/js/{api/client.js,lib/format.js}</code> 等代码，未改 <code>docs/design/</code>；本刀 worktree <code>.worktrees/stargate-callback-push</code>、分支 <code>docs/stargate-callback-push</code>，双方文件不冲突；读审计口径以并行任务最终合并结果为准（§4.4 已约定衔接）。</li></ul>
+  </article>
+  </div>
+  <div class="footer-note">天枢 · Dubhe · docs/design/stargate-callback-push.html · 由 docs/design/stargate-callback-push.md 生成（文本一致；图为内联 SVG）</div>
+</div>
+</div>
+<button class="back-top" type="button" aria-label="返回顶部">↑ 顶部</button>
+<script>
+(function(){
+  var links = Array.prototype.slice.call(document.querySelectorAll('.toc a'));
+  var map = {};
+  links.forEach(function(a){ map[a.getAttribute('href').slice(1)] = a; });
+  var heads = Array.prototype.slice.call(document.querySelectorAll('h2[id],h3[id]'));
+  function setActive(id){
+    links.forEach(function(a){ a.classList.remove('active'); });
+    if (map[id]) map[id].classList.add('active');
+  }
+  if ('IntersectionObserver' in window) {
+    var obs = new IntersectionObserver(function(entries){
+      var vis = entries.filter(function(e){ return e.isIntersecting; });
+      if (vis.length) setActive(vis[0].target.id);
+    }, { rootMargin: '-10% 0px -75% 0px', threshold: 0 });
+    heads.forEach(function(h){ obs.observe(h); });
+    if (heads.length) setActive(heads[0].id);
+  }
+  var btn = document.querySelector('.back-top');
+  window.addEventListener('scroll', function(){
+    if (window.scrollY > 600) btn.classList.add('show'); else btn.classList.remove('show');
+  });
+  btn.addEventListener('click', function(){ window.scrollTo({ top: 0, behavior: 'smooth' }); });
+})();
+</script>
+</body>
+</html>
