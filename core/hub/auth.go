@@ -4,9 +4,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
+	"net/url"
+	"sort"
 	"strings"
 
 	"agentos/core/audit"
+	"agentos/core/config"
 	"agentos/core/orchestration"
 )
 
@@ -65,6 +69,80 @@ func (s *Service) RecordAuthDenied(ident Identity, rec AuthDeniedRecord) {
 		EventType: audit.TypeAuth, Decision: "denied",
 		TraceID: rec.CorrelationID, Detail: string(raw),
 	})
+}
+
+func (s *Service) RecordAuthRead(ident Identity, rec AuthReadRecord) {
+	if s == nil || s.d.Audit == nil {
+		return
+	}
+	if rec.Principal == "" {
+		rec.Principal = ident.Subject
+	}
+	if rec.DeptID == "" {
+		rec.DeptID = ident.DeptID
+	}
+	raw, _ := json.Marshal(rec)
+	s.auditRecord(ident, audit.Record{
+		DeptID: rec.DeptID, RequesterID: rec.Principal,
+		EventType: audit.TypeAuth, Decision: "allowed",
+		TraceID: rec.CorrelationID, Detail: string(raw),
+	})
+}
+
+var readQuerySensitiveKeys = map[string]bool{
+	"idp_token": true, "token": true, "access_token": true, "refresh_token": true,
+	"ticket": true, "key": true, "secret": true, "password": true,
+	"authorization": true, "signature": true, "sig": true,
+}
+
+const (
+	readQueryValueMaxRunes   = 32
+	readQuerySummaryMaxRunes = 256
+)
+
+func SummarizeReadQuery(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	values, err := url.ParseQuery(raw)
+	if err != nil {
+		return "invalid"
+	}
+	keys := make([]string, 0, len(values))
+	for k := range values {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	parts := make([]string, 0, len(keys))
+	for _, k := range keys {
+		if readQuerySensitiveKeys[strings.ToLower(k)] {
+			parts = append(parts, k+"=<redacted>")
+			continue
+		}
+		vals := values[k]
+		v := ""
+		if len(vals) > 0 {
+			v = truncateSummaryRunes(vals[0], readQueryValueMaxRunes)
+		}
+		if len(vals) > 1 {
+			v += fmt.Sprintf("(+%d)", len(vals)-1)
+		}
+		parts = append(parts, k+"="+v)
+	}
+	out := strings.Join(parts, "&")
+	if config.ValidateCredential(out) != nil {
+		return "redacted"
+	}
+	return truncateSummaryRunes(out, readQuerySummaryMaxRunes)
+}
+
+func truncateSummaryRunes(s string, max int) string {
+	r := []rune(s)
+	if len(r) <= max {
+		return s
+	}
+	return string(r[:max])
 }
 
 func hasAnyRole(roles []string, want []string) bool {
@@ -219,4 +297,19 @@ type AuthDeniedRecord struct {
 
 type AuthDenialAuditor interface {
 	RecordAuthDenied(ident Identity, rec AuthDeniedRecord)
+}
+
+type AuthReadRecord struct {
+	Principal     string `json:"principal"`
+	DeptID        string `json:"dept_id"`
+	Method        string `json:"method"`
+	Path          string `json:"path"`
+	Query         string `json:"query"`
+	Status        int    `json:"status"`
+	CorrelationID string `json:"correlation_id"`
+	Bytes         int64  `json:"bytes"`
+}
+
+type AuthReadAuditor interface {
+	RecordAuthRead(ident Identity, rec AuthReadRecord)
 }

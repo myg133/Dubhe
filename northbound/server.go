@@ -23,15 +23,16 @@ import (
 )
 
 type Options struct {
-	Backend          hub.Backend
-	MaxMessageBytes  int
-	MaxUploadBytes   int
-	MaxSubscriptions int
-	SessionTTL       time.Duration
-	BaseURL          string
-	PollInterval     time.Duration
-	UploadDir        string
-	Now              func() time.Time
+	Backend                     hub.Backend
+	MaxMessageBytes             int
+	MaxUploadBytes              int
+	MaxSubscriptions            int
+	SessionTTL                  time.Duration
+	BaseURL                     string
+	PollInterval                time.Duration
+	UploadDir                   string
+	Now                         func() time.Time
+	ConsoleReadAuditSampleEvery int
 }
 
 type Server struct {
@@ -62,6 +63,10 @@ type Server struct {
 	started bool
 	feedMu  sync.Mutex
 	feedSeq int64
+
+	readAuditMu      sync.Mutex
+	readAuditSeen    map[string]uint64
+	consoleReadEvery int
 }
 
 func NewServer(opts Options) *Server {
@@ -86,12 +91,16 @@ func NewServer(opts Options) *Server {
 	if opts.UploadDir == "" {
 		opts.UploadDir = filepath.Join(os.TempDir(), "agentos-hub-uploads-"+uuid.NewString()[:8])
 	}
+	if opts.ConsoleReadAuditSampleEvery <= 0 {
+		opts.ConsoleReadAuditSampleEvery = defaultConsoleReadAuditEvery
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Server{
 		backend: opts.Backend, maxMsg: opts.MaxMessageBytes, maxUpload: opts.MaxUploadBytes,
 		maxSubs: opts.MaxSubscriptions, store: NewMemoryStore(opts.SessionTTL), now: opts.Now,
 		baseURL: strings.TrimRight(opts.BaseURL, "/"), uploadDir: opts.UploadDir, pollEvery: opts.PollInterval,
 		uploads: map[string]UploadRecord{}, ctx: ctx, cancel: cancel,
+		readAuditSeen: map[string]uint64{}, consoleReadEvery: opts.ConsoleReadAuditSampleEvery,
 	}
 	s.started = true
 	go s.pollLoop()
@@ -256,6 +265,7 @@ type statusWriter struct {
 	http.ResponseWriter
 	status int
 	code   string
+	bytes  int64
 }
 
 func (w *statusWriter) WriteHeader(code int) {
@@ -267,7 +277,9 @@ func (w *statusWriter) Write(b []byte) (int, error) {
 	if w.status == 0 {
 		w.status = http.StatusOK
 	}
-	return w.ResponseWriter.Write(b)
+	n, err := w.ResponseWriter.Write(b)
+	w.bytes += int64(n)
+	return n, err
 }
 
 func (w *statusWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
@@ -307,9 +319,14 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Trace-Id", tc.TraceID)
 	w.Header().Set("X-Correlation-Id", tc.TraceID)
 	sw := &statusWriter{ResponseWriter: w, status: http.StatusOK}
+	slot := &requestIdentitySlot{}
+	r = r.WithContext(context.WithValue(r.Context(), requestIdentityKey{}, slot))
 	s.serveHTTP(sw, r)
 	status := sw.status
 	s.recordRESTAuthDenial(r, sw, status)
+	if slot.ok {
+		s.recordRESTRead(r, slot.ident, status, sw.bytes)
+	}
 	labels := map[string]string{"method": r.Method, "status": strconv.Itoa(status)}
 	rec := obs.Default()
 	rec.Counter("agentos.northbound.requests", labels, 1)

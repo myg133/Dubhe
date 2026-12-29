@@ -17,7 +17,7 @@ export class ApiError extends Error {
 
 export async function api(path, options) {
   const opts = options || {};
-  const headers = Object.assign({ Authorization: "Bearer " + state.token }, opts.headers || {});
+  const headers = Object.assign({ Authorization: "Bearer " + state.token, "X-Client-Id": "console-web" }, opts.headers || {});
   let body;
   if (opts.body !== undefined) {
     headers["Content-Type"] = "application/json";

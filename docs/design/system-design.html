@@ -541,7 +541,7 @@ Web 控制台（MOD-27，MS-07，web/console）：总览 · 事件流与漏斗 �
 <p>命令标准输出即访问令牌：仅粘贴到 <code>Authorization: Bearer &lt;token&gt;</code> 或 <code>client.hello.idp_token</code>，不得写入代码、文档、日志或回复；本手册与生成物不含任何令牌值、密钥或密钥路径（<code>-key</code> 仅部署管理员使用，不在此列出）。</p>
 <h4 id="h-106"><a class="anchor" href="#h-106">#</a>8.3.1 最小可复制示例与根级别名（R-13 手册透传，G1/G2/G4/G6，DEC-117）</h4>
 <p>本节由 design-gen 从本 SD 原样提取进接入手册（§12/§13）；顺序固定为下列五组示例，示例中的 <code>&lt;IdP access token&gt;</code> 为占位符，不是真实凭证。</p>
-<p><strong>示例 1：WS <code>client.hello</code> 完整信封</strong> 说明：<code>client_type</code> 合法枚举：<code>web</code>、<code>desktop</code>、<code>im</code>、<code>cli</code>、<code>ide</code>、<code>a2a</code>、<code>other</code>；其他取值或重复 hello 返回 <code>400 ERR_CN_UNSUPPORTED_TYPE</code>，令牌无效返回 <code>401 ERR_CN_AUTH_INVALID</code> 并关闭连接（WS Close 4401）；<code>capabilities</code> 未声明项按最低能力协商。</p>
+<p><strong>示例 1：WS <code>client.hello</code> 完整信封</strong> 说明：<code>client_type</code> 合法枚举：<code>web</code>、<code>desktop</code>、<code>im</code>、<code>cli</code>、<code>ide</code>、<code>a2a</code>、<code>other</code>；其他取值或重复 hello 返回 <code>400 ERR_CN_UNSUPPORTED_TYPE</code>，令牌无效返回 <code>401 ERR_CN_AUTH_INVALID</code> 并关闭连接（WS Close 4401）；<code>capabilities</code> 未声明项按最低能力协商；在 <code>capabilities</code> 中显式声明 <code>streaming:true</code> 与 <code>push:true</code> 可避免 <code>streaming_mode</code> 与 <code>push_mode</code> 两项降级（示例按最低能力展示，实际客户端按需声明）。</p>
 <pre><code>{
   &quot;v&quot;: &quot;hub.v1&quot;,
   &quot;id&quot;: &quot;msg-hello-001&quot;,

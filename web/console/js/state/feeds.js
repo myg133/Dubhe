@@ -67,7 +67,7 @@ export function auditToFeed(r, source) {
     eventType: ev,
     link,
     nodes,
-    noise: ev === "degradation"
+    noise: ev === "degradation" || (ev === "auth" && dec === "allowed")
   };
 }
 

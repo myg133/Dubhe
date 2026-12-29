@@ -1285,7 +1285,7 @@ Web 控制台（MOD-27，MS-07，web/console）：总览 · 事件流与漏斗 �
 本节由 design-gen 从本 SD 原样提取进接入手册（§12/§13）；顺序固定为下列五组示例，示例中的 `<IdP access token>` 为占位符，不是真实凭证。
 
 **示例 1：WS `client.hello` 完整信封**
-说明：`client_type` 合法枚举：`web`、`desktop`、`im`、`cli`、`ide`、`a2a`、`other`；其他取值或重复 hello 返回 `400 ERR_CN_UNSUPPORTED_TYPE`，令牌无效返回 `401 ERR_CN_AUTH_INVALID` 并关闭连接（WS Close 4401）；`capabilities` 未声明项按最低能力协商。
+说明：`client_type` 合法枚举：`web`、`desktop`、`im`、`cli`、`ide`、`a2a`、`other`；其他取值或重复 hello 返回 `400 ERR_CN_UNSUPPORTED_TYPE`，令牌无效返回 `401 ERR_CN_AUTH_INVALID` 并关闭连接（WS Close 4401）；`capabilities` 未声明项按最低能力协商；在 `capabilities` 中显式声明 `streaming:true` 与 `push:true` 可避免 `streaming_mode` 与 `push_mode` 两项降级（示例按最低能力展示，实际客户端按需声明）。
 ```json
 {
   "v": "hub.v1",
