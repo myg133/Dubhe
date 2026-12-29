@@ -1086,13 +1086,6 @@
       "cognitive": 73
     },
     {
-      "file": "northbound/adapters/console/console.go",
-      "package": "console",
-      "function": "Handler",
-      "cyclomatic": 15,
-      "cognitive": 24
-    },
-    {
       "file": "northbound/adapters/im/im.go",
       "package": "im",
       "function": "(*Bridge).listen",
