@@ -297,9 +297,9 @@ func TestR07SingleActiveConnectionSemantics(t *testing.T) {
 	if ack := f1.sendRegister(testManifest(t, tpKeys, "tp-single")); !ack.Accepted {
 		t.Fatalf("first register rejected: %s", ack.Reason)
 	}
-	waitUntil(t, 4*time.Second, "first connection active", func() bool {
+	waitUntil(t, 4*time.Second, "first connection active after registration millisecond", func() bool {
 		info, ok := a.Registry.Get("tp-single")
-		return ok && info.Connected
+		return ok && info.Connected && time.Now().UnixMilli() > info.RegisteredAtMs
 	})
 	f2 := dialFakeTP(t, a.GRPCAddr(), "tp-single", tpKeys)
 	w2 := f2.sendHello("tp.v1")
