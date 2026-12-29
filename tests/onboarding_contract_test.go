@@ -85,7 +85,9 @@ func TestR13AgentCardDocsURLAndExistingFields(t *testing.T) {
 		"subscription.set", "subscription.pull", "server.welcome", "error",
 		"/hub/v1/intents", "/hub/v1/tasks/{id}", "/hub/v1/approvals/{id}/decision", "/hub/v1/approvals/batch",
 		"/hub/v1/oob/approval/{id}", "/hub/v1/capabilities", "/hub/v1/events", "/hub/v1/docs/hub-onboarding.json",
-		"ERR_CN_AUTH_INVALID", "ERR_CN_RATE_LIMITED", "ERR_CN_MEMORY_NOT_FOUND",
+		"ERR_CN_AUTH_INVALID", "ERR_CN_RATE_LIMITED", "ERR_CN_MEMORY_NOT_FOUND", "ERR_CN_CALLBACK_REJECTED",
+		"3.11 回调推送（R-21，可选）", "security.callback_push.enabled=true", "X-Dubhe-Signature", "X-Dubhe-Delivery-Id",
+		"/hub/v1/callbacks", "pushNotificationConfig", "callback_id=<callback_id>",
 		"after_seq", "Last-Event-ID", "不可代签审批", "公开安全红线",
 	} {
 		if !strings.Contains(md, needle) {
@@ -170,19 +172,50 @@ func TestR13AgentCardDocsURLAndExistingFields(t *testing.T) {
 		"GET /hub/v1/oob/approval/{id}", "POST /hub/v1/oob/approval/{id}",
 		"POST /hub/v1/intents", "GET /hub/v1/capabilities", "GET /hub/v1/events", "POST /hub/v1/approvals/batch",
 		"GET /.well-known/agent-card.json", "GET /hub/v1/healthz",
+		"GET /hub/v1/callbacks", "DELETE /hub/v1/callbacks/{id}", "GET /hub/v1/notifications",
 	} {
 		if !epSeen[key] {
 			t.Fatalf("json docs endpoint missing %q", key)
 		}
 	}
 	errs, _ := doc["errors"].([]any)
-	if len(errs) != 24 {
-		t.Fatalf("json docs errors count %d, want 24", len(errs))
+	if len(errs) != 25 {
+		t.Fatalf("json docs errors count %d, want 25", len(errs))
 	}
-	for _, key := range []string{"event_resume", "capabilities_catalog", "limits_and_notes", "security_boundary", "public_redlines", "envelope", "a2a", "approval_binding", "state_mapping", "capability_negotiation"} {
+	errCodes := map[string]bool{}
+	for _, raw := range errs {
+		m, _ := raw.(map[string]any)
+		if m != nil {
+			errCodes[strAny(m["code"])] = true
+		}
+	}
+	for _, code := range []string{"ERR_CN_CALLBACK_REJECTED", "ERR_CN_RATE_LIMITED", "ERR_CN_NOT_FOUND"} {
+		if !errCodes[code] {
+			t.Fatalf("json docs errors missing %q", code)
+		}
+	}
+	for _, key := range []string{"event_resume", "capabilities_catalog", "limits_and_notes", "security_boundary", "public_redlines", "envelope", "a2a", "approval_binding", "state_mapping", "capability_negotiation", "callback_push"} {
 		if _, ok := doc[key]; !ok {
 			t.Fatalf("json docs missing section %q", key)
 		}
+	}
+	cbPush, _ := doc["callback_push"].(map[string]any)
+	if cbPush == nil || cbPush["switch"] != "security.callback_push.enabled=true" || cbPush["enabled_by_default"] != false {
+		t.Fatalf("json docs callback_push switch unexpected: %v", cbPush)
+	}
+	cbDelivery, _ := cbPush["delivery"].(map[string]any)
+	cbDefaults, _ := cbDelivery["defaults"].(map[string]any)
+	if cbDefaults == nil || cbDefaults["challenge_ttl_ms"] != float64(60000) || cbDefaults["max_attempts"] != float64(8) || cbDefaults["max_in_flight"] != float64(1) || cbDefaults["max_queue_depth"] != float64(512) || cbDefaults["timestamp_window_ms"] != float64(300000) {
+		t.Fatalf("json docs callback_push defaults unexpected: %v", cbDefaults)
+	}
+	cbExample, _ := cbPush["example"].(map[string]any)
+	cbObj, _ := cbExample["callback"].(map[string]any)
+	if cbObj == nil || !strings.HasPrefix(strAny(cbObj["url"]), "https://") {
+		t.Fatalf("json docs callback_push example unexpected: %v", cbExample)
+	}
+	cbA2A, _ := cbPush["a2a"].(map[string]any)
+	if cbA2A == nil || len(asAnyList(cbA2A["methods"])) != 4 {
+		t.Fatalf("json docs callback_push a2a methods unexpected: %v", cbA2A)
 	}
 	boundary, _ := doc["security_boundary"].([]any)
 	joined := ""
@@ -212,6 +245,11 @@ func TestR13AgentCardDocsURLAndExistingFields(t *testing.T) {
 func strAny(v any) string {
 	s, _ := v.(string)
 	return s
+}
+
+func asAnyList(v any) []any {
+	l, _ := v.([]any)
+	return l
 }
 
 func minInt(a, b int) int {

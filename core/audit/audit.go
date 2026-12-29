@@ -28,6 +28,7 @@ const (
 	TypeSituation   = "situation"
 	TypeMemory      = "memory"
 	TypeAuth        = "auth"
+	TypeCallback    = "callback"
 )
 
 const (

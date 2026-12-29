@@ -107,7 +107,7 @@ func (s *Server) handleAgentCard(w http.ResponseWriter, r *http.Request) {
 		"protocolVersion": "0.3.0",
 		"provider":        map[string]any{"organization": "天枢 · Dubhe", "url": base},
 		"capabilities": map[string]any{
-			"streaming": true, "pushNotifications": false, "stateTransitionHistory": false,
+			"streaming": true, "pushNotifications": s.callbackEnabled(), "stateTransitionHistory": false,
 		},
 		"defaultInputModes":  []string{"text/plain", "application/json"},
 		"defaultOutputModes": []string{"application/json"},

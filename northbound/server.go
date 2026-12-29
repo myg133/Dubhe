@@ -24,6 +24,7 @@ import (
 
 type Options struct {
 	Backend          hub.Backend
+	Callback         hub.CallbackBackend
 	MaxMessageBytes  int
 	MaxUploadBytes   int
 	MaxSubscriptions int
@@ -44,6 +45,7 @@ type Server struct {
 	baseURL   string
 	uploadDir string
 	pollEvery time.Duration
+	callback  hub.CallbackBackend
 
 	upMu    sync.Mutex
 	uploads map[string]UploadRecord
@@ -87,11 +89,20 @@ func NewServer(opts Options) *Server {
 		opts.UploadDir = filepath.Join(os.TempDir(), "agentos-hub-uploads-"+uuid.NewString()[:8])
 	}
 	ctx, cancel := context.WithCancel(context.Background())
+	callback := opts.Callback
+	if callback == nil {
+		if cb, ok := opts.Backend.(hub.CallbackBackend); ok {
+			callback = cb
+		}
+	}
 	s := &Server{
 		backend: opts.Backend, maxMsg: opts.MaxMessageBytes, maxUpload: opts.MaxUploadBytes,
 		maxSubs: opts.MaxSubscriptions, store: NewMemoryStore(opts.SessionTTL), now: opts.Now,
 		baseURL: strings.TrimRight(opts.BaseURL, "/"), uploadDir: opts.UploadDir, pollEvery: opts.PollInterval,
-		uploads: map[string]UploadRecord{}, ctx: ctx, cancel: cancel,
+		callback: callback, uploads: map[string]UploadRecord{}, ctx: ctx, cancel: cancel,
+	}
+	if notifier, ok := callback.(hub.CallbackStatusNotifier); ok {
+		notifier.SetCallbackStatusSink(s.onCallbackStatus)
 	}
 	s.started = true
 	go s.pollLoop()
@@ -498,28 +509,8 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	case "memories":
-		if len(parts) == 1 && r.Method == http.MethodGet {
-			s.handleMemoriesREST(w, r)
+		if s.routeMemories(w, r, parts) {
 			return
-		}
-		if len(parts) == 2 && r.Method == http.MethodPost {
-			switch parts[1] {
-			case "semantic":
-				s.handleMemorySemanticREST(w, r)
-				return
-			case "procedural":
-				s.handleMemoryProceduralREST(w, r)
-				return
-			case "review":
-				s.handleMemoryReviewREST(w, r)
-				return
-			case "correct":
-				s.handleMemoryCorrectREST(w, r)
-				return
-			case "flows":
-				s.handleMemoryFlowREST(w, r)
-				return
-			}
 		}
 	case "registry":
 		if r.Method == http.MethodGet {
@@ -597,8 +588,42 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+	case "callbacks":
+		if len(parts) == 1 && r.Method == http.MethodGet {
+			s.handleCallbacksREST(w, r)
+			return
+		}
+		if len(parts) == 2 && r.Method == http.MethodDelete {
+			s.handleDeleteCallbackREST(w, r, parts[1])
+			return
+		}
 	}
 	s.writeHubError(w, hub.NewError(hub.CodeNotFound, "route not found: "+path))
+}
+
+func (s *Server) routeMemories(w http.ResponseWriter, r *http.Request, parts []string) bool {
+	if len(parts) == 1 && r.Method == http.MethodGet {
+		s.handleMemoriesREST(w, r)
+		return true
+	}
+	if len(parts) != 2 || r.Method != http.MethodPost {
+		return false
+	}
+	switch parts[1] {
+	case "semantic":
+		s.handleMemorySemanticREST(w, r)
+	case "procedural":
+		s.handleMemoryProceduralREST(w, r)
+	case "review":
+		s.handleMemoryReviewREST(w, r)
+	case "correct":
+		s.handleMemoryCorrectREST(w, r)
+	case "flows":
+		s.handleMemoryFlowREST(w, r)
+	default:
+		return false
+	}
+	return true
 }
 
 func decodeJSONBody(w http.ResponseWriter, r *http.Request, maxBytes int, v any) *hub.HubError {

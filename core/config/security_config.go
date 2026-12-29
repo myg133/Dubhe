@@ -9,10 +9,11 @@ import (
 const DefaultTokenTTLAbsoluteMs = 300000
 
 type SecurityConfig struct {
-	Transport   TransportSecurity `json:"transport"`
-	Identity    IdentitySecurity  `json:"identity"`
-	Control     ControlSecurity   `json:"control"`
-	CertMonitor CertMonitorConfig `json:"cert_monitor"`
+	Transport    TransportSecurity  `json:"transport"`
+	Identity     IdentitySecurity   `json:"identity"`
+	Control      ControlSecurity    `json:"control"`
+	CertMonitor  CertMonitorConfig  `json:"cert_monitor"`
+	CallbackPush CallbackPushConfig `json:"callback_push"`
 }
 
 type CertMonitorConfig struct {

@@ -27,6 +27,7 @@ const (
 	CodeMemoryOutOfScope     = "ERR_CN_MEMORY_OUT_OF_SCOPE"
 	CodeMemoryForbidden      = "ERR_CN_MEMORY_FORBIDDEN"
 	CodeMemoryNotFound       = "ERR_CN_MEMORY_NOT_FOUND"
+	CodeCallbackRejected     = "ERR_CN_CALLBACK_REJECTED"
 )
 
 type HubError struct {
@@ -61,7 +62,7 @@ func ErrorStatus(code string) int {
 		return 429
 	case CodePayloadTooLarge:
 		return 413
-	case CodeApprovalReasonNeeded, CodeMemoryOutOfScope:
+	case CodeApprovalReasonNeeded, CodeMemoryOutOfScope, CodeCallbackRejected:
 		return 400
 	case CodeStreamUnavailable, CodeInferenceUnavailable:
 		return 503

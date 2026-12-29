@@ -48,6 +48,9 @@ const (
 	BMemoryMeta     = "memory_meta"
 	BEvalCandidates = "eval_candidates"
 	BAssets         = "assets"
+	BCallbackSubs   = "callback_subs"
+	BCallbackInbox  = "callback_inbox"
+	BCallbackChalls = "callback_challenges"
 )
 
 var allBuckets = []string{
@@ -56,7 +59,7 @@ var allBuckets = []string{
 	BQuota, BArchive, BAuditOutbox, BRevoked,
 	BSystems, BSitEntities, BSitEntityIDX, BSitAnomalies, BSitEdges, BSitEdgeRev,
 	BSitCaps, BSitCorrections, BSitMeta, BMemories, BMemoryUsage, BMemoryMeta,
-	BEvalCandidates, BAssets,
+	BEvalCandidates, BAssets, BCallbackSubs, BCallbackInbox, BCallbackChalls,
 }
 
 type Store struct {

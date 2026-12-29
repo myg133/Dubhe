@@ -8,7 +8,6 @@ import (
 	"agentos/core/audit"
 	"agentos/core/config"
 	"agentos/core/governance"
-	"agentos/core/memory"
 	"agentos/core/store"
 	pb "agentos/var/gen/proto/touchpoint/v1"
 )
@@ -29,6 +28,9 @@ type Stats struct {
 	AuditArchived     int    `json:"audit_archived"`
 	AuditColdSeq      uint64 `json:"audit_cold_seq"`
 	MemoriesArchived  int    `json:"memories_archived"`
+	CallbackInboxDel  int    `json:"callback_inbox_deleted"`
+	CallbackSubsDel   int    `json:"callback_subs_deleted"`
+	CallbackChallsDel int    `json:"callback_challenges_deleted"`
 }
 
 func cutoffMs(nowMs int64, days int64) (int64, bool) {
@@ -436,8 +438,8 @@ func CleanupWithOptions(cfg *config.Config, st *store.Store, au *audit.Logger, n
 		}
 	}
 
-	if memStats, merr := memory.CleanupWithOptions(cfg, st, au, nowMs, dryRun); merr == nil {
-		stats.MemoriesArchived = memStats.EpisodicDeleted + memStats.SemanticArchived
+	if err := cleanupAux(cfg, st, au, nowMs, dryRun, &stats); err != nil {
+		return stats, err
 	}
 
 	if !dryRun && au != nil {
