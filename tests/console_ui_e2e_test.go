@@ -192,7 +192,7 @@ func TestMS07ConsoleUIEndToEnd(t *testing.T) {
 	if browser == "" {
 		t.Skip("no chromium/edge browser available for headless UI test")
 	}
-	driver, err := filepath.Abs("ms07_console_ui_driver.mjs")
+	driver, err := filepath.Abs("console_ui_driver.mjs")
 	if err != nil {
 		t.Fatal(err)
 	}

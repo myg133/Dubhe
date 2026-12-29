@@ -21,7 +21,7 @@ func TestR20ConsoleUIBridgeEndToEnd(t *testing.T) {
 	if browser == "" {
 		t.Skip("no chromium/edge browser available for headless UI test")
 	}
-	driver, err := filepath.Abs("r20_console_ui_driver.mjs")
+	driver, err := filepath.Abs("bridge_ui_driver.mjs")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -827,32 +827,18 @@
       "cognitive": 8
     },
     {
-      "file": "core/orchestration/ms02.go",
-      "package": "orchestration",
-      "function": "(*Activities).CancelExecution",
-      "cyclomatic": 35,
-      "cognitive": 33
-    },
-    {
-      "file": "core/orchestration/ms03.go",
+      "file": "core/orchestration/compensation.go",
       "package": "orchestration",
       "function": "(*Activities).CompensateTask",
       "cyclomatic": 59,
       "cognitive": 99
     },
     {
-      "file": "core/orchestration/ms03.go",
+      "file": "core/orchestration/compensation.go",
       "package": "orchestration",
       "function": "(*Activities).reconcileCompensation",
       "cyclomatic": 17,
       "cognitive": 25
-    },
-    {
-      "file": "core/orchestration/ms03.go",
-      "package": "orchestration",
-      "function": "(*Activities).ResolveUnknown",
-      "cyclomatic": 17,
-      "cognitive": 20
     },
     {
       "file": "core/orchestration/orchestrator.go",
@@ -862,11 +848,25 @@
       "cognitive": 23
     },
     {
+      "file": "core/orchestration/run_activities.go",
+      "package": "orchestration",
+      "function": "(*Activities).CancelExecution",
+      "cyclomatic": 35,
+      "cognitive": 33
+    },
+    {
       "file": "core/orchestration/startup.go",
       "package": "orchestration",
       "function": "(*Activities).ReconcileStartupStep",
       "cyclomatic": 15,
       "cognitive": 22
+    },
+    {
+      "file": "core/orchestration/unknown_activities.go",
+      "package": "orchestration",
+      "function": "(*Activities).ResolveUnknown",
+      "cyclomatic": 17,
+      "cognitive": 20
     },
     {
       "file": "core/orchestration/workflow.go",
