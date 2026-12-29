@@ -204,6 +204,7 @@ type fakeTP struct {
 	mu     sync.Mutex
 	msgs   []*pb.CoreMessage
 	notify chan struct{}
+	closed chan struct{}
 }
 
 func dialFakeTP(t *testing.T, coreAddr, tpID string, kp *sign.KeyPair) *fakeTP {
@@ -219,8 +220,9 @@ func dialFakeTP(t *testing.T, coreAddr, tpID string, kp *sign.KeyPair) *fakeTP {
 	if err != nil {
 		t.Fatalf("open channel: %v", err)
 	}
-	f := &fakeTP{t: t, id: tpID, kp: kp, stream: stream, cancel: cancel, notify: make(chan struct{}, 1)}
+	f := &fakeTP{t: t, id: tpID, kp: kp, stream: stream, cancel: cancel, notify: make(chan struct{}, 1), closed: make(chan struct{})}
 	go func() {
+		defer close(f.closed)
 		for {
 			msg, err := stream.Recv()
 			if err != nil {
@@ -315,6 +317,42 @@ func (f *fakeTP) sendRegister(manifest *pb.CapabilityManifest) *pb.RegisterAck {
 		f.t.Fatalf("no register ack received")
 	}
 	return msg.GetRegisterAck()
+}
+
+func (f *fakeTP) sendRegisterFrame(manifest *pb.CapabilityManifest) error {
+	return f.send(&pb.TouchpointMessage{ProtocolVersion: "tp.v1", Body: &pb.TouchpointMessage_Register{
+		Register: &pb.CapabilityManifestRegister{Manifest: manifest},
+	}})
+}
+
+func (f *fakeTP) waitRegisterAckOrClose(timeout time.Duration) (*pb.RegisterAck, bool) {
+	f.t.Helper()
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	for {
+		f.mu.Lock()
+		for _, m := range f.msgs {
+			if ack := m.GetRegisterAck(); ack != nil {
+				f.mu.Unlock()
+				return ack, false
+			}
+		}
+		f.mu.Unlock()
+		select {
+		case <-f.closed:
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			for _, m := range f.msgs {
+				if ack := m.GetRegisterAck(); ack != nil {
+					return ack, true
+				}
+			}
+			return nil, true
+		case <-f.notify:
+		case <-timer.C:
+			return nil, false
+		}
+	}
 }
 
 func testManifest(t *testing.T, kp *sign.KeyPair, tpID string) *pb.CapabilityManifest {
