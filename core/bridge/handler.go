@@ -80,13 +80,14 @@ func (b *Bridge) authenticateInbound(r *http.Request) (*peerRuntime, *TokenClaim
 		b.auditPeer("bridge_auth_rejected", pr.config().PeerID, "reason=time_window")
 		return nil, nil, http.StatusUnauthorized, ErrAuth, "bridge token expired or issued in the future"
 	}
+	pr.mu.Lock()
 	if pr.state == PeerStateQuarantined {
-		pr.mu.Lock()
 		pr.stats.LastRejectedInbound = nowMs
 		pr.mu.Unlock()
 		b.auditPeer("bridge_rejected_quarantined", pr.config().PeerID, "reason=peer_quarantined")
 		return nil, nil, http.StatusForbidden, ErrQuarantined, "bridge peer quarantined"
 	}
+	pr.mu.Unlock()
 	b.mu.Lock()
 	for jti, exp := range b.replay {
 		if exp <= nowMs {
@@ -538,7 +539,9 @@ func (b *Bridge) handleEvents(w http.ResponseWriter, r *http.Request) {
 			writeBridgeError(w, http.StatusInternalServerError, ErrInternal, "persist inbox event failed")
 			return
 		}
+		pr.mu.Lock()
 		pr.inboxCount++
+		pr.mu.Unlock()
 		accepted++
 	}
 	resp.Accepted, resp.Duplicates, resp.BlockedSensitivity, resp.BlockedDept = accepted, duplicates, blockedSens, blockedDept

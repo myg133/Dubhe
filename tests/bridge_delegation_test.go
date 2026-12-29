@@ -128,18 +128,22 @@ func TestR19BridgeDualCoreDelegationDualApprovalE2E(t *testing.T) {
 	if v, err := env.b.Audit.Verify(); err != nil || !v.Valid {
 		t.Fatalf("hub-b audit chain invalid: %+v err=%v", v, err)
 	}
-	decA := r19AuditDecisions(env.a)
-	for _, want := range []string{"bridge_delegation_sent", "bridge_delegation_completed", "bridge_peer_connected", "matched", "task_reconciled"} {
-		if decA[want] < 1 {
-			t.Fatalf("hub-a audit missing decision %q: %v", want, decA)
+	var decA, decB map[string]int
+	waitUntil(t, 5*time.Second, "bridge delegation reconcile audits recorded", func() bool {
+		decA = r19AuditDecisions(env.a)
+		decB = r19AuditDecisions(env.b)
+		for _, want := range []string{"bridge_delegation_sent", "bridge_delegation_completed", "bridge_peer_connected", "matched", "task_reconciled"} {
+			if decA[want] < 1 {
+				return false
+			}
 		}
-	}
-	decB := r19AuditDecisions(env.b)
-	for _, want := range []string{"bridge_delegation_accepted", "bridge_peer_connected", "matched", "task_reconciled"} {
-		if decB[want] < 1 {
-			t.Fatalf("hub-b audit missing decision %q: %v", want, decB)
+		for _, want := range []string{"bridge_delegation_accepted", "bridge_peer_connected", "matched", "task_reconciled"} {
+			if decB[want] < 1 {
+				return false
+			}
 		}
-	}
+		return true
+	})
 	if r19HasAudit(env.a, "approved", "") && decA["approved"] == 0 {
 		t.Fatal("hub-a approval audit missing")
 	}

@@ -248,9 +248,9 @@ func TestR20BridgeInviteRejectionExpiryAndErrors(t *testing.T) {
 	if len(r20PeerIDs(env.a)) != 0 || len(r20PeerIDs(env.b)) != 0 {
 		t.Fatalf("rejected join must not configure peers: %v / %v", r20PeerIDs(env.a), r20PeerIDs(env.b))
 	}
-	if !r19HasAudit(env.b, "bridge_join_rejected", "未通过安全评估") || !r19HasAudit(env.a, "bridge_join_rejected", "") {
-		t.Fatal("rejection audit missing on one side")
-	}
+	waitUntil(t, 5*time.Second, "rejection audit recorded on both sides", func() bool {
+		return r19HasAudit(env.b, "bridge_join_rejected", "未通过安全评估") && r19HasAudit(env.a, "bridge_join_rejected", "")
+	})
 	code, ovB := r20Hub(t, http.MethodGet, env.baseB, "/hub/v1/bridge-admin/overview", opsB, nil)
 	if code != http.StatusOK {
 		t.Fatalf("hub-b overview failed: %d", code)

@@ -516,6 +516,10 @@ func (b *Bridge) emitPeerEvent(peerID, state, reason string) {
 func (b *Bridge) setPeerState(pr *peerRuntime, state, reason string) {
 	pr.mu.Lock()
 	prev := pr.state
+	if prev == PeerStateQuarantined && state != PeerStateQuarantined {
+		pr.mu.Unlock()
+		return
+	}
 	if state == PeerStateConnected {
 		pr.lastConnectedAtMs = b.nowMs()
 		pr.lastError = ""
