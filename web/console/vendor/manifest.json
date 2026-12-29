@@ -1,0 +1,34 @@
+{
+  "vendor": [
+    {
+      "name": "preact",
+      "version": "10.25.4",
+      "file": "preact.module.js",
+      "source": "https://unpkg.com/preact@10.25.4/dist/preact.module.js",
+      "sha256": "96435aa9839eca0e259241b76d78e17308eb7d7efd84348e8761bbb22a8dabcd",
+      "upstream_sha256": "1a1af6db5b7549506c0247211860a322db7145cd254cd7f1781daf3ece7a54ab",
+      "license": "MIT",
+      "transform": "strip sourceMappingURL"
+    },
+    {
+      "name": "preact-hooks",
+      "version": "10.25.4",
+      "file": "hooks.module.js",
+      "source": "https://unpkg.com/preact@10.25.4/hooks/dist/hooks.module.js",
+      "sha256": "757f5996c560fbe131474bf2f5a81e167c3bb220eb73a2023c4a8486cdbc4323",
+      "upstream_sha256": "2cb84210e9d5f865f7533eee5679005fad485761a847e2461e43638b9466479b",
+      "license": "MIT",
+      "transform": "strip sourceMappingURL; rewrite import specifier preact to ./preact.module.js"
+    },
+    {
+      "name": "htm",
+      "version": "3.1.1",
+      "file": "htm.module.js",
+      "source": "https://unpkg.com/htm@3.1.1/dist/htm.module.js",
+      "sha256": "ab33dd3f38059b9be4d5f5350128eefb2356639c4e0bbe9d9e8b3ba75847e9e4",
+      "upstream_sha256": "ab33dd3f38059b9be4d5f5350128eefb2356639c4e0bbe9d9e8b3ba75847e9e4",
+      "license": "MIT",
+      "transform": "none"
+    }
+  ]
+}
