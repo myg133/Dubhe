@@ -4,84 +4,29 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>天枢 · Dubhe 运行控制台</title>
-<link rel="stylesheet" href="styles.css?v=20261228m">
-<script src="app.js?v=20261228m" defer></script>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="styles.css?v=20261229a">
+<script type="module" src="app.js?v=20261229a"></script>
 </head>
 <body>
-<div id="toast" class="toast" hidden></div>
-<section id="login-view" class="login-view">
-  <div class="login-card">
-    <div class="brand-mark large">枢</div>
-    <h1>天枢 · Dubhe 运行控制台</h1>
-    <p class="login-sub">总图大屏 · 组件与模块 · 管理与配置</p>
-    <form id="login-form" autocomplete="off">
-      <label for="login-base">星门网关地址</label>
-      <input id="login-base" type="text" placeholder="https://127.0.0.1:7545" spellcheck="false">
-      <label for="login-token">IdP 访问令牌</label>
-      <input id="login-token" type="password" placeholder="粘贴访问令牌（仅保存在当前页面内存）" spellcheck="false">
-      <button id="login-btn" type="submit" class="btn primary wide">登录并协商能力</button>
-    </form>
-    <div id="login-error" class="alert error" hidden></div>
-    <p class="login-note">令牌仅保存在当前页面内存。</p>
-    <p class="login-links"><a href="/hub/v1/docs/hub-onboarding.md" target="_blank" rel="noopener">星门接入手册</a><span>·</span><a href="/.well-known/agent-card.json" target="_blank" rel="noopener">Agent Card</a></p>
-  </div>
-</section>
-<div id="app-view" class="shell" hidden>
-  <aside class="sidebar">
-    <div class="brand">
-      <div class="brand-mark">枢</div>
-      <div>
-        <div class="brand-name">天枢 · DUBHE</div>
-        <div class="brand-sub">运行控制台 · RUNTIME</div>
-      </div>
+<div id="app-root">
+  <section id="login-view" class="login-view">
+    <div class="login-card">
+      <div class="brand-mark large">枢</div>
+      <h1>天枢 · Dubhe 运行控制台</h1>
+      <p class="login-sub">总图大屏 · 组件与模块 · 管理与配置</p>
+      <form id="login-form" autocomplete="off">
+        <label for="login-base">星门网关地址</label>
+        <input id="login-base" type="text" placeholder="https://127.0.0.1:7545" spellcheck="false">
+        <label for="login-token">IdP 访问令牌</label>
+        <input id="login-token" type="password" placeholder="粘贴访问令牌（仅保存在当前页面内存）" spellcheck="false">
+        <button id="login-btn" type="submit" class="btn primary wide">登录并协商能力</button>
+      </form>
+      <div id="login-error" class="alert error">请填写星门网关地址（例：https://127.0.0.1:7545）</div>
+      <p class="login-note">令牌仅保存在当前页面内存。</p>
+      <p class="login-links"><a href="/hub/v1/docs/hub-onboarding.md" target="_blank" rel="noopener">星门接入手册</a><span>·</span><a href="/.well-known/agent-card.json" target="_blank" rel="noopener">Agent Card</a></p>
     </div>
-    <nav class="sidebar-nav" id="sidebar-nav">
-      <div class="nav-group-title">入口</div>
-      <div class="nav-compact">
-        <button type="button" class="nav-link" data-route="todo" id="nav-todo"><span class="nav-dot warn"></span><span class="nl-text">待我处理</span><span class="nav-count" id="nav-todo-count">0</span></button>
-        <button type="button" class="nav-link" data-route="timeline"><span class="nav-dot info"></span><span class="nl-text">任务时间线</span></button>
-      </div>
-      <div class="nav-layer-sep"></div>
-      <div class="nav-group-title">总图 <span>L1</span></div>
-      <div class="nav-compact">
-        <button type="button" class="nav-link" data-route="map" id="nav-map"><span class="nav-dot ok"></span><span class="nl-text">总图大屏</span></button>
-      </div>
-      <div class="nav-layer-sep"></div>
-      <div class="nav-group-title">组件与模块 <span>L2</span></div>
-      <div class="nav-subtitle">星锚</div>
-      <div class="nav-compact" id="nav-touchpoints"></div>
-      <div class="nav-subtitle">模块</div>
-      <div class="nav-compact" id="nav-modules"></div>
-      <div class="nav-layer-sep"></div>
-      <div class="nav-group-title">管理与配置 <span>L3</span></div>
-      <div class="nav-compact" id="nav-manage"></div>
-    </nav>
-    <div class="sidebar-foot">
-      <div class="ws-status" id="ws-status"><span class="dot"></span><span id="ws-status-text">未连接</span></div>
-    </div>
-  </aside>
-  <div class="workspace">
-    <header class="topbar">
-      <div class="topbar-left">
-        <div class="page-title" id="view-title">总图大屏</div>
-        <div class="core-chip" id="core-identity" data-core-id=""></div>
-      </div>
-      <div class="topbar-meta">
-        <button type="button" class="btn sm primary" id="map-home-btn" data-route="map" title="返回第一层 · 总图大屏">← 总图大屏</button>
-        <button type="button" class="todo-pill" id="todo-pill" data-route="todo" title="跨层常驻入口：待我处理"><span>待我处理</span><span class="n" id="todo-pill-count">0</span></button>
-        <label class="toggle"><input id="auto-refresh" type="checkbox" checked><span>自动刷新</span></label>
-        <button id="manual-refresh" type="button" class="btn sm">刷新</button>
-        <div id="identity-chip" class="identity-chip"></div>
-        <button id="estop-open-btn" type="button" class="estop-btn" aria-label="打开急停控制"><span class="estop-ico">!</span><span class="estop-text"><b>急停</b><span>全局 / 域 / 星锚 / 任务</span></span><span class="estop-count" id="estop-count" hidden></span></button>
-        <button id="logout-btn" type="button" class="btn sm ghost danger">退出</button>
-      </div>
-    </header>
-    <div id="global-alert" class="alert error hidden"></div>
-    <div id="estop-banner" class="estop-banner" hidden></div>
-    <div id="governance-banner" class="governance-banner" hidden></div>
-    <main id="view-root" class="content"></main>
-  </div>
+  </section>
 </div>
-<div id="modal-root"></div>
 </body>
 </html>

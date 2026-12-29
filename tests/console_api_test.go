@@ -147,8 +147,9 @@ func TestMS07ConsoleStaticHeadersAndSession(t *testing.T) {
 		t.Fatalf("console index status=%d, want 200", resp.StatusCode)
 	}
 	csp := resp.Header.Get("Content-Security-Policy")
-	if !strings.Contains(csp, "default-src 'none'") || !strings.Contains(csp, "script-src 'self'") || strings.Contains(csp, "unsafe-inline") || strings.Contains(csp, "unsafe-eval") {
-		t.Fatalf("console CSP must be strict and self-contained, got %q", csp)
+	wantCSP := "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' ws: wss:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+	if csp != wantCSP {
+		t.Fatalf("console CSP must stay unchanged, got %q", csp)
 	}
 	if resp.Header.Get("X-Content-Type-Options") != "nosniff" || resp.Header.Get("X-Frame-Options") != "DENY" || resp.Header.Get("Referrer-Policy") != "no-referrer" {
 		t.Fatalf("console security headers incomplete: %v", resp.Header)
@@ -158,17 +159,24 @@ func TestMS07ConsoleStaticHeadersAndSession(t *testing.T) {
 	if strings.Contains(html, "<script>") || strings.Contains(html, "<style>") || strings.Contains(html, "style=\"") {
 		t.Fatalf("console index must not use inline script/style with strict CSP")
 	}
-	for _, asset := range []string{"app.js", "styles.css"} {
+	for _, asset := range []string{
+		"app.js", "styles.css",
+		"vendor/preact.module.js", "vendor/hooks.module.js", "vendor/htm.module.js", "vendor/manifest.json",
+	} {
 		ar, gerr := client.Get(base + "/console/" + asset)
 		if gerr != nil {
 			t.Fatalf("get console asset %s: %v", asset, gerr)
 		}
 		_ = ar.Body.Close()
-		if ar.StatusCode != 200 || ar.Header.Get("Content-Security-Policy") == "" {
+		if ar.StatusCode != 200 || ar.Header.Get("Content-Security-Policy") != wantCSP {
 			t.Fatalf("console asset %s status=%d csp=%q", asset, ar.StatusCode, ar.Header.Get("Content-Security-Policy"))
 		}
 	}
-	for _, p := range []string{"/console/../../core/config.go", "/console/%2e%2e/%2e%2e/core/config.go", "/console/unknown.js"} {
+	for _, p := range []string{
+		"/console/../../core/config.go", "/console/%2e%2e/%2e%2e/core/config.go", "/console/unknown.js",
+		"/console/vendor/unknown.js", "/console/vendor/.hidden", "/console/js/.hidden.js", "/console/js/notes.txt",
+		"/console/js/%2e%2e/app.js", "/console/vendor/../index.html",
+	} {
 		req, _ := http.NewRequest(http.MethodGet, base+p, nil)
 		rr, rerr := client.Do(req)
 		if rerr != nil {

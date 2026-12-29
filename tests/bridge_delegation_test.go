@@ -3,6 +3,7 @@ package tests
 import (
 	"context"
 	"encoding/json"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -192,14 +193,30 @@ func TestR19BridgeDualCoreDelegationDualApprovalE2E(t *testing.T) {
 }
 
 func TestR19BridgeConsolePresentation(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("..", "web", "console", "app.js"))
+	var b strings.Builder
+	root := filepath.Join("..", "web", "console")
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if d.IsDir() || filepath.Ext(path) != ".js" || strings.Contains(filepath.ToSlash(path), "/vendor/") {
+			return nil
+		}
+		raw, readErr := os.ReadFile(path)
+		if readErr != nil {
+			return readErr
+		}
+		b.Write(raw)
+		b.WriteString("\n")
+		return nil
+	})
 	if err != nil {
-		t.Fatalf("read console app.js: %v", err)
+		t.Fatalf("read console modules: %v", err)
 	}
-	text := string(raw)
+	text := b.String()
 	for _, want := range []string{"星桥连接", "星桥", "bridgePeerStateText", "未配置对端", "r.kind === \"bridge\"", "星桥对端已隔离"} {
 		if !strings.Contains(text, want) {
-			t.Fatalf("console app.js missing bridge presentation token %q", want)
+			t.Fatalf("console modules missing bridge presentation token %q", want)
 		}
 	}
 }

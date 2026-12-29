@@ -320,12 +320,17 @@ async function installHubProbe() {
   await evaluate("(() => { if (window.__ms07HubProbe) return true; const orig = window.fetch.bind(window); const probe = { inflight: 0, lastDone: Date.now() }; window.__ms07HubProbe = probe; window.fetch = (...args) => { const input = args[0]; const url = typeof input === 'string' ? input : ((input && input.url) || ''); const tracked = url.indexOf('/hub/v1/') >= 0; if (tracked) probe.inflight += 1; return orig(...args).finally(() => { if (tracked) { probe.inflight -= 1; probe.lastDone = Date.now(); } }); }; return true; })()");
 }
 
+async function waitAppIdle(timeoutMs, desc) {
+  await waitFor("(() => { const el = document.getElementById('app-view'); return !el || (el.dataset.refreshing === 'false' && el.dataset.busy === 'false'); })()", timeoutMs || 10000, desc || "app idle");
+}
+
 async function waitHubQuiet(quietMs, desc) {
   await waitFor("window.__ms07HubProbe && window.__ms07HubProbe.inflight === 0 && (Date.now() - window.__ms07HubProbe.lastDone) >= " + quietMs, 15000, desc || "hub background refresh quiescent");
 }
 
 async function quiesceAutoRefresh() {
   await ensureAutoRefresh(false);
+  await waitAppIdle(10000, "app idle before decision");
   await waitHubQuiet(250, "hub background refresh quiescent before decision");
 }
 
@@ -337,7 +342,7 @@ async function login(token, subject) {
   await waitFor("document.getElementById('app-view') && !document.getElementById('app-view').hidden && document.getElementById('identity-chip').innerText.includes(" + JSON.stringify(subject) + ")", 15000, "login as " + subject);
   await waitFor("document.querySelector('#ws-status.connected')", 10000, "ws connected");
   await ensureAutoRefresh(true);
-  await sleep(350);
+  await waitAppIdle(12000, "app idle after login");
 }
 
 async function logout() {
