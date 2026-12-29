@@ -71,14 +71,14 @@
       "cognitive": 28
     },
     {
-      "file": "core/bridge/bridge.go",
+      "file": "core/bridge/bridge_catalog.go",
       "package": "bridge",
       "function": "(*Bridge).Catalog",
       "cyclomatic": 17,
       "cognitive": 31
     },
     {
-      "file": "core/bridge/bridge.go",
+      "file": "core/bridge/peer_loop.go",
       "package": "bridge",
       "function": "(*Bridge).runPeerLoop",
       "cyclomatic": 18,
@@ -106,21 +106,21 @@
       "cognitive": 38
     },
     {
-      "file": "core/bridge/delegate.go",
+      "file": "core/bridge/delegate_exec.go",
       "package": "bridge",
       "function": "(*Bridge).executeDelegate",
       "cyclomatic": 38,
       "cognitive": 57
     },
     {
-      "file": "core/bridge/delegate.go",
+      "file": "core/bridge/delegate_reconcile.go",
       "package": "bridge",
       "function": "(*Bridge).handleReconcile",
       "cyclomatic": 16,
       "cognitive": 17
     },
     {
-      "file": "core/bridge/delegate.go",
+      "file": "core/bridge/delegate_exec.go",
       "package": "bridge",
       "function": "(*Bridge).pepExecute",
       "cyclomatic": 30,
@@ -162,28 +162,28 @@
       "cognitive": 13
     },
     {
-      "file": "core/bridge/invite.go",
+      "file": "core/bridge/join.go",
       "package": "bridge",
       "function": "(*Bridge).DecideJoinRequest",
       "cyclomatic": 14,
       "cognitive": 26
     },
     {
-      "file": "core/bridge/invite.go",
+      "file": "core/bridge/join.go",
       "package": "bridge",
       "function": "(*Bridge).handleJoinRequest",
       "cyclomatic": 26,
       "cognitive": 33
     },
     {
-      "file": "core/bridge/invite.go",
+      "file": "core/bridge/join_client.go",
       "package": "bridge",
       "function": "(*Bridge).StartJoin",
       "cyclomatic": 23,
       "cognitive": 28
     },
     {
-      "file": "core/bridge/invite.go",
+      "file": "core/bridge/join.go",
       "package": "bridge",
       "function": "(*Bridge).validateJoinBody",
       "cyclomatic": 19,
@@ -295,28 +295,28 @@
       "cognitive": 36
     },
     {
-      "file": "core/control/http.go",
+      "file": "core/control/approvals.go",
       "package": "control",
       "function": "(*Server).handleApprovalDecision",
       "cyclomatic": 16,
       "cognitive": 29
     },
     {
-      "file": "core/control/http.go",
+      "file": "core/control/policy.go",
       "package": "control",
       "function": "(*Server).handleModelProfileUpdate",
       "cyclomatic": 21,
       "cognitive": 22
     },
     {
-      "file": "core/control/http.go",
+      "file": "core/control/task_admin.go",
       "package": "control",
       "function": "(*Server).handleTaskBudget",
       "cyclomatic": 16,
       "cognitive": 20
     },
     {
-      "file": "core/control/http.go",
+      "file": "core/control/policy.go",
       "package": "control",
       "function": "(*Server).handleTriggerPolicyUpdate",
       "cyclomatic": 44,
@@ -421,63 +421,63 @@
       "cognitive": 21
     },
     {
-      "file": "core/gateway/gateway.go",
+      "file": "core/gateway/heartbeat_event.go",
       "package": "gateway",
       "function": "(*Gateway).appendIncomingEvent",
       "cyclomatic": 18,
       "cognitive": 20
     },
     {
-      "file": "core/gateway/gateway.go",
+      "file": "core/gateway/channel.go",
       "package": "gateway",
       "function": "(*Gateway).Channel",
       "cyclomatic": 31,
       "cognitive": 48
     },
     {
-      "file": "core/gateway/gateway.go",
+      "file": "core/gateway/heartbeat_event.go",
       "package": "gateway",
       "function": "(*Gateway).handleHeartbeat",
       "cyclomatic": 27,
       "cognitive": 26
     },
     {
-      "file": "core/gateway/gateway.go",
+      "file": "core/gateway/register.go",
       "package": "gateway",
       "function": "(*Gateway).handleManifestChanged",
       "cyclomatic": 21,
       "cognitive": 28
     },
     {
-      "file": "core/gateway/gateway.go",
+      "file": "core/gateway/receipt.go",
       "package": "gateway",
       "function": "(*Gateway).handleReceipt",
       "cyclomatic": 20,
       "cognitive": 22
     },
     {
-      "file": "core/gateway/gateway.go",
+      "file": "core/gateway/register.go",
       "package": "gateway",
       "function": "(*Gateway).handleRegister",
       "cyclomatic": 16,
       "cognitive": 20
     },
     {
-      "file": "core/gateway/gateway.go",
+      "file": "core/gateway/heartbeat_event.go",
       "package": "gateway",
       "function": "(*Gateway).reaper",
       "cyclomatic": 17,
       "cognitive": 37
     },
     {
-      "file": "core/gateway/gateway.go",
+      "file": "core/gateway/command.go",
       "package": "gateway",
       "function": "(*Gateway).SendCommandAndWaitReceiptWithAck",
       "cyclomatic": 56,
       "cognitive": 71
     },
     {
-      "file": "core/gateway/gateway.go",
+      "file": "core/gateway/channel.go",
       "package": "gateway",
       "function": "(*Gateway).verifyHello",
       "cyclomatic": 16,
@@ -596,98 +596,98 @@
       "cognitive": 22
     },
     {
-      "file": "core/hub/service.go",
+      "file": "core/hub/approval.go",
       "package": "hub",
       "function": "(*Service).BreakGlassApproval",
       "cyclomatic": 17,
       "cognitive": 17
     },
     {
-      "file": "core/hub/service.go",
+      "file": "core/hub/task_query.go",
       "package": "hub",
       "function": "(*Service).CancelTask",
       "cyclomatic": 17,
       "cognitive": 15
     },
     {
-      "file": "core/hub/service.go",
+      "file": "core/hub/estop.go",
       "package": "hub",
       "function": "(*Service).cancelTasksForEstop",
       "cyclomatic": 19,
       "cognitive": 29
     },
     {
-      "file": "core/hub/service.go",
+      "file": "core/hub/approval.go",
       "package": "hub",
       "function": "(*Service).DecideApproval",
       "cyclomatic": 29,
       "cognitive": 42
     },
     {
-      "file": "core/hub/service.go",
+      "file": "core/hub/approval.go",
       "package": "hub",
       "function": "(*Service).DecideApprovalBatch",
       "cyclomatic": 16,
       "cognitive": 24
     },
     {
-      "file": "core/hub/service.go",
+      "file": "core/hub/estop.go",
       "package": "hub",
       "function": "(*Service).EngageEstop",
       "cyclomatic": 16,
       "cognitive": 14
     },
     {
-      "file": "core/hub/service.go",
+      "file": "core/hub/events.go",
       "package": "hub",
       "function": "(*Service).pollTasksLocked",
       "cyclomatic": 18,
       "cognitive": 35
     },
     {
-      "file": "core/hub/service.go",
+      "file": "core/hub/capabilities.go",
       "package": "hub",
       "function": "(*Service).QueryCapabilities",
       "cyclomatic": 41,
       "cognitive": 93
     },
     {
-      "file": "core/hub/service.go",
+      "file": "core/hub/cost.go",
       "package": "hub",
       "function": "(*Service).QueryCosts",
       "cyclomatic": 26,
       "cognitive": 42
     },
     {
-      "file": "core/hub/service.go",
+      "file": "core/hub/takeover.go",
       "package": "hub",
       "function": "(*Service).RequestTakeover",
       "cyclomatic": 20,
       "cognitive": 30
     },
     {
-      "file": "core/hub/service.go",
+      "file": "core/hub/intent.go",
       "package": "hub",
       "function": "(*Service).SensoryInput",
       "cyclomatic": 17,
       "cognitive": 23
     },
     {
-      "file": "core/hub/service.go",
+      "file": "core/hub/intent.go",
       "package": "hub",
       "function": "(*Service).skillFor",
       "cyclomatic": 24,
       "cognitive": 31
     },
     {
-      "file": "core/hub/service.go",
+      "file": "core/hub/intent.go",
       "package": "hub",
       "function": "(*Service).SubmitIntent",
       "cyclomatic": 43,
       "cognitive": 54
     },
     {
-      "file": "core/hub/service.go",
+      "file": "core/hub/task_query.go",
       "package": "hub",
       "function": "(*Service).taskView",
       "cyclomatic": 17,
@@ -1128,21 +1128,21 @@
       "cognitive": 19
     },
     {
-      "file": "northbound/server.go",
+      "file": "northbound/event_dispatch.go",
       "package": "northbound",
       "function": "(*Server).dispatchEvent",
       "cyclomatic": 33,
       "cognitive": 86
     },
     {
-      "file": "northbound/server.go",
+      "file": "northbound/ws_session.go",
       "package": "northbound",
       "function": "(*Server).handleInbound",
       "cyclomatic": 38,
       "cognitive": 60
     },
     {
-      "file": "northbound/server.go",
+      "file": "northbound/discovery.go",
       "package": "northbound",
       "function": "(*Server).handleUpload",
       "cyclomatic": 38,

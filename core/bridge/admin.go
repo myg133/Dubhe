@@ -35,8 +35,10 @@ type AdminError struct {
 	Message string
 }
 
-func (e *AdminError) Error() string     { return e.Message }
-func (e *AdminError) HTTPStatus() int   { return e.Status }
+func (e *AdminError) Error() string { return e.Message }
+
+func (e *AdminError) HTTPStatus() int { return e.Status }
+
 func (e *AdminError) ErrorCode() string { return e.Code }
 
 func adminErr(status int, code, msg string) *AdminError {
@@ -611,4 +613,13 @@ func containsString(list []string, want string) bool {
 
 func (b *Bridge) AdminIdentity() map[string]any {
 	return b.Identity()
+}
+
+func (b *Bridge) AdminOverview() map[string]any {
+	status := b.Status()
+	return map[string]any{
+		"enabled": true, "identity": status["identity"], "peers": status["peers"],
+		"connected_peers": status["connected_peers"], "quarantined_peers": status["quarantined_peers"],
+		"invitations": b.AdminListInvitations(), "requests": b.AdminJoinRequests(), "joins": b.AdminJoinOut(),
+	}
 }

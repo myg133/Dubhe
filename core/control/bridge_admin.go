@@ -372,3 +372,69 @@ func (s *Server) handleBridgeJoinList(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"joins": adm.AdminJoinOut()})
 }
+
+type BridgeController interface {
+	QuarantinePeer(peerID, actor, reason string) (int, int, error)
+	UnquarantinePeer(peerID, actor, reason string) (bool, error)
+	Status() map[string]any
+}
+
+func (s *Server) handleBridgeStatus(w http.ResponseWriter, r *http.Request) {
+	if s.d.Bridge == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"enabled": false, "peers": []any{}})
+		return
+	}
+	writeJSON(w, http.StatusOK, s.d.Bridge.Status())
+}
+
+func (s *Server) handleBridgeQuarantine(w http.ResponseWriter, r *http.Request) {
+	if !s.requireRoles(w, r, s.rolePolicy().Ops) {
+		return
+	}
+	if s.d.Bridge == nil {
+		writeErr(w, http.StatusBadRequest, "bad_request", "bridge is not enabled")
+		return
+	}
+	peerID := r.PathValue("id")
+	var req struct {
+		Reason string `json:"reason"`
+	}
+	_ = decodeBody(r, &req)
+	actor := principalFrom(r).Subject
+	reason := strings.TrimSpace(req.Reason)
+	if reason == "" {
+		reason = "operator_quarantine"
+	}
+	tasks, approvals, err := s.d.Bridge.QuarantinePeer(peerID, actor, reason)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "not_found", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "peer_id": peerID, "quarantined": true, "canceled_tasks": tasks, "canceled_approvals": approvals})
+}
+
+func (s *Server) handleBridgeUnquarantine(w http.ResponseWriter, r *http.Request) {
+	if !s.requireRoles(w, r, s.rolePolicy().Ops) {
+		return
+	}
+	if s.d.Bridge == nil {
+		writeErr(w, http.StatusBadRequest, "bad_request", "bridge is not enabled")
+		return
+	}
+	peerID := r.PathValue("id")
+	var req struct {
+		Reason string `json:"reason"`
+	}
+	_ = decodeBody(r, &req)
+	actor := principalFrom(r).Subject
+	reason := strings.TrimSpace(req.Reason)
+	if reason == "" {
+		reason = "operator_unquarantine"
+	}
+	released, err := s.d.Bridge.UnquarantinePeer(peerID, actor, reason)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "not_found", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "peer_id": peerID, "released": released})
+}

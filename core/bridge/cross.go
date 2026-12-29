@@ -240,3 +240,23 @@ func sortStrings(a []string) {
 		}
 	}
 }
+
+type crossStats struct {
+	EventsSent          int64  `json:"events_sent"`
+	EventsAcked         int64  `json:"events_acked"`
+	EventsDuplicates    int64  `json:"events_duplicates"`
+	EventsBlockedSens   int64  `json:"events_blocked_sensitivity"`
+	EventsBlockedDept   int64  `json:"events_blocked_dept"`
+	InboxAccepted       int64  `json:"inbox_accepted"`
+	InboxDuplicates     int64  `json:"inbox_duplicates"`
+	InboxBlockedSens    int64  `json:"inbox_blocked_sensitivity"`
+	InboxBlockedDept    int64  `json:"inbox_blocked_dept"`
+	DelegationsIn       int64  `json:"delegations_in"`
+	DelegationsOut      int64  `json:"delegations_out"`
+	DelegationsRejected int64  `json:"delegations_rejected"`
+	LastCrossAtMs       int64  `json:"last_cross_at_ms,omitempty"`
+	LastCrossError      string `json:"last_cross_error,omitempty"`
+	LastSituationPullMs int64  `json:"last_situation_pull_ms,omitempty"`
+	LastSituationError  string `json:"last_situation_error,omitempty"`
+	LastRejectedInbound int64  `json:"last_rejected_inbound_ms,omitempty"`
+}

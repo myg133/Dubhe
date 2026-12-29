@@ -147,3 +147,10 @@ func (b *Bridge) UnquarantinePeer(peerID, actor, reason string) (bool, error) {
 	b.emitPeerEvent(peerID, "unquarantined", truncate(reason, 160))
 	return true, nil
 }
+
+type quarantineRecord struct {
+	PeerID string `json:"peer_id"`
+	Reason string `json:"reason,omitempty"`
+	Actor  string `json:"actor,omitempty"`
+	AtMs   int64  `json:"at_ms"`
+}

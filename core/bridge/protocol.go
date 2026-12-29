@@ -1,6 +1,8 @@
 package bridge
 
-import "encoding/json"
+import (
+	"encoding/json"
+)
 
 const (
 	ProtocolVersion      = "bridge.v1"
@@ -54,23 +56,6 @@ const (
 	DelegStateSucceeded = "succeeded"
 	DelegStateFailed    = "failed"
 )
-
-type CatalogSkill struct {
-	SkillID     string `json:"skill_id"`
-	Version     string `json:"version"`
-	Purpose     string `json:"purpose,omitempty"`
-	System      string `json:"system,omitempty"`
-	Sensitivity string `json:"sensitivity,omitempty"`
-}
-
-type Catalog struct {
-	CoreID                string         `json:"core_id"`
-	BridgeID              string         `json:"bridge_id"`
-	GeneratedAtMs         int64          `json:"generated_at_ms"`
-	CatalogVersion        string         `json:"catalog_version"`
-	DelegateAllowedSkills []string       `json:"delegate_allowed_skills"`
-	Skills                []CatalogSkill `json:"skills"`
-}
 
 type HelloRequest struct {
 	ProtocolVersion string  `json:"protocol_version"`
@@ -204,96 +189,4 @@ type SituationSystem struct {
 	Health       string `json:"health,omitempty"`
 	AnomalyCount int    `json:"anomaly_count"`
 	Sensitivity  string `json:"sensitivity,omitempty"`
-}
-
-type BridgeError struct {
-	Code    string `json:"code"`
-	Message string `json:"message"`
-}
-
-type delegInRecord struct {
-	DelegationID string `json:"delegation_id"`
-	PeerID       string `json:"peer_id"`
-	TaskID       string `json:"task_id"`
-	Digest       string `json:"digest"`
-	Skill        string `json:"skill"`
-	Intent       string `json:"intent"`
-	Requester    string `json:"requester"`
-	CreatedAtMs  int64  `json:"created_at_ms"`
-}
-
-type delegOutRecord struct {
-	DelegationID    string               `json:"delegation_id"`
-	PeerID          string               `json:"peer_id"`
-	TargetSkill     string               `json:"target_skill"`
-	TargetVersion   string               `json:"target_version,omitempty"`
-	Intent          string               `json:"intent"`
-	Context         map[string]any       `json:"context,omitempty"`
-	Requester       string               `json:"requester"`
-	DeptID          string               `json:"dept_id"`
-	MaxSensitivity  string               `json:"max_sensitivity"`
-	TraceID         string               `json:"trace_id,omitempty"`
-	IdempotencyKey  string               `json:"idempotency_key"`
-	ArgsDigest      string               `json:"args_digest"`
-	TaskID          string               `json:"task_id"`
-	RunID           string               `json:"run_id"`
-	StepID          string               `json:"step_id"`
-	State           string               `json:"state"`
-	RemoteTaskID    string               `json:"remote_task_id,omitempty"`
-	RemoteStatus    string               `json:"remote_status,omitempty"`
-	RemoteOutcome   string               `json:"remote_outcome,omitempty"`
-	RemoteReason    string               `json:"remote_reason,omitempty"`
-	RemoteSummary   string               `json:"remote_summary,omitempty"`
-	RemoteApprovals []DelegationApproval `json:"remote_approvals,omitempty"`
-	RemoteReceipts  []DelegationReceipt  `json:"remote_receipts,omitempty"`
-	CreatedAtMs     int64                `json:"created_at_ms"`
-	FinishedAtMs    int64                `json:"finished_at_ms,omitempty"`
-	ReceiptID       string               `json:"receipt_id,omitempty"`
-	ReceiptJSON     json.RawMessage      `json:"receipt_json,omitempty"`
-	Reason          string               `json:"reason,omitempty"`
-}
-
-type bridgeIdemRecord struct {
-	IdempotencyKey string          `json:"idempotency_key"`
-	ArgsDigest     string          `json:"args_digest"`
-	CommandID      string          `json:"command_id"`
-	TaskID         string          `json:"task_id"`
-	RunID          string          `json:"run_id"`
-	StepID         string          `json:"step_id"`
-	ToolName       string          `json:"tool_name"`
-	State          string          `json:"state"`
-	RequestedAtMs  int64           `json:"requested_at_ms"`
-	FinishedAtMs   int64           `json:"finished_at_ms,omitempty"`
-	ReceiptID      string          `json:"receipt_id,omitempty"`
-	ReceiptJSON    json.RawMessage `json:"receipt_json,omitempty"`
-	Reason         string          `json:"reason,omitempty"`
-	TraceID        string          `json:"trace_id,omitempty"`
-	Outcome        string          `json:"outcome,omitempty"`
-}
-
-type quarantineRecord struct {
-	PeerID string `json:"peer_id"`
-	Reason string `json:"reason,omitempty"`
-	Actor  string `json:"actor,omitempty"`
-	AtMs   int64  `json:"at_ms"`
-}
-
-type crossStats struct {
-	EventsSent          int64  `json:"events_sent"`
-	EventsAcked         int64  `json:"events_acked"`
-	EventsDuplicates    int64  `json:"events_duplicates"`
-	EventsBlockedSens   int64  `json:"events_blocked_sensitivity"`
-	EventsBlockedDept   int64  `json:"events_blocked_dept"`
-	InboxAccepted       int64  `json:"inbox_accepted"`
-	InboxDuplicates     int64  `json:"inbox_duplicates"`
-	InboxBlockedSens    int64  `json:"inbox_blocked_sensitivity"`
-	InboxBlockedDept    int64  `json:"inbox_blocked_dept"`
-	DelegationsIn       int64  `json:"delegations_in"`
-	DelegationsOut      int64  `json:"delegations_out"`
-	DelegationsRejected int64  `json:"delegations_rejected"`
-	LastCrossAtMs       int64  `json:"last_cross_at_ms,omitempty"`
-	LastCrossError      string `json:"last_cross_error,omitempty"`
-	LastSituationPullMs int64  `json:"last_situation_pull_ms,omitempty"`
-	LastSituationError  string `json:"last_situation_error,omitempty"`
-	LastRejectedInbound int64  `json:"last_rejected_inbound_ms,omitempty"`
 }
