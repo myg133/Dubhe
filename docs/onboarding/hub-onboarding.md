@@ -144,6 +144,49 @@ REST 所有响应头 `X-Correlation-Id` 与现有 `X-Trace-Id`/`traceparent` tra
 
 拉取通道（`subscription.pull` / `GET /hub/v1/notifications`）仅读取存活 WS 会话的拉取队列，与 `GET /hub/v1/events` 全局事件流的差异及纯 REST 客户端替代见 §4.2。
 
+### 3.11 回调推送（R-21，可选）
+
+开关前提：`security.callback_push.enabled=true`（默认关闭；关闭时 `client.hello.callback` 不改变 hello 成功，但 `server.welcome.callback.state=rejected`、`reason=disabled`，既有 WS/pull 行为不变）。认证复用既有 IdP 令牌（`Authorization: Bearer` 或 `client.hello.idp_token`）。
+
+`client.hello.callback` 字段：`url`（`https://` 绝对 URL，禁 userinfo/fragment/query，长度 ≤2048，解析到私网/环回/链路本地/云元数据等保留网段默认拒绝）、`credential.hmac_secret`（必填，base64url 无 padding，解码 32–64 字节 HMAC-SHA256 共享密钥）、`credential.bearer_token`（可选，1–4096 字节，禁止控制字符/换行，回调时以 `Authorization: Bearer <value>` 发送）、`notify.types[]`（非空，枚举 `event`、`task.terminal`、`approval.request`）、`notify.topics[]`（可选，默认 `["tasks","approvals"]`；含 `task.terminal` 时须含 `tasks`，含 `approval.request` 时须含 `approvals`）、`notify.filters?`（`dept_id`/`task_id`/`requester`，`requester` 必须等于认证主体）。最小声明示例：
+
+```json
+{
+  "client_id": "host-agent",
+  "client_type": "other",
+  "capabilities": {"streaming": false, "approval_ui": false, "rich_media": false, "push": true, "async": true, "max_message_bytes": 65536},
+  "idp_token": "<IdP access token>",
+  "callback": {
+    "url": "https://callback.example/hooks/dubhe",
+    "credential": {"hmac_secret": "<base64url-32B-shared-secret>", "bearer_token": "<optional-agent-issued-token>"},
+    "notify": {"types": ["event", "task.terminal", "approval.request"], "topics": ["tasks", "approvals"], "filters": {"dept_id": "it-ops"}}
+  }
+}
+```
+
+`server.welcome.callback{callback_id, state, reason?, challenge_id?, expires_at_ms?, notify}` 仅在本次 hello 声明 `callback` 时出现。星门随即向 `callback.url` POST `callback.v1` challenge（`kind:"challenge"`，含 `challenge_id`/`nonce`/`ts_ms`/`expires_at_ms`，头与通知相同并带 `X-Dubhe-Challenge-Id`）；接收端须在 5 秒内返回 HTTP 2xx 且响应体为 JSON `{"challenge_id":"<原值>","nonce":"<原样回显>"}`（上限 4 KiB，不跟随重定向，校验 HMAC 签名/时间戳/可选 Bearer）；通过后状态 `active` 并经既有 WS 连接推送 `callback.status{callback_id, state, reason, expires_at_ms}`。challenge 默认 60 秒 TTL 内最多 3 次（首试+1s/2s 退避，只对网络错误/超时/5xx 重试）；变更 URL/凭据要求重新 challenge，新成功前旧配置保持有效并原子切换；仅修改 `notify` 在 `active` 下校验后立即生效；订阅有效期 24 小时滑动（再次 `client.hello` 续期，同配置不重复 challenge 并复用 `callback_id` 与 `seq`）。`GET /hub/v1/callbacks` 查询当前主体回调摘要（不含凭据与完整 URL）；`DELETE /hub/v1/callbacks/{id}` 撤销并删除凭据密文。
+
+通知以 HTTPS POST 发送，`callback.v1` 信封 `{v:"callback.v1", kind:"notification", callback_id, delivery_id, seq, notification_type, topic, ts_ms, attempt, sender:{core_id}, sensitivity, trace_id?, payload}`；请求头：`Content-Type: application/json`、`User-Agent: Dubhe-Callback/1.0`、`X-Dubhe-Callback-Id`、`X-Dubhe-Delivery-Id`（`dlv-` + 16 位十六进制，重试不变）、`X-Dubhe-Seq`（订阅持久序号，从 1 单调）、`X-Dubhe-Notification-Type`（`event`/`task.terminal`/`approval.request`）、`X-Dubhe-Attempt`、`X-Dubhe-Timestamp`（Unix 毫秒，等于 `body.ts_ms`）、`X-Dubhe-Signature: sha256=<hex>`、可选 `Authorization: Bearer`。验签伪代码：
+
+```text
+raw = exact request body bytes
+ts = header X-Dubhe-Timestamp
+if ts != body.ts_ms: reject
+if abs(now_ms - ts) > 300000: reject
+want = hex(HMAC_SHA256(hmac_secret, ts + "." + raw))
+if !constant_time_equal("sha256=" + want, header X-Dubhe-Signature): reject
+if bearer_token configured and header Authorization != "Bearer " + bearer_token: reject
+dedupe by X-Dubhe-Delivery-Id and (callback_id, seq)
+```
+
+接收端 HTTP 2xx（5 秒超时）视为确认；重试沿用同一 `delivery_id` 与 `seq`，刷新 `ts_ms`/`attempt` 并重新签名。不可重试失败（3xx 与 4xx 除 408/425/429、TLS 证书校验错误）或达 `max_attempts`（默认 8）或条目 TTL 到期转 `dead_letter` 并保留供拉取；网络错误/超时/408/425/429/5xx 指数退避重试（默认 1s–300s ±20%，尊重 429 `Retry-After` 且不超过上限）；401/403、10 分钟内 3 条死信或队列溢出使订阅 `degraded`（停止自动回调，拉取仍可读），须重新 `client.hello` + challenge 成功恢复；队列 512/24h、每主体 4 个订阅、challenge 每主体 10 分钟 5 次与全局 20 次、投递 60/min/订阅与 600/min 全局；超限 `429 ERR_CN_RATE_LIMITED`。回调仅承载通知与摘要（不含审批票据、带外链接、IdP 令牌、原始工具参数），审批决定/任务操作/急停/接管仍须凭自己的 IdP 令牌走既有 REST/WS。
+
+拉取兜底：`GET /hub/v1/notifications?callback_id=<callback_id>&since_seq=<seq>&limit=<1-200>`（或 WS `subscription.pull{callback_id, since_seq}`）读取该订阅持久收件箱 `seq > since_seq` 的条目，响应 `{callback_id, events:[{seq, notification_type, topic, ts_ms, delivery_id, delivery_state, payload, attempts}], next_seq, latest_seq}`；读取不改变投递状态，也不代替 2xx 确认。
+
+A2A 映射：`tasks/pushNotificationConfig/set`、`tasks/pushNotificationConfig/get`、`tasks/pushNotificationConfig/list`、`tasks/pushNotificationConfig/delete`（别名 `pushNotificationConfig/set` 等）与 `message/send` 的 `configuration.pushNotificationConfig` 绑定任务作用域并映射同一 challenge/收件箱/投递/审计管道；`token` 映射 Bearer，`signingSecret` 可选（省略时服务端生成 32 字节并在 `set` 响应返回一次，get/list 不回显）；`a2a.task.v1` 投递体为 A2A Task 根对象（不外包 `callback.v1`），头/签名/序号/审计一致；Agent Card `capabilities.pushNotifications` 随开关动态置真。
+
+错误码：`ERR_CN_CALLBACK_REJECTED`（400，A2A 配置或回调管理被 URL 策略拒绝）、`ERR_CN_UNSUPPORTED_TYPE`（400，枚举/凭据/过滤器非法）、`ERR_CN_FORBIDDEN`（403，`filters.requester` 非本人或跨主体访问）、`ERR_CN_NOT_FOUND`（404，订阅不存在或已撤销）、`ERR_CN_CONFLICT`（409，A2A 重复 id 配置不同）、`ERR_CN_RATE_LIMITED`（429，配额/challenge 超限）；审计事件 `event_type=callback`（固定 JSON detail，不含密钥、URL 路径或业务正文）。
+
 ## 4. REST 端点表（`/hub/v1/*` 与 OOB）
 
 所有 REST 响应带 `X-Correlation-Id`（与 `X-Trace-Id` 同值）。错误体：`{error, code, message, http_status, retryable, retry_after_ms?, approval?, correlation_id?}`；HTTP 状态映射 `401/403/404/409/413/429/503/400/500`。
@@ -171,7 +214,9 @@ REST 所有响应头 `X-Correlation-Id` 与现有 `X-Trace-Id`/`traceparent` tra
 | POST | `/hub/v1/takeover/release` | Bearer IdP token | — | REST 查询/动作 |
 | POST | `/hub/v1/takeover` | Bearer IdP token | — | REST 查询/动作 |
 | GET | `/hub/v1/takeover` | Bearer IdP token | — | REST 查询/动作 |
-| GET | `/hub/v1/notifications` | Bearer IdP token | — | REST 查询/动作 |
+| GET | `/hub/v1/notifications` | Bearer IdP token | callback_id, since_seq, limit | REST 查询/动作 |
+| GET | `/hub/v1/callbacks` | Bearer IdP token | — | REST 查询/动作 |
+| DELETE | `/hub/v1/callbacks/{id}` | Bearer IdP token | — | REST 查询/动作 |
 | GET | `/hub/v1/oob/approval/{id}` | 无 Bearer；`ticket` 查询参数 | — | REST 查询/动作 |
 | POST | `/hub/v1/oob/approval/{id}` | Bearer IdP token + `ticket` + `args_digest` | — | REST 查询/动作 |
 | POST | `/hub/v1/a2a` | Bearer IdP token | — | REST 查询/动作 |
@@ -257,6 +302,7 @@ REST 所有响应头 `X-Correlation-Id` 与现有 `X-Trace-Id`/`traceparent` tra
 | ERR-CN-22 | `ERR_CN_MEMORY_OUT_OF_SCOPE` | 400 | 语义记忆超出 DEC-01 收窄范围（非允许类别，或内容含操作流程/工具调用/工具 schema/凭证/密钥类标记）或程序记忆携带正文、流程包注册携带内联正文（MS-08）；拒绝不落库 | 否 |
 | ERR-CN-23 | `ERR_CN_MEMORY_FORBIDDEN` | 403 | 记忆条目不满足作用域（个人/部门/全局）或敏感度上限（跨部门/他人个人/超上限不返回），或无审核/更正权限（MS-08） | 否 |
 | ERR-CN-24 | `ERR_CN_MEMORY_NOT_FOUND` | 404 | 记忆条目不存在或不可见（MS-08） | 否 |
+| ERR-CN-25 | `ERR_CN_CALLBACK_REJECTED` | 400 | A2A PushNotificationConfig 或回调管理请求被 URL 策略/SSRF 规则拒绝（消息只返回通用类别；详细原因写审计）；原生 `client.hello` 不因 URL 策略拒绝而失败，而是在 `server.welcome.callback.state=rejected` 返回（R-21，DEC-139） | 否 |
 
 ## 6. 事件续传（`after_seq` / `Last-Event-ID`）
 
@@ -326,6 +372,7 @@ REST 所有响应头 `X-Correlation-Id` 与现有 `X-Trace-Id`/`traceparent` tra
 | CTR-N-17 | REST 请求体 schema 与补充口径（cut11，DEC-119；R-17 补齐 DEC-124/126） |
 | CTR-N-18 | 第二刀控制台补充契约（DEC-121..128，R-17 收口） |
 | CTR-N-19 | 控制台星桥管理契约（R-20，DEC-135） |
+| CTR-N-20 | 星门下行回调推送契约（R-21，DEC-138/DEC-139） |
 
 ## 12. 最小可复制示例
 

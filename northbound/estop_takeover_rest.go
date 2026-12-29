@@ -175,6 +175,10 @@ func (s *Server) handleNotificationsREST(w http.ResponseWriter, r *http.Request)
 		s.writeHubError(w, herr)
 		return
 	}
+	if callbackID := strings.TrimSpace(r.URL.Query().Get("callback_id")); callbackID != "" {
+		s.handleCallbackNotificationsREST(w, r, ident, callbackID)
+		return
+	}
 	sess, ok := s.findSessionForIdentity(ident, r.URL.Query().Get("session_id"))
 	if !ok {
 		s.writeHubError(w, hub.NewError(hub.CodeNotFound, "session not found"))

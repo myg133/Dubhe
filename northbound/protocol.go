@@ -39,6 +39,7 @@ const (
 	TypeEstopEngage      = "estop.engage"
 	TypeEstopRelease     = "estop.release"
 	TypeEstopAccepted    = "estop.accepted"
+	TypeCallbackStatus   = "callback.status"
 	TypeError            = "error"
 )
 
@@ -87,11 +88,12 @@ type Capabilities struct {
 }
 
 type HelloPayload struct {
-	ClientID     string             `json:"client_id"`
-	ClientType   string             `json:"client_type"`
-	Capabilities *HelloCapabilities `json:"capabilities,omitempty"`
-	Locale       string             `json:"locale,omitempty"`
-	IdPToken     string             `json:"idp_token,omitempty"`
+	ClientID     string                   `json:"client_id"`
+	ClientType   string                   `json:"client_type"`
+	Capabilities *HelloCapabilities       `json:"capabilities,omitempty"`
+	Locale       string                   `json:"locale,omitempty"`
+	IdPToken     string                   `json:"idp_token,omitempty"`
+	Callback     *hub.CallbackDeclaration `json:"callback,omitempty"`
 }
 
 type Limits struct {
@@ -111,6 +113,7 @@ type WelcomePayload struct {
 	Degradations       []Degradation          `json:"degradations"`
 	Identity           IdentityView           `json:"identity"`
 	Permissions        *hub.ActionPermissions `json:"permissions,omitempty"`
+	Callback           *hub.CallbackWelcome   `json:"callback,omitempty"`
 }
 
 type IdentityView struct {

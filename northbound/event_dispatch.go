@@ -25,7 +25,8 @@ func copyMap(in map[string]any) map[string]any {
 }
 
 func (s *Server) dispatchEvent(ev hub.Event) {
-	sessions := s.store.ListSessions()
+	matchedCallbacks := s.dispatchCallbacks(ev)
+	sessions := s.sessionsNotSuppressed(s.store.ListSessions(), matchedCallbacks)
 	for _, sess := range sessions {
 		ident := sess.Identity
 		switch ev.Topic {

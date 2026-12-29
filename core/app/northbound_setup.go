@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"agentos/core/callback"
 	"agentos/core/config"
 	"agentos/core/hub"
 	"agentos/core/notify"
@@ -39,6 +40,34 @@ func buildRegistry(cfg *config.Config) (*registry.Registry, error) {
 		return registry.NewRedis(addr, password, cfg.Registry.Redis.DB, cfg.Registry.Redis.Prefix, time.Duration(cfg.Registry.Redis.LeaseTTLMs)*time.Millisecond)
 	}
 	return registry.New(), nil
+}
+
+func (a *App) buildNotifyAndCallback(cfg *config.Config) (*notify.Service, *callback.Service, error) {
+	var notifier *notify.Service
+	if cfg.Approvals.Notify.Enabled {
+		n, err := buildNotifier(cfg, a.imOutbound)
+		if err != nil {
+			return nil, nil, err
+		}
+		notifier = n
+	}
+	cbSvc, err := callback.New(callback.Options{
+		Cfg: cfg.Security.CallbackPush, CoreID: cfg.CoreID, Store: a.Store, Audit: a.Audit,
+	})
+	if err != nil {
+		return nil, nil, fmt.Errorf("callback push: %w", err)
+	}
+	return notifier, cbSvc, nil
+}
+
+func wireCallbackTaskBuilder(cbSvc *callback.Service, hs *hub.Service, adapter *a2a.Adapter) {
+	cbSvc.SetTaskBuilder(func(ctx context.Context, ident hub.Identity, taskID, contextID string) (map[string]any, bool) {
+		task, herr := hs.QueryTask(ctx, ident, taskID)
+		if herr != nil {
+			return nil, false
+		}
+		return adapter.BuildTask(task, contextID), true
+	})
 }
 
 func buildNotifier(cfg *config.Config, sender im.Outbound) (*notify.Service, error) {
@@ -90,13 +119,12 @@ func (a *App) startNorthbound() error {
 	if baseURL == "" {
 		baseURL = scheme + "://" + a.northAddr
 	}
-	var notifier *notify.Service
-	if cfg.Approvals.Notify.Enabled {
-		notifier, err = buildNotifier(cfg, a.imOutbound)
-		if err != nil {
-			_ = lis.Close()
-			return err
-		}
+	notifier, cbSvc, nerr := a.buildNotifyAndCallback(cfg)
+	if nerr != nil {
+		_ = lis.Close()
+		return nerr
+	}
+	if notifier != nil {
 		a.northStop = append(a.northStop, notifier.Close)
 	}
 	deps := hub.Deps{
@@ -147,15 +175,13 @@ func (a *App) startNorthbound() error {
 		Memory:           a.Memory,
 		TerminalHook:     a.RecordTerminalTask,
 		BaseURL:          baseURL,
+		Notifier:         notifier,
 		BridgeStatus: func() map[string]any {
 			if a.Bridge == nil {
 				return nil
 			}
 			return a.Bridge.Status()
 		},
-	}
-	if notifier != nil {
-		deps.Notifier = notifier
 	}
 	hs := hub.NewService(deps)
 	a.Hub = hs
@@ -167,10 +193,13 @@ func (a *App) startNorthbound() error {
 		interval := time.Duration(cfg.Approvals.Notify.ReminderIntervalMs) * time.Millisecond
 		go hs.ReminderLoop(a.ctx, interval)
 	}
+	a.northStop = append(a.northStop, cbSvc.Stop)
 	srv := northbound.NewServer(northbound.Options{
-		Backend: hs, BaseURL: baseURL, UploadDir: filepath.Join(cfg.DataDir, "hub_uploads"),
+		Backend: hs, Callback: cbSvc, BaseURL: baseURL, UploadDir: filepath.Join(cfg.DataDir, "hub_uploads"),
 	})
-	srv.SetA2A(a2a.New(srv))
+	a2aAdapter := a2a.New(srv)
+	srv.SetA2A(a2aAdapter)
+	wireCallbackTaskBuilder(cbSvc, hs, a2aAdapter)
 	if a.Bridge != nil {
 		srv.SetBridge(a.Bridge.Handler())
 		srv.SetBridgeAdmin(a.Bridge)

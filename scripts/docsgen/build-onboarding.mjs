@@ -395,7 +395,7 @@ function buildModel() {
     if (cells.length !== 6) throw new Error('unexpected CTR row cells ' + cells.length + ' for ' + cells[0]);
     ctr.set(cells[0], { id: cells[0], name: cells[1], fields: cells[2], failure: cells[3], idem: cells[4], status: cells[5] });
   }
-  for (const need of ['CTR-N-01', 'CTR-N-02', 'CTR-N-03', 'CTR-N-04', 'CTR-N-05', 'CTR-N-06', 'CTR-N-07', 'CTR-N-09', 'CTR-N-10', 'CTR-N-11', 'CTR-N-13']) {
+  for (const need of ['CTR-N-01', 'CTR-N-02', 'CTR-N-03', 'CTR-N-04', 'CTR-N-05', 'CTR-N-06', 'CTR-N-07', 'CTR-N-09', 'CTR-N-10', 'CTR-N-11', 'CTR-N-13', 'CTR-N-20']) {
     if (!ctr.has(need)) throw new Error('missing contract ' + need);
   }
 
@@ -421,6 +421,36 @@ function buildModel() {
     }
   }
   if (errors.length < 20) throw new Error('ERR_CN rows missing: ' + errors.length);
+  if (!errors.find((e) => e.id === 'ERR-CN-25' && e.code === 'ERR_CN_CALLBACK_REJECTED')) throw new Error('ERR-CN-25 callback rejected row missing');
+
+  const cbRow = sec85.find((l) => l.startsWith('| `security.callback_push` |'));
+  if (!cbRow) throw new Error('security.callback_push config row missing');
+  const cbDefault = (name) => {
+    const m = new RegExp(name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\(默认 ([^，\\)；]+)').exec(cbRow);
+    if (!m) throw new Error('callback_push default missing: ' + name);
+    return m[1];
+  };
+  const callbackDefaults = {
+    enabled: false,
+    challenge_ttl_ms: Number(cbDefault('challenge_ttl_ms')),
+    subscription_ttl_ms: Number(cbDefault('subscription_ttl_ms')),
+    connect_timeout_ms: Number(cbDefault('connect_timeout_ms')),
+    request_timeout_ms: Number(cbDefault('request_timeout_ms')),
+    max_attempts: Number(cbDefault('max_attempts')),
+    backoff_base_ms: Number(cbDefault('backoff_base_ms')),
+    backoff_max_ms: Number(cbDefault('backoff_max_ms')),
+    timestamp_window_ms: Number(cbDefault('timestamp_window_ms')),
+    max_queue_depth: Number(cbDefault('max_queue_depth')),
+    max_queue_age_ms: Number(cbDefault('max_queue_age_ms')),
+    rate_limit_per_min: Number(cbDefault('rate_limit_per_min')),
+    global_rate_limit_per_min: Number(cbDefault('global_rate_limit_per_min')),
+    max_in_flight: Number(cbDefault('max_in_flight')),
+    max_in_flight_global: Number(cbDefault('max_in_flight_global')),
+    max_subscriptions_per_subject: Number(cbDefault('max_subscriptions_per_subject')),
+    challenge_rate_limit_per_10min: Number(cbDefault('challenge_rate_limit_per_10min')),
+    max_body_bytes: Number(cbDefault('max_body_bytes')),
+  };
+  if (callbackDefaults.challenge_ttl_ms !== 60000 || callbackDefaults.max_attempts !== 8 || callbackDefaults.max_in_flight !== 1) throw new Error('callback defaults mismatch with design');
 
   const mintHeadingLine = sec83.find((l) => l.startsWith('**R-13 开发态本地令牌铸造**'));
   const mintCommandLine = sec83.find((l) => l.startsWith('命令：`'));
@@ -501,6 +531,7 @@ function buildModel() {
   for (const ep of extractEndpoints(ctr.get('CTR-N-01').fields)) addEndpoint(ep);
   for (const ep of extractEndpoints(ctr.get('CTR-N-07').fields)) addEndpoint(ep);
   for (const ep of extractEndpoints(ctr.get('CTR-N-13').fields)) addEndpoint(ep);
+  for (const ep of extractEndpoints(ctr.get('CTR-N-20').fields)) addEndpoint(ep);
   for (const ep of endpoints) {
     if (ep.path === '/hub/v1/tasks' || ep.path === '/hub/v1/approvals') ep.group = 'REST 查询/动作';
   }
@@ -630,6 +661,69 @@ function buildModel() {
       '本手册不含内部部署细节、内部主机地址、端口或内部目录路径（本地开发 mint 命令除外）。',
       '所有路径均相对于网关 origin；网关基址从 Agent Card 或本文档所在 origin 推导。',
     ],
+    callback_push: {
+      switch: 'security.callback_push.enabled=true',
+      enabled_by_default: false,
+      hello_fields: {
+        url: 'callback.url（https 绝对 URL，禁 userinfo/fragment/query，长度 ≤2048，私网/环回/链路本地/云元数据等保留网段默认拒绝）',
+        credential: 'callback.credential{hmac_secret(必填，base64url 无 padding，解码 32–64B), bearer_token?(可选 1–4096B，无控制字符，以 Authorization: Bearer 发送)}',
+        notify: 'callback.notify{types[](event|task.terminal|approval.request), topics[]?(默认 ["tasks","approvals"]), filters?{dept_id,task_id,requester}}',
+      },
+      example: {
+        client_id: 'host-agent',
+        client_type: 'other',
+        capabilities: { streaming: false, approval_ui: false, rich_media: false, push: true, async: true, max_message_bytes: 65536 },
+        idp_token: '<IdP access token>',
+        callback: {
+          url: 'https://callback.example/hooks/dubhe',
+          credential: { hmac_secret: '<base64url-32B-shared-secret>', bearer_token: '<optional-agent-issued-token>' },
+          notify: { types: ['event', 'task.terminal', 'approval.request'], topics: ['tasks', 'approvals'], filters: { dept_id: 'it-ops' } },
+        },
+      },
+      challenge: {
+        request_kind: 'challenge',
+        request_fields: ['v=callback.v1', 'kind=challenge', 'callback_id', 'challenge_id', 'nonce', 'ts_ms', 'expires_at_ms', 'sender.core_id'],
+        response: { status: '2xx within 5s', body: { challenge_id: '<echo>', nonce: '<echo>' }, max_body_bytes: 4096 },
+        ttl_ms: callbackDefaults.challenge_ttl_ms,
+        max_attempts: 3,
+        retries: ['1s', '2s'],
+        activation: 'state active; WS callback.status{callback_id, state, reason, expires_at_ms}',
+      },
+      envelope: {
+        v: 'callback.v1',
+        kind: 'notification',
+        fields: ['callback_id', 'delivery_id', 'seq', 'notification_type', 'topic', 'ts_ms', 'attempt', 'sender.core_id', 'sensitivity', 'trace_id?', 'payload'],
+        headers: ['Content-Type: application/json', 'User-Agent: Dubhe-Callback/1.0', 'X-Dubhe-Callback-Id', 'X-Dubhe-Delivery-Id', 'X-Dubhe-Seq', 'X-Dubhe-Notification-Type', 'X-Dubhe-Attempt', 'X-Dubhe-Timestamp', 'X-Dubhe-Signature', 'Authorization: Bearer <optional>'],
+        signature: 'sha256=<hex(HMAC_SHA256(hmac_secret, X-Dubhe-Timestamp + "." + raw_body))>',
+        timestamp_window_ms: callbackDefaults.timestamp_window_ms,
+        delivery_id: 'dlv- + first 16 hex of sha256(callback_id, seq) domain-separated',
+      },
+      delivery: {
+        ack: 'HTTP 2xx within 5s; delivery_id stable across retries; ts_ms/attempt refreshed and re-signed',
+        retryable: ['network', 'timeout', '408', '425', '429', '5xx'],
+        non_retryable: ['3xx', '4xx except 408/425/429', 'TLS certificate error'],
+        dead_letter: 'max_attempts or non-retryable or item TTL; readable via pull until TTL',
+        degrade: '401/403 or 3 dead letters in 10 minutes or queue overflow; requires re-hello + challenge to recover',
+        defaults: callbackDefaults,
+      },
+      pull: {
+        rest: 'GET /hub/v1/notifications?callback_id=<callback_id>&since_seq=<seq>&limit=<1-200>',
+        ws: 'subscription.pull{callback_id, since_seq}',
+        response: '{callback_id, events:[{seq, notification_type, topic, ts_ms, delivery_id, delivery_state, payload, attempts}], next_seq, latest_seq}',
+        list: 'GET /hub/v1/callbacks',
+        revoke: 'DELETE /hub/v1/callbacks/{id}',
+      },
+      a2a: {
+        methods: ['tasks/pushNotificationConfig/set', 'tasks/pushNotificationConfig/get', 'tasks/pushNotificationConfig/list', 'tasks/pushNotificationConfig/delete'],
+        aliases: ['pushNotificationConfig/set', 'pushNotificationConfig/get', 'pushNotificationConfig/list', 'pushNotificationConfig/delete'],
+        send_mapping: 'message/send configuration.pushNotificationConfig',
+        wire_profile: 'a2a.task.v1（A2A Task 根对象，不外包 callback.v1；头/HMAC/序号/审计一致）',
+        signing_secret: '省略时服务端生成 32B 并在 set 响应返回一次，get/list 不回显',
+        agent_card: 'capabilities.pushNotifications 随 security.callback_push.enabled 动态',
+      },
+      errors: ['ERR_CN_CALLBACK_REJECTED', 'ERR_CN_UNSUPPORTED_TYPE', 'ERR_CN_FORBIDDEN', 'ERR_CN_NOT_FOUND', 'ERR_CN_CONFLICT', 'ERR_CN_RATE_LIMITED'],
+      audit_event_type: 'callback',
+    },
     contracts: ctrIndex,
   };
   return model;
@@ -749,6 +843,49 @@ function renderMarkdown(m) {
   p(m.subscription);
   p('');
   p('拉取通道（`subscription.pull` / `GET /hub/v1/notifications`）仅读取存活 WS 会话的拉取队列，与 `GET /hub/v1/events` 全局事件流的差异及纯 REST 客户端替代见 §4.2。');
+  p('');
+  p('### 3.11 回调推送（R-21，可选）');
+  p('');
+  p('开关前提：`security.callback_push.enabled=true`（默认关闭；关闭时 `client.hello.callback` 不改变 hello 成功，但 `server.welcome.callback.state=rejected`、`reason=disabled`，既有 WS/pull 行为不变）。认证复用既有 IdP 令牌（`Authorization: Bearer` 或 `client.hello.idp_token`）。');
+  p('');
+  p('`client.hello.callback` 字段：`url`（`https://` 绝对 URL，禁 userinfo/fragment/query，长度 ≤2048，解析到私网/环回/链路本地/云元数据等保留网段默认拒绝）、`credential.hmac_secret`（必填，base64url 无 padding，解码 32–64 字节 HMAC-SHA256 共享密钥）、`credential.bearer_token`（可选，1–4096 字节，禁止控制字符/换行，回调时以 `Authorization: Bearer <value>` 发送）、`notify.types[]`（非空，枚举 `event`、`task.terminal`、`approval.request`）、`notify.topics[]`（可选，默认 `["tasks","approvals"]`；含 `task.terminal` 时须含 `tasks`，含 `approval.request` 时须含 `approvals`）、`notify.filters?`（`dept_id`/`task_id`/`requester`，`requester` 必须等于认证主体）。最小声明示例：');
+  p('');
+  p('```json');
+  p('{');
+  p('  "client_id": "host-agent",');
+  p('  "client_type": "other",');
+  p('  "capabilities": {"streaming": false, "approval_ui": false, "rich_media": false, "push": true, "async": true, "max_message_bytes": 65536},');
+  p('  "idp_token": "<IdP access token>",');
+  p('  "callback": {');
+  p('    "url": "https://callback.example/hooks/dubhe",');
+  p('    "credential": {"hmac_secret": "<base64url-32B-shared-secret>", "bearer_token": "<optional-agent-issued-token>"},');
+  p('    "notify": {"types": ["event", "task.terminal", "approval.request"], "topics": ["tasks", "approvals"], "filters": {"dept_id": "it-ops"}}');
+  p('  }');
+  p('}');
+  p('```');
+  p('');
+  p('`server.welcome.callback{callback_id, state, reason?, challenge_id?, expires_at_ms?, notify}` 仅在本次 hello 声明 `callback` 时出现。星门随即向 `callback.url` POST `callback.v1` challenge（`kind:"challenge"`，含 `challenge_id`/`nonce`/`ts_ms`/`expires_at_ms`，头与通知相同并带 `X-Dubhe-Challenge-Id`）；接收端须在 5 秒内返回 HTTP 2xx 且响应体为 JSON `{"challenge_id":"<原值>","nonce":"<原样回显>"}`（上限 4 KiB，不跟随重定向，校验 HMAC 签名/时间戳/可选 Bearer）；通过后状态 `active` 并经既有 WS 连接推送 `callback.status{callback_id, state, reason, expires_at_ms}`。challenge 默认 60 秒 TTL 内最多 3 次（首试+1s/2s 退避，只对网络错误/超时/5xx 重试）；变更 URL/凭据要求重新 challenge，新成功前旧配置保持有效并原子切换；仅修改 `notify` 在 `active` 下校验后立即生效；订阅有效期 24 小时滑动（再次 `client.hello` 续期，同配置不重复 challenge 并复用 `callback_id` 与 `seq`）。`GET /hub/v1/callbacks` 查询当前主体回调摘要（不含凭据与完整 URL）；`DELETE /hub/v1/callbacks/{id}` 撤销并删除凭据密文。');
+  p('');
+  p('通知以 HTTPS POST 发送，`callback.v1` 信封 `{v:"callback.v1", kind:"notification", callback_id, delivery_id, seq, notification_type, topic, ts_ms, attempt, sender:{core_id}, sensitivity, trace_id?, payload}`；请求头：`Content-Type: application/json`、`User-Agent: Dubhe-Callback/1.0`、`X-Dubhe-Callback-Id`、`X-Dubhe-Delivery-Id`（`dlv-` + 16 位十六进制，重试不变）、`X-Dubhe-Seq`（订阅持久序号，从 1 单调）、`X-Dubhe-Notification-Type`（`event`/`task.terminal`/`approval.request`）、`X-Dubhe-Attempt`、`X-Dubhe-Timestamp`（Unix 毫秒，等于 `body.ts_ms`）、`X-Dubhe-Signature: sha256=<hex>`、可选 `Authorization: Bearer`。验签伪代码：');
+  p('');
+  p('```text');
+  p('raw = exact request body bytes');
+  p('ts = header X-Dubhe-Timestamp');
+  p('if ts != body.ts_ms: reject');
+  p('if abs(now_ms - ts) > 300000: reject');
+  p('want = hex(HMAC_SHA256(hmac_secret, ts + "." + raw))');
+  p('if !constant_time_equal("sha256=" + want, header X-Dubhe-Signature): reject');
+  p('if bearer_token configured and header Authorization != "Bearer " + bearer_token: reject');
+  p('dedupe by X-Dubhe-Delivery-Id and (callback_id, seq)');
+  p('```');
+  p('');
+  p('接收端 HTTP 2xx（5 秒超时）视为确认；重试沿用同一 `delivery_id` 与 `seq`，刷新 `ts_ms`/`attempt` 并重新签名。不可重试失败（3xx 与 4xx 除 408/425/429、TLS 证书校验错误）或达 `max_attempts`（默认 8）或条目 TTL 到期转 `dead_letter` 并保留供拉取；网络错误/超时/408/425/429/5xx 指数退避重试（默认 1s–300s ±20%，尊重 429 `Retry-After` 且不超过上限）；401/403、10 分钟内 3 条死信或队列溢出使订阅 `degraded`（停止自动回调，拉取仍可读），须重新 `client.hello` + challenge 成功恢复；队列 512/24h、每主体 4 个订阅、challenge 每主体 10 分钟 5 次与全局 20 次、投递 60/min/订阅与 600/min 全局；超限 `429 ERR_CN_RATE_LIMITED`。回调仅承载通知与摘要（不含审批票据、带外链接、IdP 令牌、原始工具参数），审批决定/任务操作/急停/接管仍须凭自己的 IdP 令牌走既有 REST/WS。');
+  p('');
+  p('拉取兜底：`GET /hub/v1/notifications?callback_id=<callback_id>&since_seq=<seq>&limit=<1-200>`（或 WS `subscription.pull{callback_id, since_seq}`）读取该订阅持久收件箱 `seq > since_seq` 的条目，响应 `{callback_id, events:[{seq, notification_type, topic, ts_ms, delivery_id, delivery_state, payload, attempts}], next_seq, latest_seq}`；读取不改变投递状态，也不代替 2xx 确认。');
+  p('');
+  p('A2A 映射：`tasks/pushNotificationConfig/set`、`tasks/pushNotificationConfig/get`、`tasks/pushNotificationConfig/list`、`tasks/pushNotificationConfig/delete`（别名 `pushNotificationConfig/set` 等）与 `message/send` 的 `configuration.pushNotificationConfig` 绑定任务作用域并映射同一 challenge/收件箱/投递/审计管道；`token` 映射 Bearer，`signingSecret` 可选（省略时服务端生成 32 字节并在 `set` 响应返回一次，get/list 不回显）；`a2a.task.v1` 投递体为 A2A Task 根对象（不外包 `callback.v1`），头/签名/序号/审计一致；Agent Card `capabilities.pushNotifications` 随开关动态置真。');
+  p('');
+  p('错误码：`ERR_CN_CALLBACK_REJECTED`（400，A2A 配置或回调管理被 URL 策略拒绝）、`ERR_CN_UNSUPPORTED_TYPE`（400，枚举/凭据/过滤器非法）、`ERR_CN_FORBIDDEN`（403，`filters.requester` 非本人或跨主体访问）、`ERR_CN_NOT_FOUND`（404，订阅不存在或已撤销）、`ERR_CN_CONFLICT`（409，A2A 重复 id 配置不同）、`ERR_CN_RATE_LIMITED`（429，配额/challenge 超限）；审计事件 `event_type=callback`（固定 JSON detail，不含密钥、URL 路径或业务正文）。');
   p('');
   p('## 4. REST 端点表（`/hub/v1/*` 与 OOB）');
   p('');
@@ -889,6 +1026,9 @@ function audit(markdown, jsonText, model) {
     'reviewed_preference', 'reviewed_rule', 'conclusion_summary', 'observation', 'not_executed',
     'approval_decision', '/hub/v1/adapters/im/webhook', '/hub/v1/memories/flows', 'session not found',
     'chain.count', 'out_of_band_url', 'limit', 'offset',
+    '3.11 回调推送（R-21，可选）', 'security.callback_push.enabled=true', 'X-Dubhe-Signature', 'X-Dubhe-Delivery-Id',
+    'ERR_CN_CALLBACK_REJECTED', 'pushNotificationConfig', 'GET /hub/v1/callbacks', 'DELETE /hub/v1/callbacks/{id}',
+    'callback_id=<callback_id>', 'subscription.pull{callback_id, since_seq}',
   ];
   for (const needle of mustMd) if (!markdown.includes(needle)) issues.push('markdown missing ' + needle);
   if (!Array.isArray(model.rest_endpoints) || model.rest_endpoints.length < 30) issues.push('endpoint count too low');
@@ -899,7 +1039,11 @@ function audit(markdown, jsonText, model) {
   }
   if (!model.behavior_notes || !model.behavior_notes.notifications_pull || !model.behavior_notes.subscription_pull_vs_events || !model.behavior_notes.tasks_pagination || !model.behavior_notes.audit_visibility || !model.behavior_notes.approval_ticket_security) issues.push('behavior notes incomplete');
   if (!model.rest_endpoints.some((ep) => ep.method === 'GET' && ep.path === '/')) issues.push('discovery endpoint missing');
-  if (!Array.isArray(model.errors) || model.errors.length < 24) issues.push('error count too low');
+  if (!Array.isArray(model.errors) || model.errors.length < 25) issues.push('error count too low');
+  if (!model.callback_push || !model.callback_push.example || !model.callback_push.challenge) issues.push('callback push section missing');
+  const cbDefaults = model.callback_push && model.callback_push.delivery && model.callback_push.delivery.defaults;
+  if (!cbDefaults) issues.push('callback push defaults missing');
+  else if (cbDefaults.challenge_ttl_ms !== 60000 || cbDefaults.max_attempts !== 8 || cbDefaults.max_in_flight !== 1) issues.push('callback push defaults mismatch');
   if (model.message_types.client_to_hub.length < 10) issues.push('client message count too low');
   if (model.message_types.hub_to_client.length < 14) issues.push('server message count too low');
   if (!model.examples || Object.keys(model.examples).length !== 5) issues.push('examples count wrong');

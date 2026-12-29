@@ -110,6 +110,12 @@ func (s *Server) authenticateHello(conn *WSConn, r *http.Request, env Envelope) 
 		CreatedAtMs: s.nowMs(), LastSeenMs: s.nowMs(), ExpiresAtMs: s.nowMs() + s.store.TTLMs(),
 		Subscriptions: map[string]Subscription{}, PushAvailable: caps.Push, Out: make(chan []byte, 256),
 	}
+	s.store.PutSession(sess)
+	cbWelcome, herr := s.registerHelloCallback(ident, payload, env.TraceID)
+	if herr != nil {
+		s.store.DeleteSession(sess.ID)
+		return nil, herr
+	}
 	serverCaps := Capabilities{
 		Streaming: true, ApprovalUI: true, RichMedia: true, Push: true, Async: true, MaxMessageBytes: s.maxMsg,
 	}
@@ -121,6 +127,7 @@ func (s *Server) authenticateHello(conn *WSConn, r *http.Request, env Envelope) 
 			Subject: ident.Subject, DeptID: ident.DeptID, Roles: ident.Roles, Scope: ident.Scope,
 			MaxSensitivity: ident.MaxSensitivity, JTI: ident.JTI,
 		},
+		Callback: cbWelcome,
 	}
 	if cb, ok := s.backend.(hub.ConsoleBackend); ok {
 		perms := cb.Permissions(ident)
@@ -128,13 +135,16 @@ func (s *Server) authenticateHello(conn *WSConn, r *http.Request, env Envelope) 
 	}
 	reply, err := NewEnvelope(TypeServerWelcome, sessID, env.TraceID, env.ID, welcome)
 	if err != nil {
+		s.store.DeleteSession(sess.ID)
 		return nil, hub.NewError(hub.CodeInternal, err.Error())
 	}
 	raw, err := MarshalEnvelope(reply)
 	if err != nil {
+		s.store.DeleteSession(sess.ID)
 		return nil, hub.NewError(hub.CodeInternal, err.Error())
 	}
 	if err := conn.WriteText(raw); err != nil {
+		s.store.DeleteSession(sess.ID)
 		return nil, hub.NewError(hub.CodeStreamUnavailable, "write welcome: "+err.Error())
 	}
 	for _, d := range degs {
@@ -143,7 +153,6 @@ func (s *Server) authenticateHello(conn *WSConn, r *http.Request, env Envelope) 
 			ClientID: payload.ClientID, SessionID: sessID, TraceID: env.TraceID,
 		})
 	}
-	s.store.PutSession(sess)
 	return sess, nil
 }
 
@@ -438,23 +447,42 @@ func (s *Server) handleInbound(sess *Session, conn *WSConn, env Envelope) {
 			"subscription_id": subID, "topics": topics, "filters": req.Filters,
 		})
 	case TypeSubscriptionPull:
-		var req struct {
-			SinceSeq int64 `json:"since_seq"`
-			AfterSeq int64 `json:"after_seq"`
-		}
-		if err := DecodePayload(env, &req); err != nil {
-			s.replyError(conn, sess, env, hub.NewError(hub.CodeUnsupportedType, err.Error()))
+		s.handleSubscriptionPull(sess, conn, env)
+	}
+}
+
+func (s *Server) handleSubscriptionPull(sess *Session, conn *WSConn, env Envelope) {
+	var req struct {
+		SinceSeq   int64  `json:"since_seq"`
+		AfterSeq   int64  `json:"after_seq"`
+		CallbackID string `json:"callback_id"`
+	}
+	if err := DecodePayload(env, &req); err != nil {
+		s.replyError(conn, sess, env, hub.NewError(hub.CodeUnsupportedType, err.Error()))
+		return
+	}
+	since := req.SinceSeq
+	if since == 0 && req.AfterSeq != 0 {
+		since = req.AfterSeq
+	}
+	if req.CallbackID != "" {
+		cb := s.callbackBackend()
+		if cb == nil {
+			s.replyError(conn, sess, env, hub.NewError(hub.CodeNotFound, "callback not found"))
 			return
 		}
-		since := req.SinceSeq
-		if since == 0 && req.AfterSeq != 0 {
-			since = req.AfterSeq
+		page, herr := cb.CallbackPull(sess.Identity, req.CallbackID, since, 200)
+		if herr != nil {
+			s.replyError(conn, sess, env, herr)
+			return
 		}
-		events, latest := sess.ReadPull(since, 200)
-		s.replyEnvelope(conn, sess, env, TypeSubscriptionRes, map[string]any{
-			"events": events, "next_seq": latest, "latest_seq": latest,
-		})
+		s.replyEnvelope(conn, sess, env, TypeSubscriptionRes, page)
+		return
 	}
+	events, latest := sess.ReadPull(since, 200)
+	s.replyEnvelope(conn, sess, env, TypeSubscriptionRes, map[string]any{
+		"events": events, "next_seq": latest, "latest_seq": latest,
+	})
 }
 
 func (s *Server) sessionSubscribed(sess *Session, topic string, ev hub.Event) bool {

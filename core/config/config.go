@@ -508,6 +508,7 @@ func (c *Config) ApplyDefaults() {
 		}
 	}
 	c.applyBridgeDefaults()
+	c.applyCallbackPushDefaults()
 }
 
 func (c *Config) Validate() error {
@@ -626,7 +627,7 @@ func (c *Config) Validate() error {
 	if err := c.validateSelfAnchor(); err != nil {
 		return err
 	}
-	if err := c.validateBridge(); err != nil {
+	if err := c.validateStartupExtras(); err != nil {
 		return err
 	}
 	switch strings.ToLower(strings.TrimSpace(c.Storage.Driver)) {
@@ -657,6 +658,13 @@ func (c *Config) Validate() error {
 		return errors.New("config: control plane requires admin token env or control mtls client certificate")
 	}
 	return nil
+}
+
+func (c *Config) validateStartupExtras() error {
+	if err := c.validateBridge(); err != nil {
+		return err
+	}
+	return c.validateCallbackPush()
 }
 
 func validSensitivity(v string) bool {

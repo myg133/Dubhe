@@ -133,6 +133,14 @@ func (a *Adapter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		a.handleGetTask(w, r, ident, req)
 	case "ListTasks", "tasks/list":
 		a.handleListTasks(w, r, ident, req)
+	case "tasks/pushNotificationConfig/set", "pushNotificationConfig/set":
+		a.handlePushSet(w, r, ident, req)
+	case "tasks/pushNotificationConfig/get", "pushNotificationConfig/get":
+		a.handlePushGet(w, r, ident, req)
+	case "tasks/pushNotificationConfig/list", "pushNotificationConfig/list":
+		a.handlePushList(w, r, ident, req)
+	case "tasks/pushNotificationConfig/delete", "pushNotificationConfig/delete":
+		a.handlePushDelete(w, r, ident, req)
 	default:
 		a.writeRPCError(w, req.ID, -32601, "method not found: "+req.Method, nil)
 	}
@@ -278,6 +286,12 @@ func (a *Adapter) handleSendMessage(w http.ResponseWriter, r *http.Request, iden
 		}
 		a.writeRPCErrorWithStatus(w, status, req.ID, -32000, herr.Message, map[string]any{"code": herr.Code, "http_status": status})
 		return
+	}
+	if pushCfg := extractPushConfig(&req); pushCfg != nil {
+		if _, perr := a.setTaskPushConfig(r.Context(), ident, res.TaskID, pushCfg); perr != nil {
+			a.writePushError(w, req, perr)
+			return
+		}
 	}
 	a.writeRPC(w, req.ID, a.BuildTask(task, contextID))
 }

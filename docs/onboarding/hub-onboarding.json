@@ -749,6 +749,20 @@
       "method": "GET",
       "path": "/hub/v1/notifications",
       "auth": "Bearer IdP token",
+      "query": "callback_id, since_seq, limit",
+      "group": "REST 查询/动作"
+    },
+    {
+      "method": "GET",
+      "path": "/hub/v1/callbacks",
+      "auth": "Bearer IdP token",
+      "query": "",
+      "group": "REST 查询/动作"
+    },
+    {
+      "method": "DELETE",
+      "path": "/hub/v1/callbacks/{id}",
+      "auth": "Bearer IdP token",
       "query": "",
       "group": "REST 查询/动作"
     },
@@ -1075,6 +1089,13 @@
       "http_status": 404,
       "description": "记忆条目不存在或不可见（MS-08）",
       "retryable": "否"
+    },
+    {
+      "id": "ERR-CN-25",
+      "code": "ERR_CN_CALLBACK_REJECTED",
+      "http_status": 400,
+      "description": "A2A PushNotificationConfig 或回调管理请求被 URL 策略/SSRF 规则拒绝（消息只返回通用类别；详细原因写审计）；原生 `client.hello` 不因 URL 策略拒绝而失败，而是在 `server.welcome.callback.state=rejected` 返回（R-21，DEC-139）",
+      "retryable": "否"
     }
   ],
   "event_resume": {
@@ -1107,6 +1128,181 @@
     "本手册不含内部部署细节、内部主机地址、端口或内部目录路径（本地开发 mint 命令除外）。",
     "所有路径均相对于网关 origin；网关基址从 Agent Card 或本文档所在 origin 推导。"
   ],
+  "callback_push": {
+    "switch": "security.callback_push.enabled=true",
+    "enabled_by_default": false,
+    "hello_fields": {
+      "url": "callback.url（https 绝对 URL，禁 userinfo/fragment/query，长度 ≤2048，私网/环回/链路本地/云元数据等保留网段默认拒绝）",
+      "credential": "callback.credential{hmac_secret(必填，base64url 无 padding，解码 32–64B), bearer_token?(可选 1–4096B，无控制字符，以 Authorization: Bearer 发送)}",
+      "notify": "callback.notify{types[](event|task.terminal|approval.request), topics[]?(默认 [\"tasks\",\"approvals\"]), filters?{dept_id,task_id,requester}}"
+    },
+    "example": {
+      "client_id": "host-agent",
+      "client_type": "other",
+      "capabilities": {
+        "streaming": false,
+        "approval_ui": false,
+        "rich_media": false,
+        "push": true,
+        "async": true,
+        "max_message_bytes": 65536
+      },
+      "idp_token": "<IdP access token>",
+      "callback": {
+        "url": "https://callback.example/hooks/dubhe",
+        "credential": {
+          "hmac_secret": "<base64url-32B-shared-secret>",
+          "bearer_token": "<optional-agent-issued-token>"
+        },
+        "notify": {
+          "types": [
+            "event",
+            "task.terminal",
+            "approval.request"
+          ],
+          "topics": [
+            "tasks",
+            "approvals"
+          ],
+          "filters": {
+            "dept_id": "it-ops"
+          }
+        }
+      }
+    },
+    "challenge": {
+      "request_kind": "challenge",
+      "request_fields": [
+        "v=callback.v1",
+        "kind=challenge",
+        "callback_id",
+        "challenge_id",
+        "nonce",
+        "ts_ms",
+        "expires_at_ms",
+        "sender.core_id"
+      ],
+      "response": {
+        "status": "2xx within 5s",
+        "body": {
+          "challenge_id": "<echo>",
+          "nonce": "<echo>"
+        },
+        "max_body_bytes": 4096
+      },
+      "ttl_ms": 60000,
+      "max_attempts": 3,
+      "retries": [
+        "1s",
+        "2s"
+      ],
+      "activation": "state active; WS callback.status{callback_id, state, reason, expires_at_ms}"
+    },
+    "envelope": {
+      "v": "callback.v1",
+      "kind": "notification",
+      "fields": [
+        "callback_id",
+        "delivery_id",
+        "seq",
+        "notification_type",
+        "topic",
+        "ts_ms",
+        "attempt",
+        "sender.core_id",
+        "sensitivity",
+        "trace_id?",
+        "payload"
+      ],
+      "headers": [
+        "Content-Type: application/json",
+        "User-Agent: Dubhe-Callback/1.0",
+        "X-Dubhe-Callback-Id",
+        "X-Dubhe-Delivery-Id",
+        "X-Dubhe-Seq",
+        "X-Dubhe-Notification-Type",
+        "X-Dubhe-Attempt",
+        "X-Dubhe-Timestamp",
+        "X-Dubhe-Signature",
+        "Authorization: Bearer <optional>"
+      ],
+      "signature": "sha256=<hex(HMAC_SHA256(hmac_secret, X-Dubhe-Timestamp + \".\" + raw_body))>",
+      "timestamp_window_ms": 300000,
+      "delivery_id": "dlv- + first 16 hex of sha256(callback_id, seq) domain-separated"
+    },
+    "delivery": {
+      "ack": "HTTP 2xx within 5s; delivery_id stable across retries; ts_ms/attempt refreshed and re-signed",
+      "retryable": [
+        "network",
+        "timeout",
+        "408",
+        "425",
+        "429",
+        "5xx"
+      ],
+      "non_retryable": [
+        "3xx",
+        "4xx except 408/425/429",
+        "TLS certificate error"
+      ],
+      "dead_letter": "max_attempts or non-retryable or item TTL; readable via pull until TTL",
+      "degrade": "401/403 or 3 dead letters in 10 minutes or queue overflow; requires re-hello + challenge to recover",
+      "defaults": {
+        "enabled": false,
+        "challenge_ttl_ms": 60000,
+        "subscription_ttl_ms": 86400000,
+        "connect_timeout_ms": 2000,
+        "request_timeout_ms": 5000,
+        "max_attempts": 8,
+        "backoff_base_ms": 1000,
+        "backoff_max_ms": 300000,
+        "timestamp_window_ms": 300000,
+        "max_queue_depth": 512,
+        "max_queue_age_ms": 86400000,
+        "rate_limit_per_min": 60,
+        "global_rate_limit_per_min": 600,
+        "max_in_flight": 1,
+        "max_in_flight_global": 16,
+        "max_subscriptions_per_subject": 4,
+        "challenge_rate_limit_per_10min": 5,
+        "max_body_bytes": 262144
+      }
+    },
+    "pull": {
+      "rest": "GET /hub/v1/notifications?callback_id=<callback_id>&since_seq=<seq>&limit=<1-200>",
+      "ws": "subscription.pull{callback_id, since_seq}",
+      "response": "{callback_id, events:[{seq, notification_type, topic, ts_ms, delivery_id, delivery_state, payload, attempts}], next_seq, latest_seq}",
+      "list": "GET /hub/v1/callbacks",
+      "revoke": "DELETE /hub/v1/callbacks/{id}"
+    },
+    "a2a": {
+      "methods": [
+        "tasks/pushNotificationConfig/set",
+        "tasks/pushNotificationConfig/get",
+        "tasks/pushNotificationConfig/list",
+        "tasks/pushNotificationConfig/delete"
+      ],
+      "aliases": [
+        "pushNotificationConfig/set",
+        "pushNotificationConfig/get",
+        "pushNotificationConfig/list",
+        "pushNotificationConfig/delete"
+      ],
+      "send_mapping": "message/send configuration.pushNotificationConfig",
+      "wire_profile": "a2a.task.v1（A2A Task 根对象，不外包 callback.v1；头/HMAC/序号/审计一致）",
+      "signing_secret": "省略时服务端生成 32B 并在 set 响应返回一次，get/list 不回显",
+      "agent_card": "capabilities.pushNotifications 随 security.callback_push.enabled 动态"
+    },
+    "errors": [
+      "ERR_CN_CALLBACK_REJECTED",
+      "ERR_CN_UNSUPPORTED_TYPE",
+      "ERR_CN_FORBIDDEN",
+      "ERR_CN_NOT_FOUND",
+      "ERR_CN_CONFLICT",
+      "ERR_CN_RATE_LIMITED"
+    ],
+    "audit_event_type": "callback"
+  },
   "contracts": [
     {
       "id": "CTR-N-01",
@@ -1183,6 +1379,10 @@
     {
       "id": "CTR-N-19",
       "name": "控制台星桥管理契约（R-20，DEC-135）"
+    },
+    {
+      "id": "CTR-N-20",
+      "name": "星门下行回调推送契约（R-21，DEC-138/DEC-139）"
     }
   ]
 }
