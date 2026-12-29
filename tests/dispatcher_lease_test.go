@@ -101,7 +101,18 @@ func TestMS10ReworkFunnelAtomicPreemption(t *testing.T) {
 			errs <- c.Handle(context.Background(), rec, ev)
 		}(c)
 	}
-	time.Sleep(400 * time.Millisecond)
+	select {
+	case err := <-errs:
+		if err != nil {
+			close(release)
+			wg.Wait()
+			t.Fatalf("funnel handle returned error: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		close(release)
+		wg.Wait()
+		t.Fatal("funnel preemption loser did not return while claim holder was blocked")
+	}
 	got := starter.count.Load()
 	close(release)
 	wg.Wait()

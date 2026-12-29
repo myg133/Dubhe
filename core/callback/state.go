@@ -1,6 +1,8 @@
 package callback
 
 import (
+	"encoding/json"
+
 	"agentos/core/hub"
 	"agentos/core/store"
 )
@@ -44,30 +46,25 @@ func deadLetterThresholdHit(sub *persistedSub, nowMs int64) bool {
 }
 
 func advanceWatermarkTx(tx *store.Tx, sub *persistedSub) error {
-	items, err := listItemsTx(tx, sub.CallbackID)
-	if err != nil {
-		return err
+	b := tx.Bucket([]byte(store.BCallbackInbox))
+	if b == nil {
+		return nil
 	}
 	next := sub.DeliveredSeq + 1
 	for {
-		it := findItemSeq(items, next)
-		if it == nil {
+		raw := b.Get(inboxKey(sub.CallbackID, next))
+		if raw == nil {
 			break
+		}
+		var it persistedItem
+		if err := json.Unmarshal(raw, &it); err != nil {
+			return err
 		}
 		if it.State != itemStateDelivered && it.State != itemStateDeadLetter {
 			break
 		}
 		sub.DeliveredSeq = next
 		next++
-	}
-	return nil
-}
-
-func findItemSeq(items []*persistedItem, seq int64) *persistedItem {
-	for _, it := range items {
-		if it.Seq == seq {
-			return it
-		}
 	}
 	return nil
 }

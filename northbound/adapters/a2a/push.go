@@ -119,6 +119,18 @@ func pushConfigView(id, url string) map[string]any {
 	return map[string]any{"id": id, "url": url}
 }
 
+func (a *Adapter) requirePushTask(w http.ResponseWriter, r *http.Request, ident hub.Identity, req rpcRequest, taskID string) bool {
+	if _, herr := a.Srv.Backend().QueryTask(r.Context(), ident, taskID); herr != nil {
+		if herr.Code == hub.CodeTaskNotFound || herr.Code == hub.CodeForbidden {
+			a.writeTaskNotFound(w, req, taskID)
+			return false
+		}
+		a.writePushError(w, req, herr)
+		return false
+	}
+	return true
+}
+
 func (a *Adapter) handlePushSet(w http.ResponseWriter, r *http.Request, ident hub.Identity, req rpcRequest) {
 	var params pushSetParams
 	if len(req.Params) > 0 {
@@ -135,12 +147,7 @@ func (a *Adapter) handlePushSet(w http.ResponseWriter, r *http.Request, ident hu
 		a.writeRPCError(w, req.ID, -32602, "taskId and pushNotificationConfig are required", nil)
 		return
 	}
-	if _, herr := a.Srv.Backend().QueryTask(r.Context(), ident, taskID); herr != nil {
-		if herr.Code == hub.CodeTaskNotFound || herr.Code == hub.CodeForbidden {
-			a.writeTaskNotFound(w, req, taskID)
-			return
-		}
-		a.writePushError(w, req, herr)
+	if !a.requirePushTask(w, r, ident, req, taskID) {
 		return
 	}
 	res, herr := a.setTaskPushConfig(r.Context(), ident, taskID, params.PushNotificationConfig)
@@ -213,12 +220,7 @@ func (a *Adapter) handlePushGet(w http.ResponseWriter, r *http.Request, ident hu
 		a.writeRPCError(w, req.ID, -32602, "taskId is required", nil)
 		return
 	}
-	if _, herr := a.Srv.Backend().QueryTask(r.Context(), ident, taskID); herr != nil {
-		if herr.Code == hub.CodeTaskNotFound || herr.Code == hub.CodeForbidden {
-			a.writeTaskNotFound(w, req, taskID)
-			return
-		}
-		a.writePushError(w, req, herr)
+	if !a.requirePushTask(w, r, ident, req, taskID) {
 		return
 	}
 	sub, ok := pickPushSub(a.taskPushSubs(ident, taskID), strings.TrimSpace(params.PushNotificationConfigID))
@@ -246,12 +248,7 @@ func (a *Adapter) handlePushList(w http.ResponseWriter, r *http.Request, ident h
 		a.writeRPCError(w, req.ID, -32602, "taskId is required", nil)
 		return
 	}
-	if _, herr := a.Srv.Backend().QueryTask(r.Context(), ident, taskID); herr != nil {
-		if herr.Code == hub.CodeTaskNotFound || herr.Code == hub.CodeForbidden {
-			a.writeTaskNotFound(w, req, taskID)
-			return
-		}
-		a.writePushError(w, req, herr)
+	if !a.requirePushTask(w, r, ident, req, taskID) {
 		return
 	}
 	subs := a.taskPushSubs(ident, taskID)
@@ -283,12 +280,7 @@ func (a *Adapter) handlePushDelete(w http.ResponseWriter, r *http.Request, ident
 		a.writeRPCError(w, req.ID, -32602, "taskId and pushNotificationConfigId are required", nil)
 		return
 	}
-	if _, herr := a.Srv.Backend().QueryTask(r.Context(), ident, taskID); herr != nil {
-		if herr.Code == hub.CodeTaskNotFound || herr.Code == hub.CodeForbidden {
-			a.writeTaskNotFound(w, req, taskID)
-			return
-		}
-		a.writePushError(w, req, herr)
+	if !a.requirePushTask(w, r, ident, req, taskID) {
 		return
 	}
 	sub, ok := pickPushSub(a.taskPushSubs(ident, taskID), cfgID)

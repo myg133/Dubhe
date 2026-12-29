@@ -199,7 +199,9 @@ func TestMS10ReworkApprovalAtomicCrossInstance(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create expiring approval: %v", err)
 	}
-	time.Sleep(15 * time.Millisecond)
+	waitUntil(t, 2*time.Second, "approval ttl elapsed", func() bool {
+		return time.Now().UnixMilli() > expRec.ExpiresAtMs
+	})
 	_, _, _, e1 := expPair.a.DecideApprovalAs(expRec.ApprovalID, "approved", governance.ApproverIdentity{Subject: "approver-a", Roles: []string{"approver"}}, "ok")
 	_, _, _, e2 := expPair.b.DecideApprovalAs(expRec.ApprovalID, "approved", governance.ApproverIdentity{Subject: "approver-b", Roles: []string{"approver"}}, "ok")
 	if e1 == nil || e2 == nil {

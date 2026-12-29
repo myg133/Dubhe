@@ -145,6 +145,13 @@ func waitNotifyType(t *testing.T, recv *cbReceiver, typ string, timeout time.Dur
 	}
 }
 
+func primeHubFeed(t *testing.T, a *app.App) {
+	t.Helper()
+	if _, err := a.Hub.PollEvents(context.Background(), 0); err != nil {
+		t.Fatalf("prime hub feed: %v", err)
+	}
+}
+
 func realCreateTask(t *testing.T, a *app.App, id, status, summary string) {
 	t.Helper()
 	now := time.Now().UnixMilli()
@@ -193,7 +200,7 @@ func TestCallbackE2ERealAppFullFlow(t *testing.T) {
 	bobConn, bobCB := realRegisterCallback(t, recv, base, bobTok, "host-agent-bob", bobDecl)
 	defer bobConn.Close()
 	chCount0, _ := recv.counts()
-	time.Sleep(90 * time.Millisecond)
+	primeHubFeed(t, a)
 
 	realCreateTask(t, a, "task-cb-e2e-1", orchestration.TaskSucceeded, "e2e done")
 	rec := waitNotifyType(t, recv, "task.terminal", 5*time.Second)
@@ -283,7 +290,6 @@ func TestCallbackE2ERealAppFullFlow(t *testing.T) {
 	}
 
 	_ = aliceConn.Close()
-	time.Sleep(60 * time.Millisecond)
 	realCreateTask(t, a, "task-cb-e2e-2", orchestration.TaskSucceeded, "second")
 	rec2 := waitNotifyType(t, recv, "task.terminal", 5*time.Second)
 	if rec2.CallbackID != aliceCB || rec2.Seq != "2" || rec2.DeliveryID == rec.DeliveryID {
@@ -323,7 +329,7 @@ func TestCallbackE2ERealAppDeadLetterDegradePullRecover(t *testing.T) {
 	decl := callbackTestDecl(recv.hookURL(), []string{"task.terminal"}, []string{"tasks"}, nil)
 	conn, cbID := realRegisterCallback(t, recv, base, aliceTok, "host-agent-deg", decl)
 	_ = conn.Close()
-	time.Sleep(90 * time.Millisecond)
+	primeHubFeed(t, a)
 	recv.setNotifyStatusFn(func(n int, rec cbReceived) int {
 		if n <= 2 {
 			return 500

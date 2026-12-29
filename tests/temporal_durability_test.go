@@ -234,9 +234,21 @@ func ms10ApproveAndSignal(t *testing.T, a *app.App, orch *orchestration.Orchestr
 		ApprovalID: approvalID, Decision: "approved", Approvers: append([]string(nil), rec.Approvers...),
 		CredentialJSON: raw, ArgsDigest: rec.ArgsDigest,
 	}
-	sctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-	defer cancel()
-	return orch.SignalApproval(sctx, taskID, sig)
+	deadline := time.Now().Add(20 * time.Second)
+	var lastErr error
+	for {
+		sctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		err := orch.SignalApproval(sctx, taskID, sig)
+		cancel()
+		if err == nil {
+			return nil
+		}
+		lastErr = err
+		if time.Now().After(deadline) {
+			return lastErr
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
 }
 
 func TestMS10TemporalWorkerKillReplayRecovery(t *testing.T) {
@@ -311,7 +323,6 @@ func TestMS10TemporalUnavailableRejectsNewAndPausesInflight(t *testing.T) {
 		t.Fatalf("in-flight task changed while Temporal down: status=%s", again.Status)
 	}
 	proc.start(t)
-	time.Sleep(1500 * time.Millisecond)
 	if err := ms10ApproveAndSignal(t, env.App, env.App.Orchestrator, taskID); err != nil {
 		t.Fatalf("signal approval after Temporal restart: %v", err)
 	}

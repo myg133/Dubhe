@@ -80,7 +80,28 @@ func (s *Service) loadItems(callbackID string) []*persistedItem {
 	return out
 }
 
+func (s *Service) hasExpiredSubs(nowMs int64) bool {
+	due := false
+	_ = s.st.View(func(tx *store.Tx) error {
+		subs, err := listSubsTx(tx)
+		if err != nil {
+			return err
+		}
+		for _, sub := range subs {
+			if sub.State == hub.CallbackStateActive && sub.ExpiresAtMs > 0 && sub.ExpiresAtMs <= nowMs {
+				due = true
+				return nil
+			}
+		}
+		return nil
+	})
+	return due
+}
+
 func (s *Service) sweepExpiredSubs(nowMs int64) {
+	if !s.hasExpiredSubs(nowMs) {
+		return
+	}
 	var expired []*persistedSub
 	var details []map[string]any
 	_ = s.st.Update(func(tx *store.Tx) error {
@@ -170,7 +191,37 @@ func (s *Service) expireItemsForSubTx(tx *store.Tx, sub *persistedSub, nowMs int
 	return expired, degs, nil
 }
 
+func (s *Service) hasExpiredItems(nowMs int64) bool {
+	due := false
+	_ = s.st.View(func(tx *store.Tx) error {
+		subs, err := listSubsTx(tx)
+		if err != nil {
+			return err
+		}
+		for _, sub := range subs {
+			if sub.State == hub.CallbackStateRevoked {
+				continue
+			}
+			items, ierr := listItemsTx(tx, sub.CallbackID)
+			if ierr != nil {
+				return ierr
+			}
+			for _, it := range items {
+				if nonTerminalItem(it) && it.ExpiresAtMs > 0 && it.ExpiresAtMs <= nowMs {
+					due = true
+					return nil
+				}
+			}
+		}
+		return nil
+	})
+	return due
+}
+
 func (s *Service) expireItems(nowMs int64) {
+	if !s.hasExpiredItems(nowMs) {
+		return
+	}
 	var expired []expiredItemInfo
 	var degradeEvents []degradedEvent
 	_ = s.st.Update(func(tx *store.Tx) error {
