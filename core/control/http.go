@@ -17,6 +17,7 @@ import (
 	"agentos/core/audit"
 	"agentos/core/config"
 	"agentos/core/eval"
+	"agentos/core/evidence"
 	"agentos/core/funnel"
 	"agentos/core/gateway"
 	"agentos/core/governance"
@@ -48,6 +49,7 @@ type Deps struct {
 	Cleanup        func(ctx context.Context, dryRun bool) (retention.Stats, error)
 	Bridge         BridgeController
 	BridgeAdmin    BridgeAdminController
+	Evidence       *evidence.Service
 }
 
 type Principal struct {
@@ -308,6 +310,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/admin/consumers/{name}/resume", s.handleResume)
 	s.mux.HandleFunc("GET /api/audit", s.handleAudit)
 	s.mux.HandleFunc("GET /api/audit/verify", s.handleAuditVerify)
+	s.mux.HandleFunc("GET /api/evidence/{id}", s.handleGetEvidence)
 	s.mux.HandleFunc("GET /api/situation", s.handleSituation)
 	s.mux.HandleFunc("GET /api/unknown", s.handleUnknown)
 	s.mux.HandleFunc("POST /api/admin/tasks/{id}/cancel", s.handleCancelTask)

@@ -17,6 +17,7 @@ import (
 	"agentos/core/audit"
 	"agentos/core/config"
 	"agentos/core/funnel"
+	"agentos/shared/anchorloop"
 	pb "agentos/var/gen/proto/touchpoint/v1"
 )
 
@@ -34,6 +35,24 @@ func NewOrchestrator(cfg *config.Config, state *StateStore, acts *Activities) *O
 }
 
 func (o *Orchestrator) SetClock(fn func() time.Time) { o.now = fn }
+
+func planActivityTimeoutMs(cfg *config.Config) int64 {
+	if cfg != nil && int64(cfg.Inference.TimeoutMs)+5000 > 30000 {
+		return int64(cfg.Inference.TimeoutMs) + 5000
+	}
+	return 30000
+}
+
+func loopCommandTimeoutMs(cfg *config.Config) int64 {
+	base := int64(0)
+	if cfg != nil {
+		base = cfg.Command.TimeoutMs
+	}
+	if base+anchorloop.HardMaxTimeBudgetMs+10000 > 30000 {
+		return base + anchorloop.HardMaxTimeBudgetMs + 10000
+	}
+	return 30000
+}
 
 func (o *Orchestrator) Start(ctx context.Context) error {
 	deadline := time.Now().Add(20 * time.Second)
@@ -152,6 +171,8 @@ func (o *Orchestrator) StartTask(ctx context.Context, req funnel.TaskStartReques
 			ReconcileTimeoutMs:   o.cfg.Command.TimeoutMs,
 			ReconcileMaxAttempts: o.cfg.Command.ReconcileAttempts,
 			ApprovalTimeoutMs:    o.cfg.ApprovalSLA(),
+			PlanTimeoutMs:        planActivityTimeoutMs(o.cfg),
+			LoopCommandTimeoutMs: loopCommandTimeoutMs(o.cfg),
 			BudgetMode:           o.cfg.Budgets.OnExceeded,
 			BudgetTimeoutMs:      o.cfg.Budgets.ExtensionTimeoutMs,
 		},

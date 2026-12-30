@@ -161,5 +161,5 @@ func (c *Config) ValidateInference() error {
 			return fmt.Errorf("config: production %s host %q is not in inference.anspire.allowed_hosts", a.BaseURLEnv, host)
 		}
 	}
-	return nil
+	return c.ValidateEvidence()
 }

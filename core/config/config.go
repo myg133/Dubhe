@@ -59,6 +59,7 @@ type Config struct {
 	Resilience            ResilienceConfig     `json:"resilience"`
 	SelfAnchor            SelfAnchorConfig     `json:"self_anchor"`
 	Bridge                BridgeConfig         `json:"bridge"`
+	Evidence              EvidenceConfig       `json:"evidence"`
 }
 
 func (c *Config) EffectiveTokenTTLMaxMs() int64 {
@@ -133,7 +134,7 @@ func (c *Config) ApplyDefaults() {
 		c.Inference.OpenAI.TimeoutMs = 5000
 	}
 	if c.Inference.TimeoutMs == 0 {
-		c.Inference.TimeoutMs = 25000
+		c.Inference.TimeoutMs = 30000
 	}
 	if c.Inference.MaxAttempts == 0 {
 		c.Inference.MaxAttempts = 3
@@ -509,6 +510,7 @@ func (c *Config) ApplyDefaults() {
 	}
 	c.applyBridgeDefaults()
 	c.applyCallbackPushDefaults()
+	c.applyEvidenceDefaults()
 }
 
 func (c *Config) Validate() error {

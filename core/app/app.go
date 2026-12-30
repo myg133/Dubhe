@@ -20,6 +20,7 @@ import (
 	"agentos/core/config"
 	"agentos/core/contextasm"
 	"agentos/core/control"
+	"agentos/core/evidence"
 	"agentos/core/funnel"
 	"agentos/core/gateway"
 	"agentos/core/governance"
@@ -97,6 +98,7 @@ type App struct {
 	Memory       *memory.Service
 	Assembler    *contextasm.Assembler
 	Objects      objectstore.Store
+	Evidence     *evidence.Service
 
 	controlSrv  *http.Server
 	controlAddr string
@@ -244,10 +246,11 @@ func New(cfg *config.Config, opts Options) (*App, error) {
 	if imOutbound == nil {
 		imOutbound = im.DiscardOutbound()
 	}
+	evSvc := evidence.New(cfg, st, au)
 	a := &App{
 		Cfg: cfg, Keys: kp, Store: st, Registry: reg, Audit: au,
 		Funnel: ev, Gov: gov, Inference: inf, State: state,
-		Situation: sit, Memory: mem, Assembler: asm, Objects: objects,
+		Situation: sit, Memory: mem, Assembler: asm, Objects: objects, Evidence: evSvc,
 		imOutbound: imOutbound, ctx: ctx, cancel: cancel,
 		wakeupAlertSeen: map[string]string{}, selfRestartCh: make(chan struct{}),
 	}
@@ -280,7 +283,7 @@ func New(cfg *config.Config, opts Options) (*App, error) {
 	}
 	a.Activities = &orchestration.Activities{
 		Cfg: cfg, State: state, Reg: reg, GW: a.Gateway, Gov: gov, Inf: inf, Audit: au,
-		Situation: sit, Memory: mem, Assembler: asm, Objects: objects,
+		Situation: sit, Memory: mem, Assembler: asm, Objects: objects, Evidence: evSvc,
 	}
 	a.Activities.RuntimeModelProfile = a.runtimeModelProfile
 	a.Activities.RuntimeModelTier = a.runtimeModelTier
@@ -416,7 +419,7 @@ func New(cfg *config.Config, opts Options) (*App, error) {
 			Orch: a.Orchestrator, Audit: au, Funnel: ev, Reg: reg, Store: st,
 			Triggers: trig, CancelTask: a.RequestCancel, SignalBudget: a.SignalBudget,
 			ResolveUnknown: a.ResolveUnknown, CompensateTask: a.CompensateTask, Cleanup: a.RunCleanupMode,
-			Bridge: bridgeCtrl, BridgeAdmin: bridgeAdminCtrl,
+			Bridge: bridgeCtrl, BridgeAdmin: bridgeAdminCtrl, Evidence: a.Evidence,
 		})
 		if err != nil {
 			a.Stop()

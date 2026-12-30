@@ -1571,13 +1571,6 @@
     {
       "file": "touchpoint/skills_publish.go",
       "package": "touchpoint",
-      "function": "(*Touchpoint).BuildManifest",
-      "cyclomatic": 17,
-      "cognitive": 28
-    },
-    {
-      "file": "touchpoint/skills_publish.go",
-      "package": "touchpoint",
       "function": "(*Touchpoint).skillSourceFingerprint",
       "cyclomatic": 11,
       "cognitive": 22

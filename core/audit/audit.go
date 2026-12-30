@@ -31,6 +31,9 @@ const (
 	TypeMemory      = "memory"
 	TypeAuth        = "auth"
 	TypeCallback    = "callback"
+	TypeEvidence    = "evidence"
+	TypeSampling    = "sampling_audit"
+	TypeLoop        = "loop"
 )
 
 const (
@@ -109,6 +112,11 @@ type Record struct {
 	Detail           string                    `json:"detail,omitempty"`
 	TokenUsage       int64                     `json:"token_usage,omitempty"`
 	CostUsd          float64                   `json:"cost_usd,omitempty"`
+	EvidenceID       string                    `json:"evidence_id,omitempty"`
+	EvidenceDigest   string                    `json:"evidence_digest,omitempty"`
+	EvidenceSig      string                    `json:"evidence_sig,omitempty"`
+	StopReason       string                    `json:"stop_reason,omitempty"`
+	LoopStats        string                    `json:"loop_stats,omitempty"`
 	PrevHash         string                    `json:"prev_hash"`
 	RecordHash       string                    `json:"record_hash"`
 	Archived         bool                      `json:"archived,omitempty"`

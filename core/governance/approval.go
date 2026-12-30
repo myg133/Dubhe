@@ -70,6 +70,10 @@ type ApprovalRecord struct {
 	CorrelationID     string                    `json:"correlation_id,omitempty"`
 	OriginTaskRef     *federation.OriginTaskRef `json:"origin_task_ref,omitempty"`
 	Credential        json.RawMessage           `json:"credential,omitempty"`
+	ExecutionMode     string                    `json:"execution_mode,omitempty"`
+	BoundedSummary    string                    `json:"bounded_summary,omitempty"`
+	SamplingRate      float64                   `json:"sampling_rate,omitempty"`
+	S3Excluded        bool                      `json:"s3_excluded,omitempty"`
 }
 
 func (r *ApprovalRecord) CredentialPB() (*pb.ApprovalCredential, error) {
@@ -117,6 +121,10 @@ func (g *Governance) CreateApproval(taskID, runID, stepID, touchpointID, request
 		TraceID:           traceID,
 		CorrelationID:     req.CorrelationID,
 		OriginTaskRef:     req.OriginTaskRef,
+		ExecutionMode:     req.ExecutionMode,
+		BoundedSummary:    req.BoundedSummary,
+		SamplingRate:      req.SamplingRate,
+		S3Excluded:        req.S3Excluded,
 	}
 	auditRec := audit.Record{
 		EventType:        audit.TypeApproval,

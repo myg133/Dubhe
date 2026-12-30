@@ -179,6 +179,7 @@ type StepState struct {
 	Status           string          `json:"status"`
 	ApprovalID       string          `json:"approval_id,omitempty"`
 	ReceiptID        string          `json:"receipt_id,omitempty"`
+	EvidenceID       string          `json:"evidence_id,omitempty"`
 	Decision         string          `json:"decision,omitempty"`
 	Outcome          string          `json:"outcome,omitempty"`
 	Reason           string          `json:"reason,omitempty"`

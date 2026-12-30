@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"google.golang.org/protobuf/proto"
 
+	"agentos/shared/anchorloop"
 	"agentos/shared/obs"
 	"agentos/shared/sign"
 	pb "agentos/var/gen/proto/touchpoint/v1"
@@ -355,7 +356,13 @@ func (t *Touchpoint) pepExecute(ctx context.Context, cmd *pb.Command) *pb.Receip
 
 	tool := t.toolContracts()[cmd.ToolName]
 	if tool == nil {
-		return deny("denied", "unknown_tool")
+		return deny("denied", t.missingToolReason(cmd.ToolName))
+	}
+	if t.isInternalTool(cmd.ToolName) && !t.skillBindsPrimitive(cmd.SkillRef, cmd.ToolName) {
+		return deny("denied", anchorloop.ReasonToolNotExposed)
+	}
+	if why := t.checkLoopSD3(tool, cmd.BoundedGrant); why != "" {
+		return deny("denied", why)
 	}
 	if cmd.Action == "read" && tool.SideEffect != pb.ToolContract_READ_ONLY {
 		return deny("denied", "action_mismatch: read action for write tool")
@@ -416,7 +423,9 @@ func (t *Touchpoint) pepExecute(ctx context.Context, cmd *pb.Command) *pb.Receip
 	r.Decision = "allowed"
 	callCtx, cancel := context.WithTimeout(ctx, time.Duration(t.cfg.MCPTimeoutMs)*time.Millisecond)
 	defer cancel()
-	if sp, ok := t.scriptBinding(cmd.ToolName); ok {
+	if toolIsBoundedLoop(tool) {
+		applyLoopResult(r, t.executeBoundedLoop(ctx, cmd, tool, args, argsDigest), t)
+	} else if sp, ok := t.scriptBinding(cmd.ToolName); ok {
 		t.counters.ScriptExecutions.Add(1)
 		input, merr := json.Marshal(args)
 		if merr != nil {
@@ -495,6 +504,38 @@ func (t *Touchpoint) pepExecute(ctx context.Context, cmd *pb.Command) *pb.Receip
 		}
 	}
 	return r
+}
+
+func applyLoopResult(r *pb.Receipt, res loopRunResult, t *Touchpoint) {
+	r.Decision = res.Decision
+	r.Outcome = res.Outcome
+	r.Reason = res.Reason
+	if res.Decision == "denied" {
+		t.counters.DeniedCommands.Add(1)
+	}
+	if res.Outcome == "succeeded" {
+		r.SideEffect = res.LoopStats != nil && res.LoopStats.StepsUsed > 0
+		r.SideEffectDesc = "bounded_loop:" + r.ToolName
+	} else {
+		r.SideEffectDesc = "bounded_loop_stopped:" + r.ToolName
+	}
+	r.EvidenceId = res.EvidenceID
+	r.EvidenceDigest = res.EvidenceDigest
+	r.EvidenceSignature = res.EvidenceSig
+	r.StopReason = res.StopReason
+	r.LoopStats = res.LoopStats
+	r.EvidenceJson = res.EvidenceJSON
+	r.ResultJson = truncate(res.ResultJSON, 2048)
+	if d, err := sign.DigestJSON([]byte(res.ResultJSON)); err == nil {
+		r.ResultDigest = d
+	}
+}
+
+func (t *Touchpoint) missingToolReason(name string) string {
+	if t.isInternalTool(name) {
+		return anchorloop.ReasonToolNotExposed
+	}
+	return "unknown_tool"
 }
 
 func (t *Touchpoint) handleReconcile(cmd *pb.Command) *pb.Receipt {

@@ -52,7 +52,7 @@ func validateMetadataList(field string, values []string) error {
 	return nil
 }
 
-func validateSkillMetadata(mf SkillManifest) error {
+func validateSkillMetadata(mf SkillManifest, dir string) error {
 	if mf.Category != "" && !validMetadataToken(mf.Category) {
 		return fmt.Errorf("category %q is invalid", mf.Category)
 	}
@@ -61,6 +61,9 @@ func validateSkillMetadata(mf SkillManifest) error {
 	}
 	if err := validateMetadataList("triggers", mf.Triggers); err != nil {
 		return err
+	}
+	if err := validateSkillLoopManifest(mf, dir); err != nil {
+		return fmt.Errorf("execution contract: %w", err)
 	}
 	return nil
 }
@@ -73,29 +76,59 @@ func validateToolMetadata(toolVersion string, tags []string) error {
 }
 
 type SkillManifest struct {
-	SkillID           string   `json:"skill_id"`
-	Version           string   `json:"version"`
-	Name              string   `json:"name"`
-	Purpose           string   `json:"purpose"`
-	Summary           string   `json:"summary"`
-	Inputs            string   `json:"inputs"`
-	Outputs           string   `json:"outputs"`
-	SideEffects       string   `json:"side_effects"`
-	System            string   `json:"system"`
-	Permissions       []string `json:"permissions"`
-	Sensitivity       string   `json:"sensitivity"`
-	BoundMCPServer    string   `json:"bound_mcp_server"`
-	BoundTools        []string `json:"bound_tools"`
-	Category          string   `json:"category,omitempty"`
-	Tags              []string `json:"tags,omitempty"`
-	Triggers          []string `json:"triggers,omitempty"`
-	ProcedureFile     string   `json:"procedure_file"`
-	ScriptFile        string   `json:"script_file,omitempty"`
-	ScriptEntrypoint  string   `json:"script_entrypoint,omitempty"`
-	ScriptTool        string   `json:"script_tool,omitempty"`
-	ScriptPermissions []string `json:"script_permissions,omitempty"`
-	ScriptSideEffect  string   `json:"script_side_effect,omitempty"`
-	ScriptSensitivity string   `json:"script_sensitivity,omitempty"`
+	SkillID           string                 `json:"skill_id"`
+	Version           string                 `json:"version"`
+	Name              string                 `json:"name"`
+	Purpose           string                 `json:"purpose"`
+	Summary           string                 `json:"summary"`
+	Inputs            string                 `json:"inputs"`
+	Outputs           string                 `json:"outputs"`
+	SideEffects       string                 `json:"side_effects"`
+	System            string                 `json:"system"`
+	Permissions       []string               `json:"permissions"`
+	Sensitivity       string                 `json:"sensitivity"`
+	BoundMCPServer    string                 `json:"bound_mcp_server"`
+	BoundTools        []string               `json:"bound_tools"`
+	Category          string                 `json:"category,omitempty"`
+	Tags              []string               `json:"tags,omitempty"`
+	Triggers          []string               `json:"triggers,omitempty"`
+	ProcedureFile     string                 `json:"procedure_file"`
+	ScriptFile        string                 `json:"script_file,omitempty"`
+	ScriptEntrypoint  string                 `json:"script_entrypoint,omitempty"`
+	ScriptTool        string                 `json:"script_tool,omitempty"`
+	ScriptPermissions []string               `json:"script_permissions,omitempty"`
+	ScriptSideEffect  string                 `json:"script_side_effect,omitempty"`
+	ScriptSensitivity string                 `json:"script_sensitivity,omitempty"`
+	ExecutionMode     string                 `json:"execution_mode,omitempty"`
+	InternalTools     []string               `json:"internal_tools,omitempty"`
+	FunctionTools     []FunctionToolManifest `json:"function_tools,omitempty"`
+	AllowedActions    []string               `json:"allowed_actions,omitempty"`
+	ModelRef          string                 `json:"model_ref,omitempty"`
+	AllowedProcesses  []string               `json:"allowed_processes,omitempty"`
+	AllowedRegions    []string               `json:"allowed_regions,omitempty"`
+	RegionLock        json.RawMessage        `json:"region_lock,omitempty"`
+}
+
+type BoundsHintManifest struct {
+	MaxSteps      int   `json:"max_steps"`
+	MaxActions    int   `json:"max_actions"`
+	MaxChars      int   `json:"max_chars"`
+	MaxRetries    int   `json:"max_retries"`
+	TimeBudgetMs  int64 `json:"time_budget_ms"`
+	StepTimeoutMs int64 `json:"step_timeout_ms"`
+	TTLMs         int64 `json:"ttl_ms"`
+}
+
+type FunctionToolManifest struct {
+	Name           string             `json:"name"`
+	Description    string             `json:"description,omitempty"`
+	ParamsSchema   json.RawMessage    `json:"params_schema"`
+	ResultSchema   string             `json:"result_schema,omitempty"`
+	Postconditions []string           `json:"postconditions,omitempty"`
+	EvidenceTypes  []string           `json:"evidence_types,omitempty"`
+	AllowedActions []string           `json:"allowed_actions,omitempty"`
+	BoundsHint     BoundsHintManifest `json:"bounds_hint"`
+	ModelRef       string             `json:"model_ref,omitempty"`
 }
 
 type SkillPackage struct {
@@ -277,7 +310,7 @@ func loadPackage(dir string) (*SkillPackage, error) {
 	if mf.SkillID == "" || mf.Version == "" || len(mf.BoundTools) == 0 {
 		return nil, fmt.Errorf("manifest.json missing skill_id/version/bound_tools")
 	}
-	if err := validateSkillMetadata(mf); err != nil {
+	if err := validateSkillMetadata(mf, dir); err != nil {
 		return nil, fmt.Errorf("manifest.json metadata: %w", err)
 	}
 	content, err := os.ReadFile(filepath.Join(dir, "SKILL.md"))
@@ -525,12 +558,14 @@ func (m *SkillManager) Index() []*pb.SkillIndex {
 			Permissions:     append([]string(nil), mf.Permissions...),
 			Sensitivity:     mf.Sensitivity,
 			BoundMcpServer:  mf.BoundMCPServer,
-			BoundTools:      append([]string(nil), mf.BoundTools...),
+			BoundTools:      effectiveBoundTools(mf),
 			Digest:          pkg.Digest,
 			HistoryVersions: m.history(id, cur),
 			Category:        mf.Category,
 			Tags:            append([]string(nil), mf.Tags...),
 			Triggers:        append([]string(nil), mf.Triggers...),
+			ExecutionMode:   mf.ExecutionMode,
+			FunctionTools:   functionToolProtos(mf),
 		})
 	}
 	return out
@@ -553,7 +588,7 @@ func (m *SkillManager) Describe(requestID, skillID, version string) *pb.SkillSum
 	summary.Outputs = mf.Outputs
 	summary.SideEffects = mf.SideEffects
 	summary.BoundMcpServer = mf.BoundMCPServer
-	summary.BoundTools = append([]string(nil), mf.BoundTools...)
+	summary.BoundTools = effectiveBoundTools(mf)
 	summary.Digest = pkg.Digest
 	summary.HistoryVersions = m.history(skillID, mf.Version)
 	summary.System = mf.System
@@ -562,6 +597,9 @@ func (m *SkillManager) Describe(requestID, skillID, version string) *pb.SkillSum
 	summary.Category = mf.Category
 	summary.Tags = append([]string(nil), mf.Tags...)
 	summary.Triggers = append([]string(nil), mf.Triggers...)
+	summary.ExecutionMode = mf.ExecutionMode
+	summary.FunctionTools = functionToolProtos(mf)
+	summary.EvidenceTypes = append([]string(nil), evidenceTypes(mf)...)
 	if historical {
 		summary.Summary += "（历史版本）"
 	}
@@ -589,11 +627,19 @@ func (m *SkillManager) Fetch(requestID, skillID, version, expectedDigest string,
 	doc.Found = true
 	doc.Content = pkg.Content
 	doc.ProcedureJson = pkg.ProcedureJSON
+	if mf.ExecutionMode == "bounded_loop" {
+		doc.Content = mf.Summary
+		doc.ProcedureJson = ""
+	}
 	doc.FileDigests = pkg.Files
 	doc.Digest = pkg.Digest
 	doc.IsHistorical = historical
-	doc.Tools = make([]*pb.ToolSchema, 0, len(mf.BoundTools))
-	toolNames := append([]string(nil), mf.BoundTools...)
+	doc.ExecutionMode = mf.ExecutionMode
+	doc.FunctionTools = functionToolProtos(mf)
+	doc.EvidenceTypes = append([]string(nil), evidenceTypes(mf)...)
+	effective := effectiveBoundTools(mf)
+	doc.Tools = make([]*pb.ToolSchema, 0, len(effective))
+	toolNames := append([]string(nil), effective...)
 	sort.Strings(toolNames)
 	for _, tn := range toolNames {
 		if ts, ok := tools[tn]; ok {
@@ -602,6 +648,38 @@ func (m *SkillManager) Fetch(requestID, skillID, version, expectedDigest string,
 	}
 	_ = sign.SignSkillDocument(m.kp, doc)
 	return doc
+}
+
+func (m *SkillManager) CurrentManifests() []SkillManifest {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	ids := make([]string, 0, len(m.current))
+	for id := range m.current {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	out := make([]SkillManifest, 0, len(ids))
+	for _, id := range ids {
+		pkg := m.versions[id][m.current[id]]
+		if pkg != nil {
+			out = append(out, pkg.Manifest)
+		}
+	}
+	return out
+}
+
+func (m *SkillManager) ManifestBySkillID(skillID string) (SkillManifest, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	ver, ok := m.current[skillID]
+	if !ok {
+		return SkillManifest{}, false
+	}
+	pkg := m.versions[skillID][ver]
+	if pkg == nil {
+		return SkillManifest{}, false
+	}
+	return pkg.Manifest, true
 }
 
 func (m *SkillManager) Versions(skillID string) []string {

@@ -2,6 +2,7 @@ package orchestration
 
 import (
 	"context"
+	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"strings"
@@ -25,47 +26,55 @@ type StepExecuteInput struct {
 	ApprovalID   string `json:"approval_id,omitempty"`
 }
 
+type stepRunMetrics struct {
+	start      time.Time
+	tool       string
+	touchpoint string
+	span       *obs.SpanHandle
+	out        *StepExecResult
+	retErr     *error
+}
+
+func (m *stepRunMetrics) finish() {
+	outcome := m.out.Outcome
+	if outcome == "" {
+		outcome = "error"
+	}
+	labels := map[string]string{"tool": m.tool, "touchpoint": m.touchpoint, "outcome": outcome}
+	rec := obs.Default()
+	rec.Counter("agentos.steps.outcome", labels, 1)
+	rec.Observe("agentos.step.duration_ms", map[string]string{"tool": m.tool, "outcome": outcome}, float64(time.Since(m.start).Microseconds())/1000.0)
+	if outcome != "succeeded" && outcome != "needs_approval" && outcome != "takeover" {
+		class := toolFailureClass(outcome, m.out.Decision, m.out.Reason, *m.retErr)
+		rec.Counter("agentos.tool.failures", map[string]string{"touchpoint": m.touchpoint, "tool": m.tool, "reason_class": class}, 1)
+	}
+	if m.span != nil {
+		m.span.SetAttr("outcome", outcome)
+		status := "ok"
+		if outcome != "succeeded" {
+			status = "error"
+		}
+		m.span.End(status)
+	}
+}
+
 func (a *Activities) ExecuteStep(ctx context.Context, in StepExecuteInput) (out StepExecResult, retErr error) {
-	stepStart := time.Now()
-	metricTool := "unknown"
-	metricTouchpoint := "unknown"
-	var stepSpan *obs.SpanHandle
-	defer func() {
-		outcome := out.Outcome
-		if outcome == "" {
-			outcome = "error"
-		}
-		labels := map[string]string{"tool": metricTool, "touchpoint": metricTouchpoint, "outcome": outcome}
-		rec := obs.Default()
-		rec.Counter("agentos.steps.outcome", labels, 1)
-		rec.Observe("agentos.step.duration_ms", map[string]string{"tool": metricTool, "outcome": outcome}, float64(time.Since(stepStart).Microseconds())/1000.0)
-		if outcome != "succeeded" && outcome != "needs_approval" && outcome != "takeover" {
-			class := toolFailureClass(outcome, out.Decision, out.Reason, retErr)
-			rec.Counter("agentos.tool.failures", map[string]string{"touchpoint": metricTouchpoint, "tool": metricTool, "reason_class": class}, 1)
-		}
-		if stepSpan != nil {
-			stepSpan.SetAttr("outcome", outcome)
-			status := "ok"
-			if outcome != "succeeded" {
-				status = "error"
-			}
-			stepSpan.End(status)
-		}
-	}()
+	metrics := &stepRunMetrics{start: time.Now(), tool: "unknown", touchpoint: "unknown", out: &out, retErr: &retErr}
+	defer metrics.finish()
 	task, step, err := a.loadTaskStep(in.TaskID, in.StepID)
 	if err != nil {
 		return out, err
 	}
 	if step.ToolName != "" {
-		metricTool = step.ToolName
+		metrics.tool = step.ToolName
 	}
 	if step.TouchpointID != "" {
-		metricTouchpoint = step.TouchpointID
+		metrics.touchpoint = step.TouchpointID
 	}
 	stepCtx, stepSpanHandle := obs.StartSpan(obs.ContextWithTraceID(ctx, task.TraceID), "core.step.execute", "core.orchestration", map[string]string{
-		"task_id": task.TaskID, "step_id": step.StepID, "tool_name": metricTool,
+		"task_id": task.TaskID, "step_id": step.StepID, "tool_name": metrics.tool,
 	})
-	stepSpan = stepSpanHandle
+	metrics.span = stepSpanHandle
 	ctx = stepCtx
 	if step.Status == StepSucceeded {
 		return StepExecResult{
@@ -111,13 +120,16 @@ func (a *Activities) ExecuteStep(ctx context.Context, in StepExecuteInput) (out 
 		action = "write"
 	}
 	if plan.TouchpointID != "" {
-		metricTouchpoint = plan.TouchpointID
-		if stepSpan != nil {
-			stepSpan.SetAttr("touchpoint", plan.TouchpointID)
+		metrics.touchpoint = plan.TouchpointID
+		if metrics.span != nil {
+			metrics.span.SetAttr("touchpoint", plan.TouchpointID)
 		}
 	}
 	if step.ToolName != "" {
-		metricTool = step.ToolName
+		metrics.tool = step.ToolName
+	}
+	if res, blocked := a.skillCircuitBlocked(task, step, plan, in.StepID); blocked {
+		return res, nil
 	}
 	breaker := a.circuitBreaker()
 	breakerOn := breaker.Enabled()
@@ -164,6 +176,11 @@ func (a *Activities) ExecuteStep(ctx context.Context, in StepExecuteInput) (out 
 	defer permit.Release()
 	cmdID := "cmd-" + uuid.NewString()[:12]
 	nowMs := a.nowMs()
+	grant, failRes, failed := a.issueGrantOrFailure(task, step, plan, in, nowMs)
+	if failed {
+		return failRes, nil
+	}
+	waitMs := commandWaitTimeoutMs(a.Cfg.Command.TimeoutMs, grant)
 
 	_, err = a.State.UpdateTask(task.TaskID, func(t *TaskState) error {
 		if st := t.FindStep(in.StepID); st != nil {
@@ -221,12 +238,13 @@ func (a *Activities) ExecuteStep(ctx context.Context, in StepExecuteInput) (out 
 		IdempotencyKey: plan.IdempotencyKey,
 		Requester:      token,
 		Approval:       cred,
-		DeadlineMs:     nowMs + a.Cfg.Command.TimeoutMs,
+		DeadlineMs:     nowMs + waitMs,
 		TraceId:        task.TraceID,
 		ToolName:       step.ToolName,
 		SkillRef:       task.SkillRef,
+		BoundedGrant:   grant,
 	}
-	waitCtx, cancel := context.WithTimeout(ctx, time.Duration(a.Cfg.Command.TimeoutMs)*time.Millisecond)
+	waitCtx, cancel := context.WithTimeout(ctx, time.Duration(waitMs)*time.Millisecond)
 	defer cancel()
 	markAcked := func() {
 		_, _ = a.State.UpdateTask(task.TaskID, func(t *TaskState) error {
@@ -309,6 +327,9 @@ func (a *Activities) ExecuteStep(ctx context.Context, in StepExecuteInput) (out 
 		})
 		return StepExecResult{Outcome: "needs_approval", Decision: receipt.Decision, Reason: receipt.Reason, ApprovalID: approvalID}, nil
 	}
+	if failRes, failed := a.ingestReceiptEvidence(ctx, plan, task, step, receipt, pub, in.StepID); failed {
+		return failRes, nil
+	}
 	a.refreshTaskFederation(task)
 	if _, err := a.Audit.Append(audit.Record{
 		EventType:        audit.TypeReceipt,
@@ -325,6 +346,9 @@ func (a *Activities) ExecuteStep(ctx context.Context, in StepExecuteInput) (out 
 		ArgsDigest:       receipt.ArgsDigest,
 		ResultDigest:     receipt.ResultDigest,
 		ReceiptID:        receipt.ReceiptId,
+		EvidenceID:       receipt.EvidenceId,
+		EvidenceDigest:   receipt.EvidenceDigest,
+		StopReason:       receipt.StopReason,
 		ApprovalTicketID: in.ApprovalID,
 		ModelProfile:     task.ModelProfile,
 		TraceID:          task.TraceID,
@@ -363,6 +387,7 @@ func (a *Activities) ExecuteStep(ctx context.Context, in StepExecuteInput) (out 
 	_, err = a.State.UpdateTask(task.TaskID, func(t *TaskState) error {
 		if st := t.FindStep(in.StepID); st != nil {
 			st.ReceiptID = receipt.ReceiptId
+			st.EvidenceID = receipt.EvidenceId
 			st.Decision = receipt.Decision
 			st.Outcome = receipt.Outcome
 			st.Reason = receipt.Reason
@@ -389,6 +414,89 @@ func (a *Activities) ExecuteStep(ctx context.Context, in StepExecuteInput) (out 
 		ReceiptID: receipt.ReceiptId, IdempotentReplay: receipt.IdempotentReplay,
 	}
 	return out, nil
+}
+
+func commandWaitTimeoutMs(cfgMs int64, grant *pb.BoundedExecutionGrant) int64 {
+	if grant != nil && grant.TimeBudgetMs+5000 > cfgMs {
+		return grant.TimeBudgetMs + 5000
+	}
+	return cfgMs
+}
+
+func (a *Activities) skillCircuitBlocked(task *TaskState, step *StepState, plan *governance.StepPlan, stepID string) (StepExecResult, bool) {
+	if a.Evidence == nil || !a.Evidence.IsSkillCircuitOpen(plan.TouchpointID, skillIDFromRefOrchestration(task.SkillRef)) {
+		return StepExecResult{}, false
+	}
+	reason := "skill_circuit_open"
+	_, _ = a.State.UpdateTask(task.TaskID, func(t *TaskState) error {
+		if st := t.FindStep(stepID); st != nil {
+			st.Status = StepFailed
+			st.Outcome = "denied"
+			st.Reason = reason
+			st.FinishedAtMs = a.nowMs()
+		}
+		return nil
+	})
+	_, _ = a.Audit.Append(audit.Record{
+		EventType: audit.TypeLoop, DeptID: task.DeptID, RequesterID: task.Requester,
+		Principal: &audit.Principal{UserID: task.Requester, AgentID: "star-core"},
+		TaskID:    task.TaskID, RunID: task.RunID, StepID: step.StepID, TouchpointID: plan.TouchpointID,
+		PolicyIDVersion: task.PolicyVersion, Decision: "skill_circuit_open", TraceID: task.TraceID,
+		CorrelationID: TaskCorrelation(task), OriginTaskRef: TaskOriginRef(task),
+		Detail: "tool=" + step.ToolName + " skill=" + skillIDFromRefOrchestration(task.SkillRef),
+	})
+	return StepExecResult{Outcome: "denied", Reason: reason}, true
+}
+
+func (a *Activities) issueGrantOrFailure(task *TaskState, step *StepState, plan *governance.StepPlan, in StepExecuteInput, nowMs int64) (*pb.BoundedExecutionGrant, StepExecResult, bool) {
+	grant, err := a.buildBoundedGrant(task, step, plan, in.ApprovalID, nowMs)
+	if err == nil {
+		return grant, StepExecResult{}, false
+	}
+	reason := err.Error()
+	_, _ = a.State.UpdateTask(task.TaskID, func(t *TaskState) error {
+		if st := t.FindStep(in.StepID); st != nil {
+			st.Status = StepFailed
+			st.Outcome = "denied"
+			st.Reason = reason
+			st.FinishedAtMs = a.nowMs()
+		}
+		return nil
+	})
+	_, _ = a.Audit.Append(audit.Record{
+		EventType: audit.TypeCommand, DeptID: task.DeptID, RequesterID: task.Requester,
+		Principal: &audit.Principal{UserID: task.Requester, AgentID: "star-core"},
+		TaskID:    task.TaskID, RunID: task.RunID, StepID: step.StepID, TouchpointID: plan.TouchpointID,
+		PolicyIDVersion: task.PolicyVersion, Decision: "bounded_grant_denied", TraceID: task.TraceID,
+		CorrelationID: TaskCorrelation(task), OriginTaskRef: TaskOriginRef(task),
+		Detail: "tool=" + step.ToolName + " error=" + reason,
+	})
+	return nil, StepExecResult{Outcome: "denied", Reason: reason}, true
+}
+
+func (a *Activities) ingestReceiptEvidence(ctx context.Context, plan *governance.StepPlan, task *TaskState, step *StepState, receipt *pb.Receipt, pub ed25519.PublicKey, stepID string) (StepExecResult, bool) {
+	if receipt.EvidenceId == "" && receipt.EvidenceJson == "" {
+		return StepExecResult{}, false
+	}
+	if a.Evidence == nil {
+		return StepExecResult{Outcome: "failed", Decision: receipt.Decision, Reason: "evidence_store_unavailable", ReceiptID: receipt.ReceiptId}, true
+	}
+	if _, err := a.Evidence.Ingest(ctx, pub, plan.TouchpointID, task.TaskID, task.RunID, step.StepID, receipt); err != nil {
+		reason := err.Error()
+		_, _ = a.State.UpdateTask(task.TaskID, func(t *TaskState) error {
+			if st := t.FindStep(stepID); st != nil {
+				st.Status = StepFailed
+				st.Outcome = "failed"
+				st.Reason = reason
+				st.ReceiptID = receipt.ReceiptId
+				st.EvidenceID = receipt.EvidenceId
+				st.FinishedAtMs = a.nowMs()
+			}
+			return nil
+		})
+		return StepExecResult{Outcome: "failed", Decision: receipt.Decision, Reason: reason, ReceiptID: receipt.ReceiptId}, true
+	}
+	return StepExecResult{}, false
 }
 
 func toolFailureClass(outcome, decision, reason string, err error) string {

@@ -708,6 +708,8 @@ func (a *Activities) PrepareStep(ctx context.Context, in StepPrepareInput) (Step
 				ToolName: req.ToolName, ArgsDigest: req.ArgsDigest, IdempotencyKey: req.IdempotencyKey,
 				SideEffect: req.SideEffect, RequiredApprovals: req.RequiredApprovals, Risk: req.Risk,
 				Summary: req.Summary, Rollback: req.Rollback,
+				ExecutionMode: req.ExecutionMode, BoundedSummary: req.BoundedSummary,
+				SamplingRate: req.SamplingRate, S3Excluded: req.S3Excluded,
 			},
 			ArgsDigest: plan.ArgsDigest, IdempotencyKey: plan.IdempotencyKey, TouchpointID: plan.TouchpointID,
 		}
@@ -763,12 +765,16 @@ type StepPrepareResult struct {
 }
 
 type ApprovalRequirementOutput struct {
-	ToolName          string `json:"tool_name"`
-	ArgsDigest        string `json:"args_digest"`
-	IdempotencyKey    string `json:"idempotency_key"`
-	SideEffect        string `json:"side_effect"`
-	RequiredApprovals int    `json:"required_approvals"`
-	Risk              string `json:"risk"`
-	Summary           string `json:"summary"`
-	Rollback          string `json:"rollback"`
+	ToolName          string  `json:"tool_name"`
+	ArgsDigest        string  `json:"args_digest"`
+	IdempotencyKey    string  `json:"idempotency_key"`
+	SideEffect        string  `json:"side_effect"`
+	RequiredApprovals int     `json:"required_approvals"`
+	Risk              string  `json:"risk"`
+	Summary           string  `json:"summary"`
+	Rollback          string  `json:"rollback"`
+	ExecutionMode     string  `json:"execution_mode,omitempty"`
+	BoundedSummary    string  `json:"bounded_summary,omitempty"`
+	SamplingRate      float64 `json:"sampling_rate,omitempty"`
+	S3Excluded        bool    `json:"s3_excluded,omitempty"`
 }

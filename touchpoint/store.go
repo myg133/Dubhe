@@ -21,9 +21,10 @@ const (
 	tbEventLogIdx = "event_log_idx"
 	tbIdem        = "idem"
 	tbReceipts    = "receipts"
+	tbGrants      = "bounded_grants"
 )
 
-var touchpointBuckets = []string{tbMeta, tbKv, tbCursors, tbUnacked, tbEventLog, tbEventLogIdx, tbIdem, tbReceipts}
+var touchpointBuckets = []string{tbMeta, tbKv, tbCursors, tbUnacked, tbEventLog, tbEventLogIdx, tbIdem, tbReceipts, tbGrants}
 
 type Store struct {
 	db *bbolt.DB
