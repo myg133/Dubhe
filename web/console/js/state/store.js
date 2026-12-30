@@ -158,7 +158,11 @@ export function subscribe(fn) {
 
 export function useStore() {
   const [, force] = useReducer((x) => x + 1, 0);
-  useEffect(() => subscribe(() => force()), []);
+  useEffect(() => {
+    const off = subscribe(() => force());
+    force();
+    return off;
+  }, []);
   return state;
 }
 

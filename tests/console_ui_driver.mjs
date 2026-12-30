@@ -1050,10 +1050,10 @@ async function run() {
   await evaluate("(() => { if (window.__origFetchBefore401) window.fetch = window.__origFetchBefore401; return true; })()");
   log("401 session cleanup ok");
 
-  await evaluate("sessionStorage.setItem('dubhe.console.session', JSON.stringify({ base: location.origin, token: 'invalid-token-for-restore' }))");
+  await evaluate("(() => { sessionStorage.setItem('dubhe.console.session', JSON.stringify({ base: location.origin, token: 'invalid-token-for-restore' })); window.__restoreReloadMarker = 1; return true; })()");
   await send("Page.reload");
-  await waitFor("document.readyState === 'complete'", 15000, "reload with invalid stored session");
-  await waitFor("!document.getElementById('login-view').hidden && document.getElementById('login-error').innerText.includes('会话已失效')", 15000, "invalid stored session rejected on restore");
+  await waitFor("document.readyState === 'complete' && !window.__restoreReloadMarker", 20000, "reload with invalid stored session");
+  await waitFor("document.getElementById('session-restore').hidden && !document.getElementById('login-view').hidden && document.getElementById('login-error').innerText.includes('会话已失效')", 15000, "invalid stored session rejected on restore");
   assert.equal(await evaluate("sessionStorage.getItem('dubhe.console.session')"), null, "invalid stored session must be cleared");
   log("invalid stored session restore cleanup ok");
 
