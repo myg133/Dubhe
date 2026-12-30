@@ -155,6 +155,7 @@ func (a *Activities) CompensateTask(ctx context.Context, in CompensateTaskInput)
 				Principal: &audit.Principal{UserID: actor, AgentID: "compensation"},
 				TaskID:    task.TaskID, RunID: task.RunID, StepID: st.StepID, TouchpointID: st.TouchpointID,
 				Decision: "compensation_denied", TraceID: task.TraceID, Detail: compToolName + ": " + planErr.Error(),
+				CorrelationID: TaskCorrelation(task), OriginTaskRef: TaskOriginRef(task),
 			})
 			continue
 		}
@@ -217,6 +218,7 @@ func (a *Activities) CompensateTask(ctx context.Context, in CompensateTaskInput)
 					TaskID:    task.TaskID, RunID: task.RunID, StepID: st.StepID, TouchpointID: st.TouchpointID,
 					Decision: "compensation_awaiting_approval", IdempotencyKey: compPlan.IdempotencyKey,
 					ApprovalTicketID: approvalRec.ApprovalID, TraceID: task.TraceID,
+					CorrelationID: TaskCorrelation(task), OriginTaskRef: TaskOriginRef(task),
 					Detail: "tool=" + compToolName,
 				})
 				out.Skipped++
@@ -271,6 +273,7 @@ func (a *Activities) CompensateTask(ctx context.Context, in CompensateTaskInput)
 			TouchpointID: st.TouchpointID, PolicyIDVersion: a.Cfg.Compensation.PolicyVersion,
 			Decision: "compensation_dispatched", IdempotencyKey: compPlan.IdempotencyKey,
 			ArgsDigest: compPlan.ArgsDigest, TraceID: task.TraceID,
+			CorrelationID: TaskCorrelation(task), OriginTaskRef: TaskOriginRef(task),
 			Detail: fmt.Sprintf("compensation_step=%s tool=%s command=%s", compStepID, compToolName, cmdID),
 		})
 		waitCtx, cancel := context.WithTimeout(ctx, time.Duration(a.Cfg.Command.TimeoutMs)*time.Millisecond)
@@ -325,6 +328,7 @@ func (a *Activities) CompensateTask(ctx context.Context, in CompensateTaskInput)
 			PolicyIDVersion: receipt.PolicyVersion, Decision: receipt.Decision,
 			IdempotencyKey: compPlan.IdempotencyKey, ArgsDigest: receipt.ArgsDigest,
 			ResultDigest: receipt.ResultDigest, ReceiptID: receipt.ReceiptId, TraceID: task.TraceID,
+			CorrelationID: TaskCorrelation(task), OriginTaskRef: TaskOriginRef(task),
 			Detail: fmt.Sprintf("compensation=true outcome=%s reason=%s", receipt.Outcome, receipt.Reason),
 		})
 		if receipt.Outcome == "succeeded" {
@@ -335,6 +339,7 @@ func (a *Activities) CompensateTask(ctx context.Context, in CompensateTaskInput)
 				PolicyIDVersion: task.PolicyVersion, Decision: "compensation_matched",
 				IdempotencyKey: compPlan.IdempotencyKey, ArgsDigest: compPlan.ArgsDigest,
 				ResultDigest: receipt.ResultDigest, ReceiptID: receipt.ReceiptId, TraceID: task.TraceID,
+				CorrelationID: TaskCorrelation(task), OriginTaskRef: TaskOriginRef(task),
 				Detail: "reverse tool receipt signed and binding verified",
 			})
 		}
@@ -428,6 +433,7 @@ func (a *Activities) reconcileCompensation(ctx context.Context, task *TaskState,
 			PolicyIDVersion: task.PolicyVersion, Decision: "compensation_" + rec.Status,
 			IdempotencyKey: plan.IdempotencyKey, ArgsDigest: plan.ArgsDigest,
 			ReceiptID: rec.ReceiptID, TraceID: task.TraceID, Detail: rec.Reason,
+			CorrelationID: TaskCorrelation(task), OriginTaskRef: TaskOriginRef(task),
 		})
 		return rec
 	}

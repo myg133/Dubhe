@@ -76,6 +76,7 @@ func (a *Activities) ReconcileStartupStep(ctx context.Context, u UnclosedStep) (
 		EventType: audit.TypeReconcile, DeptID: task.DeptID, RequesterID: task.Requester, Principal: &audit.Principal{UserID: task.Requester, AgentID: "star-core"},
 		TaskID: task.TaskID, RunID: task.RunID, StepID: u.StepID, TouchpointID: step.TouchpointID,
 		Decision: "startup_reconcile", IdempotencyKey: step.IdempotencyKey, TraceID: task.TraceID,
+		CorrelationID: TaskCorrelation(task), OriginTaskRef: TaskOriginRef(task),
 		Detail: "result=" + status,
 	})
 	return status, nil

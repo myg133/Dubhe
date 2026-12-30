@@ -13,6 +13,7 @@ import (
 	"agentos/core/audit"
 	"agentos/core/config"
 	"agentos/core/store"
+	"agentos/shared/federation"
 	"agentos/shared/obs"
 	"agentos/shared/sign"
 	pb "agentos/var/gen/proto/touchpoint/v1"
@@ -43,30 +44,32 @@ type ApproverIdentity struct {
 }
 
 type ApprovalRecord struct {
-	ApprovalID        string           `json:"approval_id"`
-	TaskID            string           `json:"task_id"`
-	RunID             string           `json:"run_id"`
-	StepID            string           `json:"step_id"`
-	ToolName          string           `json:"tool_name"`
-	TouchpointID      string           `json:"touchpoint_id"`
-	ArgsDigest        string           `json:"args_digest"`
-	IdempotencyKey    string           `json:"idempotency_key"`
-	RequestSummary    string           `json:"request_summary"`
-	Risk              string           `json:"risk"`
-	SideEffect        string           `json:"side_effect"`
-	Rollback          string           `json:"rollback"`
-	Requester         string           `json:"requester"`
-	DeptID            string           `json:"dept_id"`
-	Status            string           `json:"status"`
-	RequiredApprovals int              `json:"required_approvals"`
-	Approvers         []string         `json:"approvers"`
-	Actions           []ApprovalAction `json:"actions"`
-	CreatedAtMs       int64            `json:"created_at_ms"`
-	ExpiresAtMs       int64            `json:"expires_at_ms"`
-	DecidedAtMs       int64            `json:"decided_at_ms,omitempty"`
-	PolicyVersion     string           `json:"policy_version"`
-	TraceID           string           `json:"trace_id,omitempty"`
-	Credential        json.RawMessage  `json:"credential,omitempty"`
+	ApprovalID        string                    `json:"approval_id"`
+	TaskID            string                    `json:"task_id"`
+	RunID             string                    `json:"run_id"`
+	StepID            string                    `json:"step_id"`
+	ToolName          string                    `json:"tool_name"`
+	TouchpointID      string                    `json:"touchpoint_id"`
+	ArgsDigest        string                    `json:"args_digest"`
+	IdempotencyKey    string                    `json:"idempotency_key"`
+	RequestSummary    string                    `json:"request_summary"`
+	Risk              string                    `json:"risk"`
+	SideEffect        string                    `json:"side_effect"`
+	Rollback          string                    `json:"rollback"`
+	Requester         string                    `json:"requester"`
+	DeptID            string                    `json:"dept_id"`
+	Status            string                    `json:"status"`
+	RequiredApprovals int                       `json:"required_approvals"`
+	Approvers         []string                  `json:"approvers"`
+	Actions           []ApprovalAction          `json:"actions"`
+	CreatedAtMs       int64                     `json:"created_at_ms"`
+	ExpiresAtMs       int64                     `json:"expires_at_ms"`
+	DecidedAtMs       int64                     `json:"decided_at_ms,omitempty"`
+	PolicyVersion     string                    `json:"policy_version"`
+	TraceID           string                    `json:"trace_id,omitempty"`
+	CorrelationID     string                    `json:"correlation_id,omitempty"`
+	OriginTaskRef     *federation.OriginTaskRef `json:"origin_task_ref,omitempty"`
+	Credential        json.RawMessage           `json:"credential,omitempty"`
 }
 
 func (r *ApprovalRecord) CredentialPB() (*pb.ApprovalCredential, error) {
@@ -112,6 +115,8 @@ func (g *Governance) CreateApproval(taskID, runID, stepID, touchpointID, request
 		ExpiresAtMs:       now + g.cfg.ApprovalSLA(),
 		PolicyVersion:     policyVersion,
 		TraceID:           traceID,
+		CorrelationID:     req.CorrelationID,
+		OriginTaskRef:     req.OriginTaskRef,
 	}
 	auditRec := audit.Record{
 		EventType:        audit.TypeApproval,
@@ -128,6 +133,8 @@ func (g *Governance) CreateApproval(taskID, runID, stepID, touchpointID, request
 		IdempotencyKey:   req.IdempotencyKey,
 		ApprovalTicketID: rec.ApprovalID,
 		TraceID:          traceID,
+		CorrelationID:    req.CorrelationID,
+		OriginTaskRef:    req.OriginTaskRef,
 		Detail:           fmt.Sprintf("tool=%s required_approvals=%d risk=%s", req.ToolName, req.RequiredApprovals, req.Risk),
 	}
 	err := g.st.Update(func(tx *store.Tx) error {
@@ -329,6 +336,7 @@ func (g *Governance) DecideApprovalAs(approvalID, decision string, ident Approve
 			RunID: existing.RunID, StepID: existing.StepID, TouchpointID: existing.TouchpointID,
 			PolicyIDVersion: existing.PolicyVersion, Decision: "denied_quarantined", ArgsDigest: existing.ArgsDigest,
 			IdempotencyKey: existing.IdempotencyKey, ApprovalTicketID: existing.ApprovalID, TraceID: existing.TraceID,
+			CorrelationID: existing.CorrelationID, OriginTaskRef: existing.OriginTaskRef,
 			Detail: "touchpoint=" + existing.TouchpointID + " quarantined; approval blocked",
 		})
 		obs.Default().Counter("agentos.governance.denied", map[string]string{"reason": "approval_quarantined"}, 1)
@@ -404,6 +412,8 @@ func (g *Governance) DecideApprovalAs(approvalID, decision string, ident Approve
 				IdempotencyKey:   cur.IdempotencyKey,
 				ApprovalTicketID: cur.ApprovalID,
 				TraceID:          cur.TraceID,
+				CorrelationID:    cur.CorrelationID,
+				OriginTaskRef:    cur.OriginTaskRef,
 				Detail:           "approver=" + approver + " comment=" + comment,
 			}
 			if _, err := g.audit.AppendTx(tx, rec); err != nil {
@@ -445,6 +455,8 @@ func (g *Governance) DecideApprovalAs(approvalID, decision string, ident Approve
 				IdempotencyKey:   cur.IdempotencyKey,
 				ApprovalTicketID: cur.ApprovalID,
 				TraceID:          cur.TraceID,
+				CorrelationID:    cur.CorrelationID,
+				OriginTaskRef:    cur.OriginTaskRef,
 				Detail:           fmt.Sprintf("approver=%s approvals=%d/%d", approver, len(cur.Approvers), cur.RequiredApprovals),
 			}
 			if _, err := g.audit.AppendTx(tx, rec); err != nil {
@@ -499,6 +511,8 @@ func (g *Governance) DecideApprovalAs(approvalID, decision string, ident Approve
 			IdempotencyKey:   cur.IdempotencyKey,
 			ApprovalTicketID: cur.ApprovalID,
 			TraceID:          cur.TraceID,
+			CorrelationID:    cur.CorrelationID,
+			OriginTaskRef:    cur.OriginTaskRef,
 			Detail:           "approvers=" + strings.Join(cur.Approvers, ",") + " comment=" + comment,
 		}
 		if _, err := g.audit.AppendTx(tx, finalAudit); err != nil {
@@ -679,6 +693,24 @@ func (g *Governance) CreateApprovalFromPEPForTrigger(tpID string, req *pb.Approv
 	return out, nil
 }
 
+func (g *Governance) AttachApprovalFederation(approvalID, correlationID string, originRef *federation.OriginTaskRef) error {
+	if g == nil || approvalID == "" || (correlationID == "" && originRef == nil) {
+		return nil
+	}
+	g.approvalMu.Lock()
+	defer g.approvalMu.Unlock()
+	return g.st.Update(func(tx *store.Tx) error {
+		var rec ApprovalRecord
+		found, err := store.GetJSON(tx.Bucket([]byte(store.BApprovals)), approvalBucketKey(approvalID), &rec)
+		if err != nil || !found {
+			return err
+		}
+		rec.CorrelationID = correlationID
+		rec.OriginTaskRef = originRef
+		return store.PutJSON(tx.Bucket([]byte(store.BApprovals)), approvalBucketKey(rec.ApprovalID), &rec)
+	})
+}
+
 func (g *Governance) CancelOpenApprovalsForTask(taskID, reason string) (int, error) {
 	g.approvalMu.Lock()
 	defer g.approvalMu.Unlock()
@@ -717,6 +749,8 @@ func (g *Governance) CancelOpenApprovalsForTask(taskID, reason string) (int, err
 				IdempotencyKey:   rec.IdempotencyKey,
 				ApprovalTicketID: rec.ApprovalID,
 				TraceID:          rec.TraceID,
+				CorrelationID:    rec.CorrelationID,
+				OriginTaskRef:    rec.OriginTaskRef,
 				Detail:           reason,
 			}); err != nil {
 				return err

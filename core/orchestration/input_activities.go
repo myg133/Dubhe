@@ -21,6 +21,7 @@ func (a *Activities) SetWaitingInput(ctx context.Context, in WaitingInputActivit
 	_, _ = a.Audit.Append(audit.Record{
 		EventType: audit.TypeIntent, DeptID: task.DeptID, RequesterID: task.Requester, Principal: &audit.Principal{UserID: task.Requester, AgentID: "star-core"},
 		TaskID: task.TaskID, RunID: task.RunID, TraceID: task.TraceID,
+		CorrelationID: TaskCorrelation(task), OriginTaskRef: TaskOriginRef(task),
 		Decision: "waiting_input", Detail: "prompt=" + in.Prompt,
 	})
 	return nil
@@ -38,6 +39,7 @@ func (a *Activities) RecordUserInput(ctx context.Context, in UserInputActivityIn
 	_, _ = a.Audit.Append(audit.Record{
 		EventType: audit.TypeIntent, DeptID: task.DeptID, RequesterID: task.Requester, Principal: &audit.Principal{UserID: task.Requester, AgentID: "star-core"},
 		TaskID: task.TaskID, RunID: task.RunID, TraceID: task.TraceID,
+		CorrelationID: TaskCorrelation(task), OriginTaskRef: TaskOriginRef(task),
 		Decision: "user_input", Detail: "actor=" + in.Actor + " input=" + in.Text,
 	})
 	return nil

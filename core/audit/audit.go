@@ -5,10 +5,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
 	"agentos/core/store"
+	"agentos/shared/federation"
 	"agentos/shared/obs"
 )
 
@@ -79,35 +81,37 @@ func (p Principal) MarshalJSON() ([]byte, error) {
 }
 
 type Record struct {
-	AuditID          string     `json:"audit_id"`
-	Seq              uint64     `json:"seq"`
-	TimestampMs      int64      `json:"timestamp_ms"`
-	DeptID           string     `json:"dept_id,omitempty"`
-	RequesterID      string     `json:"requester_id,omitempty"`
-	Principal        *Principal `json:"principal,omitempty"`
-	TokenID          string     `json:"jti,omitempty"`
-	ActChain         []string   `json:"act_chain,omitempty"`
-	TaskID           string     `json:"task_id,omitempty"`
-	RunID            string     `json:"run_id,omitempty"`
-	StepID           string     `json:"step_id,omitempty"`
-	EventType        string     `json:"event_type"`
-	AssetRefs        []string   `json:"asset_refs,omitempty"`
-	TouchpointID     string     `json:"touchpoint_id,omitempty"`
-	PolicyIDVersion  string     `json:"policy_id_version,omitempty"`
-	Decision         string     `json:"decision,omitempty"`
-	IdempotencyKey   string     `json:"idempotency_key,omitempty"`
-	ArgsDigest       string     `json:"args_digest,omitempty"`
-	ResultDigest     string     `json:"result_digest,omitempty"`
-	ReceiptID        string     `json:"receipt_id,omitempty"`
-	ApprovalTicketID string     `json:"approval_ticket_id,omitempty"`
-	ModelProfile     string     `json:"model_profile,omitempty"`
-	TraceID          string     `json:"trace_id,omitempty"`
-	Detail           string     `json:"detail,omitempty"`
-	TokenUsage       int64      `json:"token_usage,omitempty"`
-	CostUsd          float64    `json:"cost_usd,omitempty"`
-	PrevHash         string     `json:"prev_hash"`
-	RecordHash       string     `json:"record_hash"`
-	Archived         bool       `json:"archived,omitempty"`
+	AuditID          string                    `json:"audit_id"`
+	Seq              uint64                    `json:"seq"`
+	TimestampMs      int64                     `json:"timestamp_ms"`
+	DeptID           string                    `json:"dept_id,omitempty"`
+	RequesterID      string                    `json:"requester_id,omitempty"`
+	Principal        *Principal                `json:"principal,omitempty"`
+	TokenID          string                    `json:"jti,omitempty"`
+	ActChain         []string                  `json:"act_chain,omitempty"`
+	TaskID           string                    `json:"task_id,omitempty"`
+	RunID            string                    `json:"run_id,omitempty"`
+	StepID           string                    `json:"step_id,omitempty"`
+	EventType        string                    `json:"event_type"`
+	AssetRefs        []string                  `json:"asset_refs,omitempty"`
+	TouchpointID     string                    `json:"touchpoint_id,omitempty"`
+	PolicyIDVersion  string                    `json:"policy_id_version,omitempty"`
+	Decision         string                    `json:"decision,omitempty"`
+	IdempotencyKey   string                    `json:"idempotency_key,omitempty"`
+	ArgsDigest       string                    `json:"args_digest,omitempty"`
+	ResultDigest     string                    `json:"result_digest,omitempty"`
+	ReceiptID        string                    `json:"receipt_id,omitempty"`
+	ApprovalTicketID string                    `json:"approval_ticket_id,omitempty"`
+	ModelProfile     string                    `json:"model_profile,omitempty"`
+	TraceID          string                    `json:"trace_id,omitempty"`
+	CorrelationID    string                    `json:"correlation_id,omitempty"`
+	OriginTaskRef    *federation.OriginTaskRef `json:"origin_task_ref,omitempty"`
+	Detail           string                    `json:"detail,omitempty"`
+	TokenUsage       int64                     `json:"token_usage,omitempty"`
+	CostUsd          float64                   `json:"cost_usd,omitempty"`
+	PrevHash         string                    `json:"prev_hash"`
+	RecordHash       string                    `json:"record_hash"`
+	Archived         bool                      `json:"archived,omitempty"`
 }
 
 const genesisHash = "genesis"
@@ -462,6 +466,30 @@ func (l *Logger) List(limit int) ([]Record, error) {
 		all = all[len(all)-limit:]
 	}
 	return all, nil
+}
+
+func (l *Logger) ListByCorrelation(correlationID string, limit int) ([]Record, error) {
+	correlationID = strings.TrimSpace(correlationID)
+	all, err := l.List(0)
+	if err != nil {
+		return nil, err
+	}
+	if correlationID == "" {
+		if limit > 0 && len(all) > limit {
+			all = all[len(all)-limit:]
+		}
+		return all, nil
+	}
+	out := []Record{}
+	for _, r := range all {
+		if r.CorrelationID == correlationID {
+			out = append(out, r)
+		}
+	}
+	if limit > 0 && len(out) > limit {
+		out = out[len(out)-limit:]
+	}
+	return out, nil
 }
 
 func (l *Logger) CountArchiveBefore(cutoffMs int64) (int, uint64, error) {

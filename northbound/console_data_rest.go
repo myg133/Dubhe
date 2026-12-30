@@ -56,7 +56,7 @@ func (s *Server) handleAuditREST(w http.ResponseWriter, r *http.Request) {
 			limit = n
 		}
 	}
-	res, herr := s.backend.QueryAudit(r.Context(), ident, limit)
+	res, herr := s.backend.QueryAudit(r.Context(), ident, limit, strings.TrimSpace(r.URL.Query().Get("correlation_id")))
 	if herr != nil {
 		s.writeHubError(w, herr)
 		return

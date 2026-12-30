@@ -9,6 +9,7 @@ import (
 	"agentos/core/config"
 	"agentos/core/registry"
 	"agentos/core/store"
+	"agentos/shared/federation"
 	"agentos/shared/sign"
 	pb "agentos/var/gen/proto/touchpoint/v1"
 )
@@ -208,4 +209,6 @@ type ApprovalRequirement struct {
 	Risk              string
 	Summary           string
 	Rollback          string
+	CorrelationID     string                    `json:"-"`
+	OriginTaskRef     *federation.OriginTaskRef `json:"-"`
 }

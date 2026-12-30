@@ -152,6 +152,8 @@ func (a *Activities) ExecuteStep(ctx context.Context, in StepExecuteInput) (out 
 			ArgsDigest:      plan.ArgsDigest,
 			ModelProfile:    task.ModelProfile,
 			TraceID:         task.TraceID,
+			CorrelationID:   TaskCorrelation(task),
+			OriginTaskRef:   TaskOriginRef(task),
 			TokenUsage:      task.TokenUsage,
 			CostUsd:         task.CostUsd,
 			Detail:          "tool=" + step.ToolName + " touchpoint=" + plan.TouchpointID,
@@ -198,6 +200,8 @@ func (a *Activities) ExecuteStep(ctx context.Context, in StepExecuteInput) (out 
 		ApprovalTicketID: in.ApprovalID,
 		ModelProfile:     task.ModelProfile,
 		TraceID:          task.TraceID,
+		CorrelationID:    TaskCorrelation(task),
+		OriginTaskRef:    TaskOriginRef(task),
 		TokenUsage:       task.TokenUsage,
 		CostUsd:          task.CostUsd,
 		Detail:           fmt.Sprintf("tool=%s action=%s command=%s attempt=%d", step.ToolName, action, cmdID, step.Attempts+1),
@@ -305,6 +309,7 @@ func (a *Activities) ExecuteStep(ctx context.Context, in StepExecuteInput) (out 
 		})
 		return StepExecResult{Outcome: "needs_approval", Decision: receipt.Decision, Reason: receipt.Reason, ApprovalID: approvalID}, nil
 	}
+	a.refreshTaskFederation(task)
 	if _, err := a.Audit.Append(audit.Record{
 		EventType:        audit.TypeReceipt,
 		DeptID:           task.DeptID,
@@ -323,6 +328,8 @@ func (a *Activities) ExecuteStep(ctx context.Context, in StepExecuteInput) (out 
 		ApprovalTicketID: in.ApprovalID,
 		ModelProfile:     task.ModelProfile,
 		TraceID:          task.TraceID,
+		CorrelationID:    TaskCorrelation(task),
+		OriginTaskRef:    TaskOriginRef(task),
 		Detail:           fmt.Sprintf("outcome=%s side_effect=%v idempotent_replay=%v reason=%s", receipt.Outcome, receipt.SideEffect, receipt.IdempotentReplay, receipt.Reason),
 	}); err != nil {
 		return out, fmt.Errorf("audit_write_failed: %w", err)
@@ -347,6 +354,8 @@ func (a *Activities) ExecuteStep(ctx context.Context, in StepExecuteInput) (out 
 			ApprovalTicketID: in.ApprovalID,
 			ModelProfile:     task.ModelProfile,
 			TraceID:          task.TraceID,
+			CorrelationID:    TaskCorrelation(task),
+			OriginTaskRef:    TaskOriginRef(task),
 			Detail:           "receipt signature, args_digest, idempotency_key and task/run/step binding verified",
 		})
 	}

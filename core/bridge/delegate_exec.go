@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"agentos/core/store"
+	"agentos/shared/federation"
 	"agentos/shared/sign"
 	pb "agentos/var/gen/proto/touchpoint/v1"
 )
@@ -184,7 +185,7 @@ func (b *Bridge) failDelegateReceipt(cmd *pb.Command, argsDigest, decision, reas
 	return r
 }
 
-func (b *Bridge) executeDelegate(cmd *pb.Command, args map[string]any, argsDigest string, base *pb.Receipt) *pb.Receipt {
+func delegateArgs(args map[string]any) (string, string, string, string, map[string]any, bool) {
 	peerID, _ := args["peer_id"].(string)
 	targetSkill, _ := args["target_skill"].(string)
 	intent, _ := args["intent"].(string)
@@ -194,7 +195,7 @@ func (b *Bridge) executeDelegate(cmd *pb.Command, args map[string]any, argsDiges
 	intent = strings.TrimSpace(intent)
 	targetVersion = strings.TrimSpace(targetVersion)
 	if peerID == "" || targetSkill == "" || intent == "" || len(intent) > 16384 {
-		return b.failDelegateReceipt(cmd, argsDigest, "denied", "invalid_params", false)
+		return "", "", "", "", nil, false
 	}
 	var ctxMap map[string]any
 	if v, ok := args["context"]; ok && v != nil {
@@ -202,20 +203,28 @@ func (b *Bridge) executeDelegate(cmd *pb.Command, args map[string]any, argsDiges
 			ctxMap = m
 		}
 	}
+	return peerID, targetSkill, intent, targetVersion, ctxMap, true
+}
+
+func (b *Bridge) preflightDelegatePeer(peerID string) (*peerRuntime, string) {
 	pr := b.findPeerByID(peerID)
 	if pr == nil || !pr.config().IsEnabled() {
-		return b.failDelegateReceipt(cmd, argsDigest, "denied", "unknown_peer", false)
+		return nil, "unknown_peer"
 	}
 	if b.PeerQuarantined(peerID) {
-		b.auditPeer("bridge_delegation_rejected", peerID, "reason=peer_quarantined idempotency_key="+cmd.IdempotencyKey)
-		return b.failDelegateReceipt(cmd, argsDigest, "denied", "peer_quarantined", false)
+		b.auditPeer("bridge_delegation_rejected", peerID, "reason=peer_quarantined")
+		return nil, "peer_quarantined"
 	}
 	pr.mu.Lock()
 	state := pr.state
 	pr.mu.Unlock()
 	if state != PeerStateConnected {
-		return b.failDelegateReceipt(cmd, argsDigest, "denied", "peer_unavailable", false)
+		return nil, "peer_unavailable"
 	}
+	return pr, ""
+}
+
+func (b *Bridge) loadOrCreateOutRecord(cmd *pb.Command, argsDigest, peerID, targetSkill, targetVersion, intent string, ctxMap map[string]any) (*delegOutRecord, *pb.Receipt) {
 	nowMs := b.nowMs()
 	outRec, found := b.getOutRecord(cmd.IdempotencyKey)
 	if !found {
@@ -227,112 +236,164 @@ func (b *Bridge) executeDelegate(cmd *pb.Command, args map[string]any, argsDiges
 			TaskID: cmd.TaskId, RunID: cmd.RunId, StepID: cmd.StepId, State: DelegStatePending, CreatedAtMs: nowMs,
 		}
 		if err := b.saveOutRecord(outRec); err != nil {
-			return b.failDelegateReceipt(cmd, argsDigest, "denied", "delegation_persist_failed", false)
+			return nil, b.failDelegateReceipt(cmd, argsDigest, "denied", "delegation_persist_failed", false)
 		}
 	} else if outRec.ArgsDigest != argsDigest {
-		return b.failDelegateReceipt(cmd, argsDigest, "denied", "idempotency_key_conflict", false)
+		return nil, b.failDelegateReceipt(cmd, argsDigest, "denied", "idempotency_key_conflict", false)
 	}
 	if outRec.RemoteTaskID == "" {
-		pr.mu.Lock()
-		pr.stats.DelegationsOut++
-		pr.mu.Unlock()
+		if pr := b.findPeerByID(peerID); pr != nil {
+			pr.mu.Lock()
+			pr.stats.DelegationsOut++
+			pr.mu.Unlock()
+		}
 	}
-	req := DelegationRequest{
-		DelegationID: outRec.DelegationID, OriginCoreID: b.cfg.CoreID, OriginBridgeID: b.bc.BridgeID,
-		TargetSkill: outRec.TargetSkill, TargetVersion: outRec.TargetVersion, Intent: outRec.Intent,
-		Context: outRec.Context, RequesterSubject: outRec.Requester, RequesterDept: outRec.DeptID,
-		MaxSensitivity: outRec.MaxSensitivity, TraceID: outRec.TraceID,
+	return outRec, nil
+}
+
+func (b *Bridge) executeDelegate(cmd *pb.Command, args map[string]any, argsDigest string, base *pb.Receipt) *pb.Receipt {
+	peerID, targetSkill, intent, targetVersion, ctxMap, ok := delegateArgs(args)
+	if !ok {
+		return b.failDelegateReceipt(cmd, argsDigest, "denied", "invalid_params", false)
 	}
+	pr, denyReason := b.preflightDelegatePeer(peerID)
+	if denyReason != "" {
+		return b.failDelegateReceipt(cmd, argsDigest, "denied", denyReason, false)
+	}
+	outRec, early := b.loadOrCreateOutRecord(cmd, argsDigest, peerID, targetSkill, targetVersion, intent, ctxMap)
+	if early != nil {
+		return early
+	}
+	req, buildReason := b.prepareDelegateRequest(cmd, args, outRec)
+	if buildReason != "" {
+		outRec.State = DelegStateFailed
+		outRec.Reason = buildReason
+		outRec.FinishedAtMs = b.nowMs()
+		_ = b.saveOutRecord(outRec)
+		b.auditPeerCorrelation("bridge_delegation_failed", peerID, outRec.CorrelationID, "delegation_id="+outRec.DelegationID+" reason="+buildReason)
+		return b.failDelegateReceipt(cmd, argsDigest, "denied", buildReason, false)
+	}
+	if req.Schema == federation.SchemaDelegationV2 {
+		if len(outRec.EnvelopeJSON) == 0 {
+			if perr := b.persistV2Envelope(cmd, req, outRec); perr != nil {
+				return b.failDelegateReceipt(cmd, argsDigest, "denied", "delegation_persist_failed", false)
+			}
+		} else {
+			b.recordOutboundTaskFederation(cmd, req)
+		}
+	}
+	return b.runDelegateLoop(cmd, argsDigest, pr, outRec, req)
+}
+
+func (b *Bridge) runDelegateLoop(cmd *pb.Command, argsDigest string, pr *peerRuntime, outRec *delegOutRecord, req *DelegationRequest) *pb.Receipt {
 	deadline := outRec.CreatedAtMs + b.bc.DelegationTimeoutMs
 	poll := time.Duration(b.bc.PollIntervalMs) * time.Millisecond
 	for {
-		if b.PeerQuarantined(peerID) {
+		if b.PeerQuarantined(outRec.PeerID) {
 			outRec.State = DelegStateFailed
 			outRec.Reason = "peer_quarantined"
 			outRec.FinishedAtMs = b.nowMs()
 			_ = b.saveOutRecord(outRec)
-			b.auditPeer("bridge_delegation_failed", peerID, "delegation_id="+outRec.DelegationID+" reason=peer_quarantined")
+			b.auditPeerCorrelation("bridge_delegation_failed", outRec.PeerID, outRec.CorrelationID, "delegation_id="+outRec.DelegationID+" reason=peer_quarantined")
 			return b.failDelegateReceipt(cmd, argsDigest, "denied", "peer_quarantined", outRec.RemoteTaskID != "")
 		}
-		ctx, cancel := context.WithTimeout(b.ctx, time.Duration(b.bc.RequestTimeoutMs)*time.Millisecond)
-		var remoteErr error
 		if outRec.RemoteTaskID == "" {
-			var resp DelegationResponse
-			remoteErr = b.doPeerJSON(ctx, pr, http.MethodPost, "/hub/v1/bridge/delegations", req, &resp)
-			if remoteErr == nil {
-				outRec.RemoteTaskID = resp.TaskID
-				outRec.State = DelegStateAccepted
-				_ = b.saveOutRecord(outRec)
-				b.auditPeer("bridge_delegation_sent", peerID, "delegation_id="+outRec.DelegationID+" remote_task_id="+resp.TaskID+" skill="+outRec.TargetSkill+" idempotency_key="+outRec.IdempotencyKey)
-				b.auditPeer("bridge_delegation_routed", peerID, "delegation_id="+outRec.DelegationID+" local_task="+cmd.TaskId+" remote_task="+resp.TaskID)
+			if receipt := b.delegateSendAttempt(cmd, argsDigest, pr, outRec, req, deadline); receipt != nil {
+				return receipt
 			}
 		}
-		cancel()
-		if remoteErr != nil {
-			var re *remoteError
-			if errors.As(remoteErr, &re) {
-				if re.Code == ErrQuarantined || re.Code == ErrDelegationDenied || re.Code == ErrAuth || re.Code == ErrPeerUnknown || re.Code == ErrBadRequest {
-					outRec.State = DelegStateFailed
-					outRec.Reason = "remote_" + strings.ToLower(re.Code)
-					outRec.FinishedAtMs = b.nowMs()
-					_ = b.saveOutRecord(outRec)
-					return b.failDelegateReceipt(cmd, argsDigest, "denied", outRec.Reason, outRec.RemoteTaskID != "")
-				}
+		if outRec.RemoteTaskID != "" {
+			if receipt := b.delegatePollAttempt(cmd, argsDigest, pr, outRec, deadline); receipt != nil {
+				return receipt
 			}
-			if b.nowMs() >= deadline {
-				return b.unknownDelegateReceipt(cmd, argsDigest, outRec, "delegation_timeout")
-			}
-			time.Sleep(poll)
-			continue
-		}
-		ctx2, cancel2 := context.WithTimeout(b.ctx, time.Duration(b.bc.RequestTimeoutMs)*time.Millisecond)
-		var st DelegationStatus
-		statusErr := b.doPeerJSON(ctx2, pr, http.MethodGet, "/hub/v1/bridge/delegations/"+outRec.DelegationID, nil, &st)
-		cancel2()
-		if statusErr != nil {
-			var re *remoteError
-			if errors.As(statusErr, &re) && (re.Code == ErrQuarantined || re.Code == ErrAuth || re.Code == ErrPeerUnknown) {
-				outRec.State = DelegStateFailed
-				outRec.Reason = "remote_" + strings.ToLower(re.Code)
-				outRec.FinishedAtMs = b.nowMs()
-				_ = b.saveOutRecord(outRec)
-				return b.failDelegateReceipt(cmd, argsDigest, "denied", outRec.Reason, true)
-			}
-			if b.nowMs() >= deadline {
-				return b.unknownDelegateReceipt(cmd, argsDigest, outRec, "delegation_timeout")
-			}
-			time.Sleep(poll)
-			continue
-		}
-		if st.Terminal {
-			outRec.RemoteTaskID = st.TaskID
-			outRec.RemoteStatus = st.Status
-			outRec.RemoteOutcome = st.Outcome
-			outRec.RemoteReason = st.Reason
-			outRec.RemoteSummary = st.Summary
-			outRec.RemoteApprovals = st.Approvals
-			outRec.RemoteReceipts = st.Receipts
-			if st.Outcome == "succeeded" {
-				outRec.State = DelegStateSucceeded
-			} else {
-				outRec.State = DelegStateFailed
-			}
-			outRec.FinishedAtMs = b.nowMs()
-			receipt := b.delegateResultReceipt(cmd, argsDigest, outRec, nil)
-			outRec.ReceiptID = receipt.ReceiptId
-			outRec.ReceiptJSON = nil
-			if raw, merr := store.MarshalProto(receipt); merr == nil {
-				outRec.ReceiptJSON = raw
-			}
-			_ = b.saveOutRecord(outRec)
-			b.auditPeer("bridge_delegation_completed", peerID, "delegation_id="+outRec.DelegationID+" remote_task_id="+st.TaskID+" outcome="+st.Outcome+" idempotency_key="+outRec.IdempotencyKey)
-			return receipt
 		}
 		if b.nowMs() >= deadline {
 			return b.unknownDelegateReceipt(cmd, argsDigest, outRec, "delegation_timeout")
 		}
 		time.Sleep(poll)
 	}
+}
+
+func (b *Bridge) delegateSendAttempt(cmd *pb.Command, argsDigest string, pr *peerRuntime, outRec *delegOutRecord, req *DelegationRequest, deadline int64) *pb.Receipt {
+	ctx, cancel := context.WithTimeout(b.ctx, time.Duration(b.bc.RequestTimeoutMs)*time.Millisecond)
+	var resp DelegationResponse
+	err := b.doPeerJSON(ctx, pr, http.MethodPost, "/hub/v1/bridge/delegations", req, &resp)
+	cancel()
+	if err == nil {
+		outRec.RemoteTaskID = resp.TaskID
+		outRec.State = DelegStateAccepted
+		if resp.CorrelationID != "" {
+			outRec.CorrelationID = resp.CorrelationID
+		}
+		if resp.CapabilityRef != nil {
+			outRec.CapabilityRef = resp.CapabilityRef
+		}
+		outRec.RemotePrincipal = resp.Principal
+		_ = b.saveOutRecord(outRec)
+		b.auditPeerCorrelation("bridge_delegation_sent", outRec.PeerID, outRec.CorrelationID, "delegation_id="+outRec.DelegationID+" remote_task_id="+resp.TaskID+" skill="+outRec.TargetSkill+" idempotency_key="+outRec.IdempotencyKey)
+		b.auditPeerCorrelation("bridge_delegation_routed", outRec.PeerID, outRec.CorrelationID, "delegation_id="+outRec.DelegationID+" local_task="+cmd.TaskId+" remote_task="+resp.TaskID)
+		return nil
+	}
+	var re *remoteError
+	if errors.As(err, &re) && terminalRemoteCode(re.Code) {
+		reason := remoteRejectReason(re.Code, re.Reason)
+		outRec.State = DelegStateFailed
+		outRec.Reason = reason
+		outRec.FinishedAtMs = b.nowMs()
+		_ = b.saveOutRecord(outRec)
+		b.auditPeerCorrelation("bridge_delegation_rejected", outRec.PeerID, outRec.CorrelationID, "delegation_id="+outRec.DelegationID+" reason="+reason)
+		return b.failDelegateReceipt(cmd, argsDigest, "denied", reason, outRec.RemoteTaskID != "")
+	}
+	if b.nowMs() >= deadline {
+		return b.unknownDelegateReceipt(cmd, argsDigest, outRec, "delegation_timeout")
+	}
+	return nil
+}
+
+func (b *Bridge) delegatePollAttempt(cmd *pb.Command, argsDigest string, pr *peerRuntime, outRec *delegOutRecord, deadline int64) *pb.Receipt {
+	ctx, cancel := context.WithTimeout(b.ctx, time.Duration(b.bc.RequestTimeoutMs)*time.Millisecond)
+	var st DelegationStatus
+	err := b.doPeerJSON(ctx, pr, http.MethodGet, "/hub/v1/bridge/delegations/"+outRec.DelegationID, nil, &st)
+	cancel()
+	if err != nil {
+		var re *remoteError
+		if errors.As(err, &re) && (re.Code == ErrQuarantined || re.Code == ErrAuth || re.Code == ErrPeerUnknown) {
+			outRec.State = DelegStateFailed
+			outRec.Reason = "remote_" + strings.ToLower(re.Code)
+			outRec.FinishedAtMs = b.nowMs()
+			_ = b.saveOutRecord(outRec)
+			return b.failDelegateReceipt(cmd, argsDigest, "denied", outRec.Reason, true)
+		}
+		if b.nowMs() >= deadline {
+			return b.unknownDelegateReceipt(cmd, argsDigest, outRec, "delegation_timeout")
+		}
+		return nil
+	}
+	if !st.Terminal {
+		return nil
+	}
+	outRec.RemoteTaskID = st.TaskID
+	outRec.RemoteStatus = st.Status
+	outRec.RemoteOutcome = st.Outcome
+	outRec.RemoteReason = st.Reason
+	outRec.RemoteSummary = st.Summary
+	outRec.RemoteApprovals = st.Approvals
+	outRec.RemoteReceipts = st.Receipts
+	if st.Outcome == "succeeded" {
+		outRec.State = DelegStateSucceeded
+	} else {
+		outRec.State = DelegStateFailed
+	}
+	outRec.FinishedAtMs = b.nowMs()
+	receipt := b.delegateResultReceipt(cmd, argsDigest, outRec, nil)
+	outRec.ReceiptID = receipt.ReceiptId
+	outRec.ReceiptJSON = nil
+	if raw, merr := store.MarshalProto(receipt); merr == nil {
+		outRec.ReceiptJSON = raw
+	}
+	_ = b.saveOutRecord(outRec)
+	b.auditPeerCorrelation("bridge_delegation_completed", outRec.PeerID, outRec.CorrelationID, "delegation_id="+outRec.DelegationID+" remote_task_id="+st.TaskID+" outcome="+st.Outcome+" correlation_id="+outRec.CorrelationID+" idempotency_key="+outRec.IdempotencyKey)
+	return receipt
 }
 
 func (b *Bridge) delegatedResultJSON(outRec *delegOutRecord, outcome, reason string) string {
@@ -345,6 +406,13 @@ func (b *Bridge) delegatedResultJSON(outRec *delegOutRecord, outcome, reason str
 	}
 	if pr := b.findPeerByID(outRec.PeerID); pr != nil {
 		payload["remote_core_id"] = pr.config().CoreID
+	}
+	if outRec.Schema == federation.SchemaDelegationV2 || outRec.CorrelationID != "" {
+		payload["correlation_id"] = outRec.CorrelationID
+		payload["hop_index"] = outRec.HopIndex
+		payload["root_core_id"] = outRec.RootCoreID
+		payload["capability_ref"] = outRec.CapabilityRef
+		payload["remote_principal"] = outRec.RemotePrincipal
 	}
 	raw, _ := json.Marshal(payload)
 	return string(raw)

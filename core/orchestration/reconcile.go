@@ -57,6 +57,8 @@ func (a *Activities) auditReconcileTakeoverFreeze(task *TaskState, step *StepSta
 		PolicyIDVersion: task.PolicyVersion, Decision: "takeover_frozen",
 		IdempotencyKey: step.IdempotencyKey, ArgsDigest: step.ArgsDigest, ReceiptID: receiptID,
 		TraceID: task.TraceID, Detail: "reconcile window frozen by takeover; awaiting takeover operator; no unknown transition",
+		CorrelationID: TaskCorrelation(task),
+		OriginTaskRef: TaskOriginRef(task),
 	})
 }
 
@@ -159,6 +161,8 @@ func (a *Activities) ReconcileStep(ctx context.Context, in ReconcileInput) (out 
 				PolicyIDVersion: task.PolicyVersion, Decision: "in_progress_wait",
 				IdempotencyKey: step.IdempotencyKey, ArgsDigest: step.ArgsDigest, ReceiptID: receipt.ReceiptId,
 				TraceID: task.TraceID, Detail: "reconcile_status=" + receipt.ReconcileStatus,
+				CorrelationID: TaskCorrelation(task),
+				OriginTaskRef: TaskOriginRef(task),
 			})
 			if a.nowMs() >= deadline {
 				if a.reconcileTakeoverActive(task, tpID) {
@@ -203,6 +207,8 @@ func (a *Activities) ReconcileStep(ctx context.Context, in ReconcileInput) (out 
 				PolicyIDVersion: task.PolicyVersion, Decision: "original_failed",
 				IdempotencyKey: step.IdempotencyKey, ArgsDigest: step.ArgsDigest, ReceiptID: receipt.ReceiptId,
 				TraceID: task.TraceID, Detail: "touchpoint idempotency table reports original outcome=" + receipt.Outcome + " reason=" + receipt.Reason,
+				CorrelationID: TaskCorrelation(task),
+				OriginTaskRef: TaskOriginRef(task),
 			})
 			out = ReconcileResult{Reason: "reconciled_original_failed: " + receipt.Reason}
 			return out, nil
@@ -228,6 +234,8 @@ func (a *Activities) ReconcileStep(ctx context.Context, in ReconcileInput) (out 
 			PolicyIDVersion: task.PolicyVersion, Decision: "matched_via_reconcile",
 			IdempotencyKey: step.IdempotencyKey, ArgsDigest: step.ArgsDigest, ReceiptID: receipt.ReceiptId,
 			TraceID: task.TraceID, Detail: "touchpoint idempotency table reports executed",
+			CorrelationID: TaskCorrelation(task),
+			OriginTaskRef: TaskOriginRef(task),
 		})
 		out = ReconcileResult{Executed: true}
 		return out, nil
@@ -249,6 +257,8 @@ func (a *Activities) ReconcileStep(ctx context.Context, in ReconcileInput) (out 
 			TaskID: task.TaskID, RunID: task.RunID, StepID: step.StepID, TouchpointID: tpID,
 			Decision: "not_executed", IdempotencyKey: step.IdempotencyKey, ArgsDigest: step.ArgsDigest,
 			TraceID: task.TraceID, Detail: "touchpoint idempotency table has no record; write not executed",
+			CorrelationID: TaskCorrelation(task),
+			OriginTaskRef: TaskOriginRef(task),
 		})
 		out = ReconcileResult{NotExecuted: true, Reason: "not_executed"}
 		return out, nil

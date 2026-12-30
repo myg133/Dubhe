@@ -74,6 +74,7 @@ func (a *Activities) BeginNewRun(ctx context.Context, in NewRunInput) (NewRunRes
 	_, _ = a.Audit.Append(audit.Record{
 		EventType: audit.TypeIntent, DeptID: task.DeptID, RequesterID: task.Requester, Principal: &audit.Principal{UserID: task.Requester, AgentID: "star-core"},
 		TaskID: task.TaskID, RunID: out.RunID, TraceID: task.TraceID,
+		CorrelationID: TaskCorrelation(task), OriginTaskRef: TaskOriginRef(task),
 		Decision: "run_started", Detail: fmt.Sprintf("old_run=%s new_run=%s reason=%s", oldRunID, out.RunID, in.Reason),
 	})
 	return out, nil
@@ -113,6 +114,7 @@ func (a *Activities) CancelExecution(ctx context.Context, in CancelInput) (Cance
 	_, _ = a.Audit.Append(audit.Record{
 		EventType: audit.TypeAdmin, DeptID: task.DeptID, RequesterID: actor, Principal: &audit.Principal{UserID: actor, AgentID: "star-core"},
 		TaskID: task.TaskID, RunID: task.RunID, TraceID: task.TraceID,
+		CorrelationID: TaskCorrelation(task), OriginTaskRef: TaskOriginRef(task),
 		Decision: "task_canceling", Detail: "reason=" + reason,
 	})
 	canceledApprovals, _ := a.Gov.CancelOpenApprovalsForTask(task.TaskID, "task cancel: "+reason)
@@ -120,6 +122,7 @@ func (a *Activities) CancelExecution(ctx context.Context, in CancelInput) (Cance
 		_, _ = a.Audit.Append(audit.Record{
 			EventType: audit.TypeAdmin, DeptID: task.DeptID, RequesterID: actor, Principal: &audit.Principal{UserID: actor, AgentID: "star-core"},
 			TaskID: task.TaskID, RunID: task.RunID, TraceID: task.TraceID,
+			CorrelationID: TaskCorrelation(task), OriginTaskRef: TaskOriginRef(task),
 			Decision: "approvals_canceled", Detail: fmt.Sprintf("count=%d", canceledApprovals),
 		})
 	}
@@ -198,6 +201,7 @@ func (a *Activities) CancelExecution(ctx context.Context, in CancelInput) (Cance
 		_, _ = a.Audit.Append(audit.Record{
 			EventType: audit.TypeAdmin, Principal: &audit.Principal{UserID: task.Requester, AgentID: "star-core"}, TaskID: task.TaskID, RunID: task.RunID, StepID: stepID,
 			TouchpointID: tpID, TraceID: task.TraceID, Decision: "cancel_remote_failed", Detail: err.Error(),
+			CorrelationID: TaskCorrelation(task), OriginTaskRef: TaskOriginRef(task),
 		})
 		return out, nil
 	}
@@ -216,6 +220,7 @@ func (a *Activities) CancelExecution(ctx context.Context, in CancelInput) (Cance
 		_, _ = a.Audit.Append(audit.Record{
 			EventType: audit.TypeAdmin, Principal: &audit.Principal{UserID: task.Requester, AgentID: "star-core"}, TaskID: task.TaskID, RunID: task.RunID, StepID: stepID,
 			TouchpointID: tpID, ReceiptID: receipt.ReceiptId, TraceID: task.TraceID,
+			CorrelationID: TaskCorrelation(task), OriginTaskRef: TaskOriginRef(task),
 			Decision: "cancel_remote_invalid", Detail: fmt.Sprintf("kind=%s decision=%s outcome=%s reason=%s", receipt.Kind, receipt.Decision, receipt.Outcome, receipt.Reason),
 		})
 		return out, nil
@@ -225,6 +230,7 @@ func (a *Activities) CancelExecution(ctx context.Context, in CancelInput) (Cance
 	_, _ = a.Audit.Append(audit.Record{
 		EventType: audit.TypeAdmin, Principal: &audit.Principal{UserID: task.Requester, AgentID: "star-core"}, TaskID: task.TaskID, RunID: task.RunID, StepID: stepID,
 		TouchpointID: tpID, ReceiptID: receipt.ReceiptId, TraceID: task.TraceID,
+		CorrelationID: TaskCorrelation(task), OriginTaskRef: TaskOriginRef(task),
 		Decision: "cancel_receipt_delivered", Detail: "reason=" + receipt.Reason,
 	})
 	return out, nil

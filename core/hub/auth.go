@@ -12,6 +12,7 @@ import (
 	"agentos/core/audit"
 	"agentos/core/config"
 	"agentos/core/orchestration"
+	"agentos/shared/federation"
 )
 
 func (s *Service) AuthenticateToken(raw string) (Identity, *HubError) {
@@ -284,6 +285,8 @@ type Identity struct {
 	JTI            string
 	ActChain       []string
 	ClientID       string
+	CorrelationID  string
+	OriginTaskRef  *federation.OriginTaskRef
 }
 
 type AuthDeniedRecord struct {

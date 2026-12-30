@@ -19,6 +19,7 @@ import (
 type remoteError struct {
 	Status  int
 	Code    string
+	Reason  string
 	Message string
 }
 
@@ -90,7 +91,7 @@ func (b *Bridge) doPeerJSON(ctx context.Context, pr *peerRuntime, method, path s
 		if be.Message == "" {
 			be.Message = strings.TrimSpace(string(raw))
 		}
-		return &remoteError{Status: resp.StatusCode, Code: be.Code, Message: truncate(be.Message, 240)}
+		return &remoteError{Status: resp.StatusCode, Code: be.Code, Reason: be.Reason, Message: truncate(be.Message, 240)}
 	}
 	if out == nil {
 		return nil

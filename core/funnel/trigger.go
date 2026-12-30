@@ -12,33 +12,35 @@ import (
 	"agentos/core/audit"
 	"agentos/core/config"
 	"agentos/core/governance"
+	"agentos/shared/federation"
 	"agentos/shared/obs"
 	pb "agentos/var/gen/proto/touchpoint/v1"
 )
 
 type TaskStartRequest struct {
-	TriggerID        string              `json:"trigger_id"`
-	PolicyVersion    string              `json:"policy_version"`
-	DeptID           string              `json:"dept_id"`
-	Requester        string              `json:"requester"`
-	RequesterScope   []string            `json:"requester_scope"`
-	MaxSensitivity   string              `json:"max_sensitivity"`
-	SourceTouchpoint string              `json:"source_touchpoint"`
-	Source           string              `json:"source"`
-	EventID          string              `json:"event_id"`
-	EventType        string              `json:"event_type"`
-	EventCursor      int64               `json:"event_cursor"`
-	DedupKey         string              `json:"dedup_key"`
-	TraceID          string              `json:"trace_id"`
-	IntentSummary    string              `json:"intent_summary"`
-	TargetSkill      string              `json:"target_skill"`
-	SkillVersion     string              `json:"skill_version"`
-	ModelTier        string              `json:"model_tier"`
-	Budget           config.BudgetConfig `json:"budget"`
-	ConversationID   string              `json:"conversation_id,omitempty"`
-	GoalID           string              `json:"goal_id,omitempty"`
-	EventContext     map[string]any      `json:"event_context"`
-	OccurredAtMs     int64               `json:"occurred_at_ms"`
+	TriggerID        string                  `json:"trigger_id"`
+	PolicyVersion    string                  `json:"policy_version"`
+	DeptID           string                  `json:"dept_id"`
+	Requester        string                  `json:"requester"`
+	RequesterScope   []string                `json:"requester_scope"`
+	MaxSensitivity   string                  `json:"max_sensitivity"`
+	SourceTouchpoint string                  `json:"source_touchpoint"`
+	Source           string                  `json:"source"`
+	EventID          string                  `json:"event_id"`
+	EventType        string                  `json:"event_type"`
+	EventCursor      int64                   `json:"event_cursor"`
+	DedupKey         string                  `json:"dedup_key"`
+	TraceID          string                  `json:"trace_id"`
+	IntentSummary    string                  `json:"intent_summary"`
+	TargetSkill      string                  `json:"target_skill"`
+	SkillVersion     string                  `json:"skill_version"`
+	ModelTier        string                  `json:"model_tier"`
+	Budget           config.BudgetConfig     `json:"budget"`
+	ConversationID   string                  `json:"conversation_id,omitempty"`
+	GoalID           string                  `json:"goal_id,omitempty"`
+	EventContext     map[string]any          `json:"event_context"`
+	OccurredAtMs     int64                   `json:"occurred_at_ms"`
+	Federation       *federation.TaskContext `json:"federation,omitempty"`
 }
 
 type TaskStarter interface {
