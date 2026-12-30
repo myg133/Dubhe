@@ -28,7 +28,9 @@ export function renderTouchpoint() {
   const tpAudits = (state.audit.records || []).filter((r) => r.touchpoint_id === id || (r.detail && String(r.detail).includes(id))).sort((a, b) => (b.seq || 0) - (a.seq || 0)).slice(0, 8);
   const relatedTasks = state.tasks.filter((t) => t.source_touchpoint === id || (t.steps || []).some((st) => st.touchpoint_id === id));
   const takeover = activeTakeoverForTouchpoint(id);
-  const rejected = access.rejected_count || 0;
+  const currentRegistered = Boolean(v.reg || (v.access && v.access.in_registry));
+  const rejectRecent = Boolean(access.last_reject_at_ms) && (Date.now() - Number(access.last_reject_at_ms)) <= 600000;
+  const rejected = currentRegistered || !rejectRecent ? 0 : (access.rejected_count || 0);
   const manifest = reg.manifest_version || access.manifest_version || "";
 
   const facts = [

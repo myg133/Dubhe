@@ -61,8 +61,11 @@ type Gateway struct {
 	approvalHandler     func(tpID string, req *pb.ApprovalRequest)
 	quarantineHandlerMu sync.RWMutex
 	quarantineHandler   func(tpID, serial, reason, actor string)
-	govEventMu          sync.Mutex
-	anomalySeen         map[string]int64
+
+	touchpointStateMu      sync.RWMutex
+	touchpointStateHandler func(tpID string)
+	govEventMu             sync.Mutex
+	anomalySeen            map[string]int64
 
 	policyMu      sync.RWMutex
 	triggerSource func() []config.TriggerConfig
@@ -102,6 +105,24 @@ func New(cfg *config.Config, kp *sign.KeyPair, st *store.Store, reg *registry.Re
 }
 
 func (g *Gateway) SetClock(fn func() time.Time) { g.now = fn }
+
+func (g *Gateway) SetTouchpointStateHandler(fn func(tpID string)) {
+	g.touchpointStateMu.Lock()
+	g.touchpointStateHandler = fn
+	g.touchpointStateMu.Unlock()
+}
+
+func (g *Gateway) notifyTouchpointState(tpID string) {
+	if tpID == "" {
+		return
+	}
+	g.touchpointStateMu.RLock()
+	fn := g.touchpointStateHandler
+	g.touchpointStateMu.RUnlock()
+	if fn != nil {
+		fn(tpID)
+	}
+}
 
 func (g *Gateway) SetTriggerPolicySource(fn func() []config.TriggerConfig) {
 	g.policyMu.Lock()

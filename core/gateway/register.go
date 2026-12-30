@@ -126,6 +126,7 @@ func (g *Gateway) handleRegister(conn *Conn, reg *pb.CapabilityManifestRegister)
 		log.Printf("[gateway] manifest contract warning (%s): %s", conn.TouchpointID, w)
 	}
 	g.maybeEndColdStart()
+	g.notifyTouchpointState(conn.TouchpointID)
 }
 
 func (g *Gateway) rejectRegister(conn *Conn, decision, reason string) {

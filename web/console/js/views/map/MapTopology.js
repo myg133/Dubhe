@@ -5,7 +5,6 @@ import { e, h, svgEl } from "../../lib/html.js";
 import { bridgeInfo, bridgePeerStateText, bridgePeers, effectiveApprovalStatus, peerSituationLine, pendingUnknowns, taskById, touchpointViews, tpConnected, tpQuarantined, tpStatus } from "../../state/selectors.js";
 import { routeAttrs } from "../../state/router.js";
 import { state } from "../../state/store.js";
-import { mapLatestEvent } from "./MapView.js";
 
 export const TOPO_W = 1010;
 
@@ -108,11 +107,6 @@ export function mapPathForItem(item) {
     }
   }
   if (item.mapTopic === "gateway" || item.from === "星门") return mapPathForGateway();
-  const ev = mapLatestEvent();
-  if (ev) {
-    const p = mapPathForEvent(ev);
-    if (p) return p;
-  }
   return null;
 }
 

@@ -556,7 +556,12 @@ async function run() {
   const labelFit = await evaluate("(() => { const bad = []; for (const node of document.querySelectorAll('#map-topology .topo-node')) { const box = node.querySelector('.topo-box'); if (!box) continue; const bx = Number(box.getAttribute('x')); const bw = Number(box.getAttribute('width')); const by = Number(box.getAttribute('y')); const bh = Number(box.getAttribute('height')); for (const t of node.querySelectorAll('.topo-title, .topo-line')) { const b = t.getBBox(); if (b.x < bx + 5 || b.x + b.width > bx + bw - 4 || b.y < by + 2 || b.y + b.height > by + bh - 1) { bad.push({ node: node.getAttribute('data-node-type') + ':' + node.getAttribute('data-node-id'), text: t.textContent, left: Math.round(b.x - bx), right: Math.round(bx + bw - (b.x + b.width)), w: Math.round(b.width) }); } } } return bad.slice(0, 8); })()");
   assert.equal(labelFit.length, 0, "topology labels must stay inside node boxes: " + JSON.stringify(labelFit));
   await expectNoContrastIssues("map");
-  await waitFor("!!document.querySelector('#map-topology .topo-flow.flowing')", 8000, "topology replay flow animation");
+  await sleep(2800);
+  const silentMap = await evaluate("(() => { const fs = document.getElementById('map-flow-status'); return { flowing: document.querySelectorAll('#map-topology .flowing').length, active: fs ? fs.dataset.active : '', silent: fs ? fs.dataset.silent : '', source: fs ? (fs.dataset.source || '') : '', replay: fs ? fs.dataset.replay : '', text: fs ? fs.innerText : '' }; })()");
+  assert.equal(silentMap.flowing, 0, "replay off with no new events must keep topology static: " + JSON.stringify(silentMap));
+  assert.ok(silentMap.active === "false" && silentMap.silent === "true" && silentMap.source === "" && silentMap.replay === "false", "replay off silent map status: " + JSON.stringify(silentMap));
+  assert.ok(silentMap.text.includes("实时静默"), "silent map flow label: " + JSON.stringify(silentMap));
+  log("silent map has no decorative flow loop: " + JSON.stringify(silentMap));
   await evaluate("if (document.activeElement) document.activeElement.blur();");
   await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
   await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
@@ -567,7 +572,7 @@ async function run() {
   await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
   await sleep(180);
   const reducedMotion = await evaluate("(() => { const flow = document.querySelector('#map-topology .topo-flow.flowing'); const live = document.querySelector('.map-live i'); return { media: matchMedia('(prefers-reduced-motion: reduce)').matches, flow: flow ? getComputedStyle(flow).animationName : 'absent', live: live ? getComputedStyle(live).animationName : 'absent', trans: parseFloat(getComputedStyle(document.getElementById('manual-refresh')).transitionDuration) }; })()");
-  assert.ok(reducedMotion.media && reducedMotion.flow === "none" && reducedMotion.live === "none" && reducedMotion.trans <= 0.001, "prefers-reduced-motion must disable map motion: " + JSON.stringify(reducedMotion));
+  assert.ok(reducedMotion.media && (reducedMotion.flow === "none" || reducedMotion.flow === "absent") && reducedMotion.live === "none" && reducedMotion.trans <= 0.001, "prefers-reduced-motion must disable map motion: " + JSON.stringify(reducedMotion));
   await send("Emulation.setEmulatedMedia", { features: [] });
   await sleep(150);
   log("focus-visible and reduced-motion ok");
@@ -679,6 +684,46 @@ async function run() {
   for (const token of [TPID, "工具契约", "Skill 清单", "急停该星锚", "最近活动"]) assert.ok(txt.includes(token), "touchpoint detail missing " + token);
   await expectNoContrastIssues("touchpoint");
   await shot("06-touchpoint-detail.png");
+  const rejectStubTime = Date.now() - 30000;
+  const stubTp = "tp-stub-ui";
+  const makeRegistryStub = (connected) => ({
+    touchpoints: connected === null ? [] : [{ touchpoint_id: stubTp, connected, builtin: false, kind: "external", owner_dept: "it-ops", scope: "dept-private", tools: [], skills: [], event_sources: [] }],
+    touchpoint_access: {
+      expected_touchpoints: [
+        { touchpoint_id: stubTp, whitelisted: true, in_registry: connected !== null, connected: connected === true, status: connected === null ? "waiting_registration" : (connected ? "active" : "disconnected"), owner_dept: "it-ops", scope: "dept-private", builtin: false, rejected_count: 5, last_reject_decision: "hello_rejected", last_reject_at_ms: rejectStubTime, last_reject_reason: "public key does not match pinned key" },
+        { touchpoint_id: "tp-wait-ui", whitelisted: true, in_registry: false, connected: false, status: "waiting_registration", owner_dept: "it-ops", scope: "dept-private", builtin: false, rejected_count: 2, last_reject_decision: "register_rejected", last_reject_at_ms: Date.now() - 60000, last_reject_reason: "manifest must declare at least one event source" }
+      ],
+      rejected_total: 7,
+      last_rejections: [{ audit_id: "aud-stub-1", seq: 1, timestamp_ms: rejectStubTime + 1000, touchpoint_id: "tp-wait-ui", decision: "register_rejected", reason: "manifest must declare at least one event source" }]
+    }
+  });
+  fetchStub = { match: "/hub/v1/registry", body: makeRegistryStub(true) };
+  await send("Fetch.enable", { patterns: [{ urlPattern: "*/hub/v1/registry*", requestStage: "Request" }] });
+  await click("#manual-refresh");
+  await sleep(400);
+  await waitAppIdle(10000, "app idle after active registry stub");
+  await goHash("#/touchpoint/" + stubTp);
+  await waitFor("document.getElementById('view-root').innerText.includes('身份、连接与租约')", 10000, "touchpoint active stub page");
+  const activeTpStubTxt = await pageText("#view-root");
+  assert.ok(activeTpStubTxt.includes("已连接") && !activeTpStubTxt.includes("最近拒绝"), "registered active touchpoint must not show stale rejection: " + activeTpStubTxt.slice(0, 500));
+  fetchStub = { match: "/hub/v1/registry", body: makeRegistryStub(false) };
+  await click("#manual-refresh");
+  await sleep(400);
+  await waitAppIdle(10000, "app idle after disconnected registry stub");
+  await waitFor("document.getElementById('view-root').innerText.includes('未连接')", 10000, "touchpoint disconnected stub page");
+  const discTpStubTxt = await pageText("#view-root");
+  assert.ok(!discTpStubTxt.includes("最近拒绝"), "registered disconnected touchpoint must not show stale rejection: " + discTpStubTxt.slice(0, 500));
+  fetchStub = { match: "/hub/v1/registry", body: makeRegistryStub(null) };
+  await click("#manual-refresh");
+  await sleep(400);
+  await waitAppIdle(10000, "app idle after waiting registry stub");
+  await goHash("#/touchpoint/tp-wait-ui");
+  await waitFor("document.getElementById('view-root').innerText.includes('最近拒绝')", 10000, "never-registered touchpoint shows rejection");
+  await send("Fetch.disable");
+  fetchStub = null;
+  await click("#manual-refresh");
+  await waitAppIdle(12000, "app idle after registry stub restore");
+  log("touchpoint stale rejection display ok");
 
   await clickRoute("module", "audit-evidence");
   await waitFor("document.querySelector('[data-chain-valid=\"true\"]')", 15000, "audit chain valid");
@@ -956,6 +1001,7 @@ async function run() {
   const stormAlerts = await Promise.all(Array.from({ length: 10 }, (_, i) => createAlert("v2-ui storm " + i)));
   assert.equal(stormAlerts.length, 10, "storm alerts created");
   await waitFor("(() => { const el = document.getElementById('map-ws-count'); return el && !el.innerText.includes('推送 0 条'); })()", 20000, "storm pushes received");
+  await waitFor("document.getElementById('map-flow-status').dataset.active === 'true' && document.getElementById('map-flow-status').dataset.source === 'live'", 12000, "live event driven topology pulse");
   await sleep(600);
   const storm = await evaluate("(() => { const fs = document.getElementById('map-flow-status'); const svg = document.getElementById('map-topology-svg'); return { queue: fs ? Number(fs.dataset.queue || 0) : -1, active: fs ? fs.dataset.active : '', flows: document.querySelectorAll('#map-topology .flowing').length, nodes: document.querySelectorAll('#map-topology .topo-node').length, overlap: svg ? svg.dataset.overlap : '', errors: document.querySelectorAll('#load-error-banner').length }; })()");
   assert.ok(storm.queue >= 0 && storm.queue <= 6, "storm pulse queue bounded: " + JSON.stringify(storm));

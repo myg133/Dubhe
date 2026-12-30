@@ -15,12 +15,6 @@ export function mapIsSilent() {
 }
 
 
-export function mapLatestEvent() {
-  const list = (state.events || []).slice().sort((a, b) => Number(a.seq || 0) - Number(b.seq || 0));
-  return list.length ? list[list.length - 1] : null;
-}
-
-
 export function enqueueMapPulse(path, source) {
   if (state.route.view !== "map") return;
   const p = path || mapCorePath();
@@ -98,52 +92,6 @@ export function noteNewMapEvents() {
 }
 
 
-export function mapReplayCandidates() {
-  const evs = (state.events || []).slice().sort((a, b) => Number(b.seq || 0) - Number(a.seq || 0)).slice(0, 5);
-  const list = [];
-  for (const ev of evs) {
-    const path = mapPathForEvent(ev);
-    if (path) list.push(path);
-  }
-  if (!list.length) {
-    const recs = (state.audit.records || []).filter((r) => r.event_type !== "degradation").slice().sort((a, b) => Number(b.seq || 0) - Number(a.seq || 0)).slice(0, 4);
-    for (const r of recs) {
-      const p = mapPathForItem({ touchpointId: r.touchpoint_id || "", taskId: r.task_id || "", mapTopic: r.event_type === "auth" ? "gateway" : "" });
-      if (p) list.push(p);
-    }
-  }
-  return list;
-}
-
-
-export function startMapReplay() {
-  if (state.route.view !== "map") return;
-  if (state.mapPulse.replayTimer) return;
-  state.mapPulse.replayTimer = window.setInterval(() => {
-    if (state.route.view !== "map" || document.hidden) return;
-    if (state.mapReplay.enabled) return;
-    if (!state.loaded || state.mapPulse.active || state.mapPulse.queue.length) return;
-    if (!mapIsSilent()) return;
-    if (Date.now() - (state.mapPulse.lastLiveAt || 0) < 1800) return;
-    const cands = mapReplayCandidates();
-    if (!cands.length) {
-      enqueueMapPulse(mapCorePath(), "replay");
-      return;
-    }
-    state.mapPulse.replayIdx = (state.mapPulse.replayIdx + 1) % cands.length;
-    enqueueMapPulse(cands[state.mapPulse.replayIdx], "replay");
-  }, 1650);
-  window.setTimeout(() => {
-    if (state.route.view !== "map" || !state.loaded) return;
-    if (state.mapReplay.enabled) return;
-    if (!mapIsSilent()) return;
-    const cands = mapReplayCandidates();
-    const pick = cands.length ? cands[state.mapPulse.replayIdx % cands.length] : mapCorePath();
-    enqueueMapPulse(pick, "replay");
-  }, 420);
-}
-
-
 export function resetMapPulses() {
   if (state.mapPulse.timer) {
     window.clearTimeout(state.mapPulse.timer);
@@ -155,10 +103,6 @@ export function resetMapPulses() {
 
 
 export function stopMapAnimation() {
-  if (state.mapPulse.replayTimer) {
-    window.clearInterval(state.mapPulse.replayTimer);
-    state.mapPulse.replayTimer = null;
-  }
   resetMapPulses();
 }
 
@@ -205,7 +149,6 @@ export function MapView() {
   const dragRef = useRef(null);
   useEffect(() => {
     if (state.route.view !== "map") return undefined;
-    startMapReplay();
     return () => {
       if (state.mapReplay.enabled) exitMapReplay();
       stopMapAnimation();
@@ -414,8 +357,8 @@ export function MapView() {
     ? (active.source === "replay" ? "回放驱动" : "实时驱动")
     : replayOn
       ? (replayState.loading ? "回放加载中" : !replayTotal ? "回放无事件" : replayState.playing ? "回放进行中" : (replayCursor >= replayTotal ? "回放结束" : "回放暂停"))
-      : (silent ? "待触发" : "等待事件");
-  const flowAttrs = { class: "topo-flow-status", id: "map-flow-status", "data-active": active ? "true" : "false", "data-queue": String(state.mapPulse.queue.length), "data-replay": replayOn ? "true" : "false" };
+      : (silent ? "实时静默" : "等待事件");
+  const flowAttrs = { class: "topo-flow-status", id: "map-flow-status", "data-active": active ? "true" : "false", "data-queue": String(state.mapPulse.queue.length), "data-replay": replayOn ? "true" : "false", "data-silent": silent ? "true" : "false" };
   if (active) flowAttrs["data-source"] = active.source || "live";
   const zoomBtn = (label, fn, title) => e("button", { type: "button", class: "map-zoom-btn", title: title || label, onClick: fn }, label);
   const toolbar = e("div", { class: "topo-toolbar" },

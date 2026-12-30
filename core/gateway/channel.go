@@ -114,6 +114,7 @@ func (g *Gateway) Channel(stream pb.TouchpointCore_ChannelServer) error {
 			}
 			_ = g.reg.SetConnected(hello.TouchpointId, false, conn.ID)
 			_, _ = g.audit.Append(audit.Record{EventType: audit.TypeAdmin, Principal: &audit.Principal{AgentID: "star-core"}, Decision: "touchpoint_disconnected", TouchpointID: hello.TouchpointId, Detail: "connection_id=" + conn.ID})
+			g.notifyTouchpointState(hello.TouchpointId)
 			return
 		}
 		g.mu.Unlock()
