@@ -1,0 +1,27 @@
+{
+    "skill_id":  "mem_disk_status",
+    "version":  "1.0.0",
+    "name":  "内存/磁盘/高占用进程查询",
+    "purpose":  "只读查询 ARM chroot 主机的内存水位、根分区磁盘与 RSS 占用最高的进程",
+    "summary":  "适用于 ARM chroot 星锚的资源水位巡检：只读调用 armops.mem_disk_status，返回 /proc/meminfo 内存水位、df -kP / 根分区磁盘与 RSS Top 进程（默认 5 条、上限 10 条）；无审批、无副作用。",
+    "inputs":  "top（可选，RSS Top 进程条数，默认 5，上限 10）",
+    "outputs":  "memory（同 host_status）、disk（filesystem/size_kib/used_kib/avail_kib/use_pct/mounted_on）、top_processes[]（pid/ppid/comm/state/rss_kib）、proc_count",
+    "side_effects":  "只读：armops.mem_disk_status（READ_ONLY，S1，无审批、无副作用）",
+    "system":  "arm-host",
+    "permissions":  [
+                        "armops.read"
+                    ],
+    "sensitivity":  "S1",
+    "bound_mcp_server":  "armops",
+    "bound_tools":  [
+                        "armops.mem_disk_status"
+                    ],
+    "category":  "os-operations",
+    "tags":  [
+                 "arm",
+                 "chroot",
+                 "read",
+                 "mem-disk-status"
+             ],
+    "procedure_file":  "procedure.json"
+}

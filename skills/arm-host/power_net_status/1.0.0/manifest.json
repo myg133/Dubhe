@@ -1,0 +1,27 @@
+{
+    "skill_id":  "power_net_status",
+    "version":  "1.0.0",
+    "name":  "电池与网络接口状态查询",
+    "purpose":  "只读查询 ARM 手机 chroot 的电池状态与网络接口运行状态（只看不改）",
+    "summary":  "适用于 ARM 手机 linuxdeploy 星锚的电池/网络观测：只读调用 armops.power_net_status，返回 /sys/class/power_supply/battery 容量/状态/温度、dc/usb 在线状态，以及 /sys/class/net 的 wlan0/tun0 operstate 与 /proc/net/dev 收发字节；不修改任何网络配置或 EasyTier；无审批、无副作用。",
+    "inputs":  "无",
+    "outputs":  "battery（status/capacity_pct/temp_c/temp_raw）、power（wireless_online/usb_online）、net（wlan0_operstate/tun0_operstate/wlan0_rx_bytes/wlan0_tx_bytes/tun0_rx_bytes/tun0_tx_bytes）、ts_ms",
+    "side_effects":  "只读：armops.power_net_status（READ_ONLY，S1，无审批、无副作用）",
+    "system":  "arm-host",
+    "permissions":  [
+                        "armops.read"
+                    ],
+    "sensitivity":  "S1",
+    "bound_mcp_server":  "armops",
+    "bound_tools":  [
+                        "armops.power_net_status"
+                    ],
+    "category":  "os-operations",
+    "tags":  [
+                 "arm",
+                 "chroot",
+                 "read",
+                 "power-net-status"
+             ],
+    "procedure_file":  "procedure.json"
+}

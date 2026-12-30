@@ -52,6 +52,8 @@ func validateSourceConfig(s SourceConfig) error {
 		return validateOSSource(s)
 	case SourceKindHostMemory:
 		return validateMemorySource(s)
+	case SourceKindArmPowerNet, SourceKindArmCron:
+		return validateArmSource(s)
 	default:
 		return nil
 	}

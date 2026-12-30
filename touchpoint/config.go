@@ -288,6 +288,7 @@ func (c *Config) ApplyDefaults() {
 			s.IntervalMs = DefaultOSPollIntervalMs
 		}
 		applyHostMemoryDefaults(s)
+		applyArmSourceDefaults(s)
 	}
 }
 

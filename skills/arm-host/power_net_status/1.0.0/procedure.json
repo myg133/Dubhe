@@ -1,0 +1,12 @@
+{
+    "steps":  [
+                  {
+                      "tool":  "armops.power_net_status",
+                      "params":  {
+
+                                 },
+                      "reason":  "只读查询 ARM 手机 chroot 的电池状态与网络接口运行状态（只看不改）",
+                      "expected_impact":  "只读，无副作用"
+                  }
+              ]
+}

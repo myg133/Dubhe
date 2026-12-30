@@ -1,0 +1,12 @@
+{
+    "steps":  [
+                  {
+                      "tool":  "armops.log_tail",
+                      "params":  {
+
+                                 },
+                      "reason":  "只读读取白名单日志文件尾部有界内容并逐行脱敏",
+                      "expected_impact":  "只读，无副作用"
+                  }
+              ]
+}

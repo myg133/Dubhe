@@ -232,7 +232,7 @@ func (t *Touchpoint) Run(ctx context.Context) error {
 		case "alert-poll":
 			s := src
 			go t.runAlertPoller(ctx, s)
-		case SourceKindSystemdFailed, SourceKindJournalUnit, SourceKindHostMemory:
+		case SourceKindSystemdFailed, SourceKindJournalUnit, SourceKindHostMemory, SourceKindArmPowerNet, SourceKindArmCron:
 			s := src
 			go t.runOSSourcePoller(ctx, s)
 		}

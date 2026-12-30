@@ -1,0 +1,12 @@
+{
+    "steps":  [
+                  {
+                      "tool":  "armops.mem_disk_status",
+                      "params":  {
+
+                                 },
+                      "reason":  "只读查询 ARM chroot 主机的内存水位、根分区磁盘与 RSS 占用最高的进程",
+                      "expected_impact":  "只读，无副作用"
+                  }
+              ]
+}
