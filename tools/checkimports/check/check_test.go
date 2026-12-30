@@ -57,6 +57,35 @@ func TestEvaluateRules(t *testing.T) {
 			wantSub: "shared package may only depend on proto",
 		},
 		{
+			name:    "core_simcloud",
+			pkgs:    []Package{{ImportPath: "agentos/core/app", Deps: []string{"agentos/simcloud"}}},
+			wantMin: 1,
+			wantSub: "core package must not depend on agentos/simcloud",
+		},
+		{
+			name:    "touchpoint_simcloud",
+			pkgs:    []Package{{ImportPath: "agentos/touchpoint", Deps: []string{"agentos/simcloud"}}},
+			wantMin: 1,
+			wantSub: "touchpoint package must not depend on agentos/simcloud",
+		},
+		{
+			name:    "simcloud_core",
+			pkgs:    []Package{{ImportPath: "agentos/simcloud/mcpserver", Deps: []string{"agentos/core/store"}}},
+			wantMin: 1,
+			wantSub: "simcloud package must not depend on agentos/core/store",
+		},
+		{
+			name:    "simcloud_other",
+			pkgs:    []Package{{ImportPath: "agentos/simcloud", Deps: []string{"agentos/osops"}}},
+			wantMin: 1,
+			wantSub: "simcloud package may only depend on shared and simcloud",
+		},
+		{
+			name:    "simcloud_clean",
+			pkgs:    []Package{{ImportPath: "agentos/simcloud/mcpserver", Deps: []string{"agentos/simcloud", "agentos/shared/obs", "net/http"}}},
+			wantMin: 0,
+		},
+		{
 			name:    "shared_proto_clean",
 			pkgs:    []Package{{ImportPath: "agentos/shared/sign", Deps: []string{"agentos/proto/touchpoint/v1", "crypto/ed25519"}}},
 			wantMin: 0,

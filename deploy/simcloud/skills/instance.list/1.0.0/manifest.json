@@ -1,0 +1,18 @@
+{
+  "skill_id": "instance.list",
+  "version": "1.0.0",
+  "name": "模拟云实例清单查询",
+  "purpose": "只读列出 simcloud 模拟云中的实例及其规格与状态",
+  "summary": "适用于盘点模拟 IT 云资源：只读列出全部实例（id、规格、状态 running/terminated、创建/终止时间）与 simulated 证据字段；无审批、无副作用。",
+  "inputs": "可选 event.payload.status（running/terminated 过滤）；缺省列出全部实例",
+  "outputs": "实例列表（count、instances[]）与 simulated 证据字段",
+  "side_effects": "只读：simcloud.instance_list（READ_ONLY，S0，无审批、无副作用）；不修改状态文件",
+  "system": "simcloud",
+  "permissions": ["simcloud.instance.read"],
+  "sensitivity": "S0",
+  "bound_mcp_server": "simcloud",
+  "bound_tools": ["simcloud.instance_list"],
+  "category": "cloud-operations",
+  "tags": ["simcloud", "instance", "list"],
+  "procedure_file": "procedure.json"
+}
