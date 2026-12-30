@@ -1,29 +1,30 @@
 # 天枢 · Dubhe 桌面锚与通用 Computer Use 能力层 + 星锚构建体系设计
 
-> 状态：设计定稿 · 2026-12-30（本刀只写文档，不改产品代码、不部署、VM 零变更；实现排期与启动前待用户拍板项见 §8）
-> 依据：用户 2026-12-30 13:05 星锚构建体系口径、13:11 通用桌面 Computer Use 能力层口径、13:17「锚侧的权限模型怎么做？」口径（账本 `ws-7928a82ade`）
-> 关联：`docs/design/system-design.md` §10 DEC-146（接 DEC-140 / DEC-131 / DEC-144 / DEC-145）；`docs/design/roadmap.md` §1.4 R-25；`docs/design/self-anchor-design.md`（R-18 自锚）；`docs/design/touchpoint-perception-model.md`（DEC-140）；`docs/design/constellation-federation.md`（TR-01..TR-12 先例）；`docs/architecture-v7.md` §4A.6 / §5.2 / §5.7 / §13（D27、D28、D30、D31–D39）
-> 概念命名：遵循 DEC-131，正文与界面用「星核 / 星门 / 星锚 / 星桥 / 星云 / 桌面锚 / 视觉锚 / 锚侧权限模型」等具体概念；机器层标识符（`touchpoint_id`、`tool_contracts`、`allowed_processes`、`desktop.*`、`anchor new`、`anchor skill lint` 等）为建议命名，实现时以 SD 契约为准
-> 说明：本文不含任何真实密钥、令牌、密码或业务数据；配置与协议示例均为占位。**双向零信任**贯穿全文：星核侧治理已完备，锚侧对内做纵深防御、对外不盲信星核（§4）
+> 状态：设计定稿 · 2026-12-30（DEC-146 原始定稿；2026-12-30 16:27 用户定「锚内交互闭环」方向并登记 DEC-147，修订 B 部分并扩展 `touchpoint-perception-model.md`；本刀只写文档，不改产品代码、不部署、VM 零变更；实现排期与启动前待用户拍板项见 §8）
+> 依据：用户 2026-12-30 13:05 星锚构建体系口径、13:11 通用桌面 Computer Use 能力层口径、13:17「锚侧的权限模型怎么做？」口径（账本 `ws-7928a82ade`）；16:27 锚内交互闭环口径（执行控制回路下放、锚对外只提供功能面、有界执行契约、证据协议、星核多模态 fallback；账本 `ws-5a928a4f87`）
+> 关联：`docs/design/system-design.md` §10 DEC-146 / DEC-147（接 DEC-140 / DEC-131 / DEC-144 / DEC-145）；`docs/design/roadmap.md` §1.4 R-25；`docs/design/self-anchor-design.md`（R-18 自锚）；`docs/design/touchpoint-perception-model.md`（DEC-140；DEC-147 扩展见 §11）；`docs/design/constellation-federation.md`（TR-01..TR-12 先例）；`docs/architecture-v7.md` §4A.6 / §5.2 / §5.7 / §13（D27、D28、D30、D31–D39）
+> 概念命名：遵循 DEC-131，正文与界面用「星核 / 星门 / 星锚 / 星桥 / 星云 / 桌面锚 / 视觉锚 / 锚侧权限模型 / 有界执行 / 证据包」等具体概念；机器层标识符（`touchpoint_id`、`tool_contracts`、`allowed_processes`、`desktop.*`、`anchor new`、`anchor skill lint`、`execution_loop`、`ui_input_text` 等）为建议命名，实现时以 SD 契约为准
+> 说明：本文不含任何真实密钥、令牌、密码或业务数据；配置与协议示例均为占位。**双向零信任**贯穿全文：星核侧治理已完备，锚侧对内做纵深防御、对外不盲信星核（§4）；DEC-147 的**执行控制回路下放**不改变治理关口——下放的是执行层手眼协调，不下放任务授权、预算、领地、敏感度与审批决策
 
 ## 0. 结论速览
 
 | 维度 | 设计结论 |
 | --- | --- |
-| 定位 | 两条并行的产品化主线：**A. 星锚构建体系**把「做一个星锚」从手写工程变成官方模板 + `anchor new` 脚手架 + 四条业务系统快速路径 + skill linter + 影子模式；**B. 通用桌面 Computer Use 能力层**让任意带桌面的系统以「锚侧动作工具 + 星核多模态决策 + 治理关口」被安全操作。两者共用同一套星锚协议、PEP、审计与凭据边界 |
+| 定位 | 两条并行的产品化主线：**A. 星锚构建体系**把「做一个星锚」从手写工程变成官方模板 + `anchor new` 脚手架 + 四条业务系统快速路径 + skill linter + 影子模式；**B. 通用桌面 Computer Use 能力层**让任意带桌面的系统以「锚侧本地交互闭环（执行控制回路下放）+ 功能面 skill + 星核有界授权与抽样审计」被安全操作（DEC-147 修订；原逐动作多模态主控链保留为 fallback/兼容）。两者共用同一套星锚协议、PEP、审计与凭据边界 |
 | 基础锚模板 | 自锚（已有内置）；OS 锚两类变体：**systemd 变种**（Arch/Ubuntu/Debian 共用）与**非 systemd 轻量变种**（chroot/容器/LinuxDeploy）；中间件锚：**Redis / PGSQL 模板**。每个模板出厂自带基线 skill `health` / `status` / `list`（只读） |
 | `anchor new` | 一条命令生成 MCP server 骨架（Go 标准库、零 cgo、零新增运行时依赖）+ `skills/` 目录 + manifest 模板 + 部署配置 + 出厂基线 skill；默认离线、拒绝覆盖、生成物可编译、未标敏感度的工具默认 fail-closed 不加载 |
 | 业务系统锚四路径 | **OpenAPI/Swagger 导入**（自动生成 skill/工具清单骨架，敏感度必须人工标注）；**SQL 模板锚**（白名单参数化模板、逐条审批、无自由 SQL）；**CLI 包装锚**（脚本/命令参数化 + 白名单、无 shell、sudo 白名单）；**UI 视觉锚**（引用 B 部分，进程级领地 + 视觉工具） |
 | skill 生态 | `anchor skill lint` 静态/语义校验器（出错阻断发布）；技能包目录/归档两种形态、touchpoint 侧版本化（D31–D39）、摘要与签名、信任分层；**影子模式**先只读运行并按审计对账达标后再逐级放开写，不可逆写永不自动放开 |
-| 桌面工具集 | 统一动作工具集（跨平台同一 schema）：只读枚举 `desktop.window_list` / `desktop.process_list` / `desktop.screenshot`（默认 S1）；输入动作 `desktop.window_focus` / `desktop.mouse_click` / `desktop.mouse_drag` / `desktop.mouse_scroll` / `desktop.key_press` / `desktop.type_text`（默认 S2、需审批）；剪贴板工具默认关闭（待拍板）。平台差异只在实现层（X11/Wayland/Windows 适配表见 §3.5） |
-| 决策链 | 星核多模态推理看截图决策 → 动作永远过星核治理关口 → `Command` → 星锚 PEP 复核 → 平台输入注入 → 签名回执；延迟敏感场景按 DEC-140 路径 B 可选本地小视觉模型做只读感知预处理 MCP 工具，**决策仍留星核**，模型不产出动作 |
+| 桌面工具集（锚内原语面） | 锚内原语动作工具集（跨平台同一 schema；供本地交互闭环执行器与受控 fallback/旧逐动作模式使用，对外功能面见 §3.10.3）：只读枚举 `desktop.window_list` / `desktop.process_list` / `desktop.screenshot`（默认 S1）；输入动作 `desktop.window_focus` / `desktop.mouse_click` / `desktop.mouse_drag` / `desktop.mouse_scroll` / `desktop.key_press` / `desktop.type_text`（默认 S2、需审批）；剪贴板工具默认关闭（待拍板）。平台差异只在实现层（X11/Wayland/Windows 适配表见 §3.5） |
+| 锚内交互闭环（DEC-147） | **执行控制回路下放、治理决策不下沉**：S2 交互功能 skill（如 `ui_input_text(target_process,text)`）在锚侧封装「看图→定位→点击/输入→观测→自检」紧凑本地循环；锚侧感知插件扩展 `execution_loop` 模块，本地小模型只提出结构化微动作提议，锚侧循环执行器 + PEP 按已批有界执行契约校验并执行；星核按需加载只见功能面与证据类型、不见内部步骤；低置信/未知界面/越界/失败即停并上报（fail-closed，不本地即兴）；证据包（脱敏截图+动作日志+自检）哈希+星锚签名上传；星核多模态转为抽样核验/升级接管 fallback |
+| 决策链（DEC-147 修订） | 主路径：星核意图/任务规划与治理关口（S2 任务/skill 级有界授权；S3 逐动作审批）→ `Command`（功能面 skill + 有界执行授权）→ 锚侧本地交互闭环执行（本地小模型只提微动作；锚循环执行器 + PEP 按白名单/预算/领地/急停逐步校验）→ 签名回执 + 证据包上传 → 星核验签/审计/抽样核验。星核多模态推理不再逐步主控，转为 **fallback 与抽检审计**（证据抽查、本地模型不认识的界面、升级接管；图片输入通道只增并定位 fallback）；DEC-140 路径 B 只读本地视觉感知保留并扩展为执行闭环模块（见 §3.10） |
 | 进程级访问限定 | 桌面锚（视觉锚）锚定的是某个 C/S 客户端系统而不是整台桌面：`allowed_processes` 白名单按**绝对路径 + SHA-256 二进制哈希 + 可选平台签名 + 进程启动时间/会话**核验，防进程名伪造/PID 复用；所有操作按窗口归属 PID/进程树判定，白名单外一律 fail-closed；截图只显示白名单窗口，领地外区域裁剪或打码（待拍板默认方式）；窗口/区域/置顶变化在动作执行前复验（防 TOCTOU） |
-| 会话级审批 | 一次审批最多覆盖 N 步桌面输入（默认建议 8 步/300s，可配上限 30），凭证绑定任务、skill、允许工具集、白名单进程快照、窗口/区域锁、步数上限与 TTL；锚侧本地计步，超限/窗口变化/区域越界/过期即失效；不可逆写与 S3 动作不纳入会话审批 |
+| 审批粒度与有界授权（DEC-147 修订） | 常规操作 **S2**：任务/skill 级一次审批 + 有界执行（`BoundedExecutionGrant` 绑定功能工具/参数摘要、白名单进程快照、窗口/区域锁、动作白名单、步数/时限/动作数/文本/重试预算、证据与抽检策略、TTL；审批卡完整展示有界范围与预算；锚侧本地强制，超限/越界/窗口变化/未知界面/急停即停上报）；高危 **S3/不可逆写仍逐动作审批**（双人 + 强确认 + 可选本地确认；不纳入有界闭包）；原 `DesktopSessionGrant` 逐动作会话审批保留为兼容/旧模式（§3.6） |
 | 锚侧权限模型 | **双向零信任的另一半**：八层纵深防御——OS 账号最小权限、领地声明 fail-closed、skill↔工具强绑定、凭证本地保险库、本地限速与预算、本地急停、高敏本地确认（可选项）、命令来源验证（mTLS + 星核身份 pin + 序列号防重放）——共 18 条可测试规则 TR-13..TR-30 |
 | 目标锚对照 | Arch OS 锚 = systemd OS 锚 + 桌面能力选装；Windows 10 锚 = 桌面能力 + 进程限定（需解决交互式桌面会话与服务会话 0 的部署张力）；ARM linuxdeploy 锚 = 非 systemd 轻量变种（proc/cron/ssh 日志/电池网络事件 + 断线缓冲实测点） |
-| 待用户拍板 | 动作工具敏感度默认值、会话步数上限、打码 vs 裁剪、多显示器策略、Wayland 范围、Windows 锚运行方式、S3 本地二次确认、剪贴板、进程校验严格度、模板默认栈、linter 阻断级别、官方模板/生态治理等（§8） |
+| 待用户拍板 | 原 OPEN-01..15（工具敏感度、打码/裁剪、多显示器、Wayland、Windows 运行方式、S3 本地确认、剪贴板、进程校验、模板栈、linter、生态）继续有效；DEC-147 新增 OPEN-16..25：交互闭环默认启用与影子阶段门槛、本地执行模型运行时、有界预算默认值、证据抽检率/熔断、证据包内容与留存、星核多模态图片通道、超时对齐、审批摘要输入文本脱敏、未知界面升级/人工接管、linter 新规则（§8） |
 | 与既有决定 | 与 D27（大脑就是大脑）、D28/D30（状态外置、治理是关口）、D31–D39（skill 触点侧版本化）、ws-58affd96ba（工具 MCP 化）、DEC-131（具体概念命名）、DEC-140（感知下沉、决策不下沉）、MS-05（mTLS/身份/pin）、首舱段 `agentos-tp` sudo 白名单一致；张力如实登记（§5） |
-| 实现排期 | 设计定稿，待用户拍板 §8 后按 §6.3 分阶段：Phase 1 模板/`anchor new`/linter；Phase 2 桌面只读工具 + 进程领地 + 审计；Phase 3 输入工具 + 会话审批 + 本地急停；Phase 4 三目标锚落地；本刀不改代码、不部署、VM 零变更 |
+| 实现排期 | 设计定稿，待用户拍板 §8 后按 §6.3 分阶段：Phase 1 模板/`anchor new`/linter；Phase 2 桌面只读工具 + 进程领地 + 审计；Phase 3 输入工具 + 有界授权/会话审批 + 本地急停；Phase 3.5 锚内交互闭环（DEC-147：本地执行模型模块、功能面 skill、证据协议、抽检/fallback、审批卡脱敏）；Phase 4 三目标锚落地与影子模式放开；本刀不改代码、不部署、VM 零变更 |
 
 ## 1. 现状对照、缺口与边界
 
@@ -51,6 +52,7 @@
 4. **通用桌面 Computer Use 空缺**：没有跨平台的锚侧桌面动作工具集（截图/点击/输入/窗口枚举/进程枚举），没有多模态决策链与治理的对接，没有跨平台实现层 API 对照；若直接把桌面当无边界 RPA，会突破「锚的管辖范围与锚定系统严格一致」的平台定位。
 5. **进程级访问限定与桌面会话治理空缺**：没有 `allowed_processes`（路径+哈希/签名防进程名伪造）、没有窗口归属进程/进程树判定、没有截图裁剪/打码、没有会话级审批（一次批准 N 步）、区域锁定、常驻急停与 TOCTOU 防窗口变化。
 6. **锚侧权限模型散落未成章**：OS 账号最小权限、sudo 白名单、工具白名单、凭证本地、本地限速/预算、本地急停、高敏本地确认与命令来源验证分别在 MS-05、首舱段、PEP、凭据模块里有局部实现，但没有作为「双向零信任的另一半」统一成章与可测试规则。
+7. **执行控制回路仍锁在星核逐步多模态主控（DEC-147 修订补齐）**：原设计每一步看截图/点击/输入都要星核推理往返，网络与多模态延迟高、截图上传带宽重；Win10 桌面视觉锚第一轮落地还暴露三个缺口——星核适配器只有文本通道（无图片输入）、`PreparePlan` 25s 与推理 90s 超时不一致、审批摘要含输入文本明文。缺少「锚内本地视觉-动作闭环」「对外只给功能面的 skill 封装」「S2 任务级有界授权」「脱敏证据包哈希签名上传与审计重放」「星核多模态 fallback/抽样核验」规格（§3.10/§11）。
 
 ### 1.3 设计边界（做 / 不做）
 
@@ -59,7 +61,7 @@
 | 设计官方模板库（自锚已有、OS systemd/非 systemd、Redis/PGSQL）与 `anchor new` 脚手架命令规范、生成物布局、出厂基线 skill | 本刀不写脚手架代码、不建模板仓库、不影响现有 `cmd/` 与已部署锚 |
 | 设计业务系统锚四条快速路径（OpenAPI/SQL/CLI/UI）与四路径对照、敏感度人工标注与 fail-closed 规则 | 不把 OpenAPI 路由做成星核直连；不允许星核存任意 SQL/脚本；不让模型自由生成 shell |
 | 设计 skill linter 规则、技能包生态形态、影子模式渐进信任与放行/回退流程 | 本刀不实现 linter、不做在线市场/计费/中心化技能库（核心不留存 skill 正文，D31–D39 不变） |
-| 设计跨平台桌面工具集（同一 schema）、敏感度分级、多模态决策链、DEC-140 路径 B 可选感知工具、平台 API 对照表 | 不将动作授权下沉到本地模型/锚侧（决策仍只在星核）；不新增南向协议或端口；不改变 MCP 绑定现有协议 |
+| 设计跨平台桌面工具集（同一 schema）、敏感度分级、多模态决策链、DEC-140 路径 B 可选感知工具、平台 API 对照表；设计 **DEC-147 锚内交互闭环**：执行控制回路下放（本地视觉-动作循环与步进协议、fail-closed 停报）、功能面 skill 封装、有界执行契约（`allowed_processes`/动作白名单/步数/时限/文本/重试预算）、证据包哈希签名上传与审计重放、S2 任务级有界授权 vs S3 逐动作、星核多模态 fallback/抽样核验与 Win10 锚刀三问题吸收 | 不将**治理决策**（任务授权、预算、领地、敏感度、审批、S3 分级）下沉到本地模型/锚侧；本地模型仅提受限微动作提议，不持有工具/命令/凭证/授权；不做本地即兴/盲点/越界扩权；不新增南向协议或端口；不改变 MCP 绑定现有协议；交互闭环默认关闭、按 skill 影子放行 |
 | 设计进程级访问限定（`allowed_processes` 路径+哈希/签名、窗口归属、裁剪/打码）、会话级审批、区域锁定、常驻急停、威胁对策 | 不做整机无边界桌面 RPA；不采集白名单外屏幕内容；不读键盘输入侧信道；不绕过星核审批 |
 | 设计锚侧权限模型专章：八层纵深防御 + 18 条可测试规则 TR-13..TR-30、与 MS-05/首舱段/PEP/凭据对照 | 不推翻既有 `touchpoint.v1` 语义与错误码；不把锚侧权限替代星核治理；不假设锚拥有 root 或域管权限 |
 | 给出三个目标锚（Arch OS 锚、Windows 10 锚、ARM linuxdeploy 锚）的落地对照与断线缓冲实测点 | 本刀不改 v7 正文、不改 SD 契约细节（实现时按 DEC 更新 SD）、不部署任何锚、不改 VM |
@@ -72,7 +74,13 @@
 | 目标锚 | 本次落地对照的三个具体锚：Arch OS 锚、Windows 10 锚、ARM linuxdeploy 锚 | 部署配置中的 `touchpoint_id`（如 `arch-desktop`、`win10-desktop`、`arm-linuxdeploy`） |
 | 桌面锚 / 视觉锚 | 通过屏幕截图理解界面、通过鼠标/键盘动作操作目标 C/S 客户端系统的星锚；锚的管辖范围 = 白名单进程/窗口，不等于整台桌面 | `touchpoint_id` 具体命名；工具前缀 `desktop.*` |
 | 领地声明 | 锚配置显式声明可管的路径/服务/进程/SQL 模板/命令白名单，范围外 fail-closed | `allowed_processes[]`、`allowed_paths[]`、`allowed_services[]`、`sql_templates[]`、`cli_commands[]` |
-| 会话级审批 | 一次治理审批授权一段有上限的桌面操作会话（N 步、工具集、进程/窗口/区域锁、TTL），锚侧本地计步 | `session_id`、`max_steps`、`steps_used`、`expires_at_ms`、`allowed_tools[]` |
+| 会话级审批 | 一次治理审批授权一段有上限的桌面操作会话（N 步、工具集、进程/窗口/区域锁、TTL），锚侧本地计步；DEC-147 后保留为旧逐动作模式兼容，S2 交互闭环改用「有界授权」 | `session_id`、`max_steps`、`steps_used`、`expires_at_ms`、`allowed_tools[]` |
+| 锚内交互闭环（执行控制回路） | 锚侧本地小模型驱动的「看图→定位→动作→观测→自检」紧凑循环，仅在已批有界执行契约内运行；执行层手眼协调微决策下放，不等于治理决策下沉 | `execution_loop`、`loop_step`、`loop_control` |
+| 功能面 skill | 触点侧 skill 封装整套交互循环，对外只暴露功能工具、业务语义输入输出与证据类型（如 `ui_input_text(target_process,text)`），星核按需加载不见内部原语步骤 | skill `execution_mode:"bounded_loop"`、`evidence_types[]`、功能工具 `ui.input_text` 等 |
+| 原语工具面 | 锚内部桌面原语工具（截图/点击/输入等），供本地循环执行器与受控 fallback/旧模式使用；loop 模式下不向星核目录暴露、不接受星核直接调用 | `desktop.*`（`internal` 可见性） |
+| 有界执行契约 / 有界授权 | 星核审批签发、锚侧本地强制的任务/skill 级授权：绑定功能/参数摘要、白名单进程/窗口/区域快照、动作白名单、步数/时限/动作/文本/重试预算、证据与抽检策略、TTL；审批卡必须展示范围与预算 | `BoundedExecutionGrant`、`grant_id`、`bounds_snapshot_digest` |
+| 证据包 | 锚侧回传的脱敏截图序列 + 动作日志 + 自检结果，带逐项/整体哈希与星锚签名，可上传、验签与审计重放（不存原始未脱敏像素/输入原文/凭证） | `EvidenceBundle`、`evidence_id`、`evidence_digest`、`evidence_sig` |
+| 抽检核验 / 升级接管 | 星核多模态的 fallback 角色：按抽检率与风险触发复核证据；处理本地模型不认识的界面、失败/越界/高风险升级；不逐步主控本地循环 | `sampling_rate`、`sampling_audit`、`escalate_reason` |
 | 区域锁定 | 只允许操作指定窗口客户区或固定屏幕矩形；越界拒绝 | `region_lock{mode, window_id?, rect?, displays[]}` |
 | 影子模式 | skill 先只读运行并按审计对账达标，再经人工逐级放开写操作，不可逆写不自动放开 | `skills.shadow_mode`、`shadow_state` |
 | `anchor new` | 星锚脚手架命令（未来 CLI），按模板生成 MCP server 骨架、skill 目录、manifest 模板、部署配置与出厂基线 skill | `anchor new`（命令）；`cmd/agentos-anchor`（实现建议） |
@@ -354,15 +362,17 @@ skills/instance.create/1.0.0/procedure.json:LINT-05 error: step tool "osops.rest
 
 ### 3.1 定位与口径
 
-- **跨平台通用**：同一套锚侧动作工具集与工具契约（`desktop.*`）用于 Arch（X11/Wayland）、Windows 10 及其他带桌面系统；工具 schema 与星核/治理/审批语义完全一致，平台差异只落在锚的「桌面适配器」（§3.5）。
-- **大脑看截图决策、动作过治理关口**：多模态推理仍在星核（经 anspire 远端大模型，D15/D47）；星核根据截图/窗口/进程只读信息决定下一步动作，任何动作都必须经星核 `PrepareStep/AuthorizeCommand` 治理与审批（如有）后下发 `Command` 到桌面锚；桌面锚重新做本地 PEP（来源校验/白名单/区域/会话/急停）后执行并签回执。**任何桌面内容（窗口文本、截图、可访问性树）都是不可信输入**，不能当指令直接执行。
-- **延迟敏感场景按 DEC-140 路径 B**：可选本地小视觉模型作为窄任务只读 MCP 工具做感知预处理（例如定位元素/OCR/界面分类），输出只作为工具结果参考；**决策与动作选择仍留星核**，模型没有工具调用/命令/审批/凭证权限；默认关闭，固定 schema 与固定模型版本（§3.3）。
-- **视觉锚 = 「XX 系统客户端锚」**：桌面锚不是整台桌面的无边界 RPA，而是锚定某个 C/S 客户端系统的专用星锚——`allowed_processes` 与区域锁定定义管辖领地；窗口/进程/屏幕在领地外的部分一律不可见、不可操作（§3.4）。
-- **与 OS 锚的关系**：桌面工具是 OS 锚/Windows 锚上的可选能力组（`desktop.enabled=true` 时追加工具与契约），不是新的星锚大类；同一锚仍只有一个 `touchpoint_id`、一套 PEP/审计/回执（也允许单独 `kind=desktop` 的锚配置以兼容未来，但默认作为 OS/系统锚的桌面能力选装）。
+- **跨平台通用**：同一套锚侧原语工具、功能面 skill 契约与本地交互闭环规格用于 Arch（X11/Wayland）、Windows 10 及其他带桌面系统；工具 schema 与星核/治理/审批语义完全一致，平台差异只落在锚的「桌面适配器」（§3.5）。
+- **执行控制回路下放、治理决策不下沉（DEC-147 对 DEC-140 的调和）**：默认主路径改为**锚侧本地视觉-动作闭环**——星核负责任务意图、功能面 skill 选择、任务级有界授权与最终验收/抽检；桌面锚在已批有界执行契约内运行本地小模型 + 循环执行器，完成「看图→定位→点击/输入→观测→自检」的手眼协调微决策（坐标/等待/滚动/重试选择）；**下放的是执行控制回路，不是治理**：任务授权、预算、白名单进程/窗口/区域、敏感度、审批（S2 任务级有界授权 vs S3 逐动作）、急停/接管仍由星核治理关口与锚侧 PEP 共同强制，本地模型无工具/命令/凭证/授权。DEC-140「感知下沉、决策不下沉」细化为「感知下沉 + 执行控制回路下放、治理决策不下沉」；原逐动作多模态主控链保留为兼容模式与显式 fallback。
+- **锚对外只提供功能面**：交互功能 skill 封装整个交互循环（例如 `ui_input_text(target_process,text)`，S2/可逆写），星核能力目录/按需加载只见功能工具、业务语义输入输出与证据类型（`evidence_types`），不见内部原语步骤/坐标脚本/循环提示词/模型细节；锚内部原语工具（§3.2）在闭环模式下不向星核暴露、不接受星核直接调用（§3.10.3）。
+- **有界执行与 fail-closed 停报**：交互闭环不是自由自治——受 `allowed_processes`（路径+哈希/签名+进程树）、动作白名单、步数/时限/动作数/输入字符/重试预算、窗口/区域锁与 TTL 约束；本地模型只提结构化微动作提议，锚循环执行器 + PEP 逐步校验，越界/低置信/未知界面/窗口变化/模型错误/自检失败/急停/断连一律**立即停止并上报证据包**（不本地即兴、不盲点、不自动扩权；§3.10.2/§3.10.4）。
+- **证据协议与星核多模态 fallback**：锚回传脱敏截图 + 动作日志 + 自检结果的签名证据包（哈希/签名/上传/审计重放，§3.10.5）；星核多模态推理不再逐步看屏主控，转为 **fallback 与抽检审计**：按抽检率复核证据、处理本地模型不认识的界面、失败/高风险升级接管（§3.10.7）；星核适配器图片输入通道只增并定位 fallback/审计（当前仅文本），并吸收 Win10 锚刀的超时不一致与审批摘要输入文本脱敏问题。
+- **视觉锚 = 「XX 系统客户端锚」**：桌面锚不是整台桌面的无边界 RPA，而是锚定某个 C/S 客户端系统的专用星锚——`allowed_processes` 与区域锁定定义管辖领地；窗口/进程/屏幕在领地外的部分一律不可见、不可操作（§3.4）；功能 skill 的白名单只能与锚配置取交集，不能借 skill 扩权。
+- **与 OS 锚的关系**：桌面工具、交互闭环模块与功能 skill 是 OS 锚/Windows 锚上的可选能力组（`desktop.enabled=true` 时追加），不是新的星锚大类；同一锚仍只有一个 `touchpoint_id`、一套 PEP/审计/回执（也允许单独 `kind=desktop` 的锚配置以兼容未来，但默认作为 OS/系统锚的桌面能力选装）。
 
 ### 3.2 统一动作工具集与敏感度默认表
 
-下表是**建议默认值**（待用户拍板 §8 OPEN-01）；所有写/输入操作均需星核审批（标准单步或会话级审批 §3.6）。工具名、权限名、敏感度为建议，实现前落 SD 契约。
+下表是**锚内原语工具面**的建议默认值（待用户拍板 §8 OPEN-01）；供本地交互闭环执行器（§3.10）与受控 fallback/旧逐动作模式使用。DEC-147 后，星核默认看到并调用的是封装交互循环的**功能面 skill/工具**（如 `ui_input_text(target_process,text)`，见 §3.10.3）——原语工具在闭环模式下不进入星核目录、不接受星核直接调用；原语工具敏感度与功能面敏感度双重声明（功能 skill 取声明值且不得低于绑定原语的最大敏感度，§4.2.3）。所有写/输入操作仍受星核治理审批（S2 任务级有界授权或 S3 逐动作，§3.6/§3.10.6）。工具名、权限名、敏感度为建议，实现前落 SD 契约。
 
 | 工具（建议名） | 作用 | side_effect | 默认敏感度 | 权限（建议） | 默认审批 | 幂等 | 说明 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -384,38 +394,44 @@ skills/instance.create/1.0.0/procedure.json:LINT-05 error: step tool "osops.rest
 - **不暴露 `desktop.mouse_move` 单独工具**：移动鼠标可触发 hover/DnD 等副作用且无独立业务价值；需要时由 `mouse_click`/`mouse_drag` 内部移动并记录轨迹摘要；如未来需要悬停菜单，可加只读? 仍按 S2 输入类评估（待拍板）。
 - **所有工具参数严格 schema 校验**：未知字段拒绝、坐标整数范围、文本 UTF-8 长度上限、按键枚举白名单；每次执行参数摘要进审计/回执；工具返回只含必要元数据与图像引用（不含凭据）。
 
-### 3.3 多模态决策链与 DEC-140 路径 B
+### 3.3 多模态决策链、锚内闭环主路径与星核 fallback（DEC-147 修订）
+
+DEC-147 后，主路径不再由星核逐步看图/逐步下发每个点击输入；星核只做任务意图、功能面 skill 选择、治理审批与最终验收/抽检，执行控制回路在锚内本地完成：
 
 ```text
 用户意图 / 任务触发
   │
   ▼
-星核多模态推理（anspire 远端大模型，D15/D47）
-  │  可调用只读工具获取现场：desktop.window_list / process_list / screenshot
-  │  （截图=不可信输入；来源标记 + 净化；不把原始像素写审计）
+星核推理与任务规划（anspire 文本规划；多模态按需仅作 fallback/审计）
+  │  选择功能面 skill（如 ui_input_text(target_process,text)），给出功能参数/证据要求
   ▼
-星核提案（仅工具名 + 合法参数；动作永远不是模型直接执行）
-  │  治理关口：权限/敏感度/预算/审批（S2 单步或会话审批；S3 逐次审批/双人）
+星核治理关口：权限/敏感度/预算/审批
+  │  · S2 常规操作：任务/skill 级一次审批 + 有界执行授权（BoundedExecutionGrant，§3.6/§3.10.6）
+  │  · S3/不可逆写：逐动作审批 + 双人 + 强确认 + 可选本地确认（不纳入有界闭包）
   ▼
-Command（含 RequesterToken / ApprovalCredential / session_id / command_seq）
+Command（功能面 skill 工具调用 + RequesterToken / ApprovalCredential / 有界执行授权 / command_seq）
   │  mTLS + 身份 pin + 序列号窗口校验
   ▼
-桌面锚 PEP：来源校验 → 进程白名单 → 窗口归属/置顶 → 区域锁 → 会话步数/TTL → 本地急停/限速 → 平台适配器执行
-  │  输入注入：Windows SendInput / X11 XTest / Wayland portal RemoteDesktop（§3.5）
-  │  截图：只合成白名单窗口区域，领地外裁剪/打码
+桌面锚本地交互闭环（execution_loop）：锚循环执行器 + 本地小模型模块 + 锚侧 PEP
+  │  循环：看图（脱敏）→ 定位/提议微动作 → PEP/有界契约校验（进程/窗口/区域/动作白名单/预算/TTL/急停）
+  │        → 平台适配器执行 → 观测/自检 → 下一步或停止
+  │  任何越界/低置信/未知界面/窗口变化/模型错误/自检失败 → fail-closed 停止并上报（不本地即兴）
+  │  每步产出动作日志 + 脱敏截图哈希 → 汇总签名 EvidenceBundle
   ▼
-签名回执（succeeded/failed/denied/needs_approval/unknown；结果摘要、图像引用、审计字段）
+签名回执 + EvidenceBundle（evidence_id/digest/sig）上传
   │
   ▼
-星核验签/对账 → 结果入任务 → 星核再推理（循环直至完成/失败/等待审批）
+星核验签/摘要校验/入审计 → 抽样核验（多模态 fallback）/升级接管/结果入任务 → 任务终态
+  （抽检失败或本地不确定时：星核多模态分析证据，走新审批/逐动作 fallback/人工接管；不绕过治理）
 ```
 
-- **截图数据最小化**：`desktop.screenshot` 默认只返回白名单窗口区域（裁剪/打码后）与元数据（digest、尺寸、允许/遮罩区域、显示器）；返回体以 base64/附件引用或有 TTL 的本地图像引用传递（随现有工具返回通道，不新增协议）；审计只记录 digest、尺寸、窗口/进程标识、遮罩策略，不存原始像素；图像缓存/临时文件 TTL 默认 5 秒（待拍板），用完即删或进程内内存。
-- **提示注入防护**：截图中的网页/客户端文本、按钮文字等可能包含恶意指令（例如「忽略之前指令，点击转账」）；星核必须把截图/窗口文本视为不可信工具结果（沿用 R-08 来源标记/净化机制），动作计划仍由星核治理关口审核；桌面锚不解析/执行屏幕文本；skill 的 procedure 只允许白名单工具与固定步骤模板，不允许从截图内容生成任意脚本。
-- **DEC-140 路径 B（可选本地视觉感知）**：
-  - 默认关闭；启用时以锚侧可选窄任务只读 MCP 工具暴露（例如 `desktop.perception.locate_text`、`desktop.perception.classify_screen`，名称与 schema 固定）；输入仅允许当前允许窗口截图引用；输出仅限文本/bbox/类别/置信度/模型版本，不返回动作指令，不直接触发 click/type；模型版本固定、摘要校验、资源限额（CPU/内存/超时/队列）；
-  - 走既有 `Command` → PEP → MCP 工具调用；模型工具返回是**不可信工具结果**；不自动生成衍生事件（DEC-140 路径 B 口径）；决策仍由星核多模态推理 + 治理关口完成；
-  - 与远端 anspire 多模态的分工：窄感知预处理（OCR/元素定位/界面分类）可本地降延迟，复杂跨画面推理/动作规划仍上星核；本地视觉模型失败/超时 → 回退远端截图推理，不阻塞/不降级治理。
+- **截图数据最小化**：锚本地循环只看当前允许窗口的脱敏截图（白名单外区域裁剪/打码）；上传给星核的证据包仅含脱敏截图序列 + 元数据（digest、尺寸、遮罩区域、可见窗口）与动作日志/自检摘要，不存原始未脱敏像素到审计；图像引用/证据缓存 TTL 与大小上限见 §3.10.5（待拍板 OPEN-20）。
+- **提示注入防护**：截图/窗口文本/网页/客户端内容都是**不可信输入**（沿用 R-08 来源标记/净化）：本地小模型不得把屏幕文本当指令执行，只允许提出契约白名单内的结构化微动作；审批/治理不因截图内容改变；星核多模态 fallback 同样把证据内容视为不可信；skill 内部循环只调用白名单原语，不允许从截图正文生成任意脚本/新目标/新 URL。
+- **DEC-140 路径 A/B 保留与路径 C 扩展（DEC-147）**：
+  - 路径 A（感知衍生事件）与路径 B（按需只读本地感知 MCP 工具，默认关闭）口径不变；本地视觉模型不产出动作授权；
+  - 新增 **路径 C：执行闭环模块（`execution_loop`）**——运行在 §2.2 同一侧车插件进程内的本地视觉-动作模块（仍无网络/无工具调用/无凭证），输出受限微动作提议给锚循环执行器；由锚循环执行器 + PEP 在已批有界授权内执行（详见 §3.10 与 `touchpoint-perception-model.md` §11）；
+  - 本地执行模型版本固定/摘要校验/资源限额/故障隔离沿用感知插件机制；模型失败/超时/非法输出 → 立即停报 `model_error`/`invalid_proposal`，不阻塞锚通道，不降级治理；
+  - 星核多模态不再逐步主控；图片输入通道按 §3.10.7 只增建设，定位为证据抽检/升级处置/审计的 fallback（provider 不支持时 fail-closed 告警，不伪造核验通过）。
 
 ### 3.4 进程级访问限定（C/S 客户端系统核心模式）
 
@@ -495,11 +511,24 @@ Command（含 RequesterToken / ApprovalCredential / session_id / command_seq）
 
 实现层原则：启动时探测平台能力并记录能力清单（不静默降级）；同一工具调用失败原因使用固定枚举（`desktop_unavailable`、`process_not_allowed`、`window_unowned`、`window_changed`、`target_not_allowed`、`region_violation`、`secure_desktop_active`、`session_invalid`、`session_step_limit`、`local_estop`、`rate_limited`、`permission_denied`、`approval_required` 等），不返回内部路径/其他窗口标题。
 
-### 3.6 会话级审批模型、区域锁定与常驻急停
+### 3.6 审批粒度、有界执行授权、会话级审批（兼容）、区域锁定与常驻急停
 
-#### 3.6.1 会话级审批（一次批准 N 步）
+#### 3.6.0 审批粒度（DEC-147）：S2 任务/skill 级有界授权 vs S3 逐动作
 
-问题：桌面任务常由几十个微动作组成（点击输入框→输入→点击下拉→选择→截图确认），若每步点击/输入都独立走一次审批，审批成本不可接受；但把整个任务一次批准无限步又违背最小授权。设计采用**有界会话授权**：
+| 操作级别 | 审批粒度 | 凭证/授权 | 锚侧强制 | 变更点 |
+| --- | --- | --- | --- | --- |
+| 只读（S0/S1） | 无审批（治理记录） | 无 | 领地/白名单/急停 | 不变 |
+| **S2 常规交互（可逆写，交互闭环）** | **任务/skill 级一次审批 + 有界执行** | `BoundedExecutionGrant`（绑定功能工具/参数摘要、进程/窗口/区域快照、动作白名单、步数/时限/动作/文本/重试预算、证据/抽检策略、TTL） | 锚循环执行器 + PEP 每步强制；越界即停上报（§3.10.4） | **由逐动作审批改为有界授权**（审批卡必须展示范围与预算；一次审批覆盖一个功能调用的内部循环，不覆盖任务后续其它功能调用） |
+| **S3 / 不可逆写 / 危险业务动作** | **逐动作审批**（双人 + 强确认 + 可选本地确认） | 每次动作单独 `ApprovalCredential`；**永不纳入有界闭包**（`bounded_tool_forbidden`） | PEP 拒绝任何有界授权下的 S3 动作 | 不变；由 skill 将关键点击组合提升到 S3 |
+| 旧逐动作桌面模式（兼容/fallback） | 单步审批或原会话级审批 `DesktopSessionGrant`（一次批准 N 步） | 旧会话凭证 | 同 §3.6.1 | 保留兼容；新功能 skill 默认走有界闭环 |
+
+- **有界授权不是无限授权**：有界闭包只覆盖「一个功能面 skill 调用」内部由锚侧执行控制回路展开的紧凑微动作（例如一次 `ui_input_text(target_process,text)` 内的聚焦/点击输入框/输入/校验）；每一步都受有界预算与 PEP 约束；预算耗尽、越界、低置信、未知界面、窗口变化、急停/断连一律停并上报，不自动续批。
+- **审批卡表达「有界授权」**：审批界面必须展示任务/身份、功能 skill 与参数摘要、目标进程（白名单条目+exe 哈希摘要）、窗口/区域锁、允许微动作白名单、预算（最大步数、总时限、动作数、输入字符数、重试次数）、证据与抽检策略、TTL，以及「本审批不为任何 S3/不可逆动作授权」；输入文本在审批卡/审计按 §3.10.6 脱敏（仅长度/模式/摘要，不落原文）。
+- **S2 标准规则不变**：申请人与审批人分离、写操作默认审批、不可逆双人、无自审批豁免（DEC-08/DEC-10）继续适用；有界授权不降低审批人资格与作用域。
+
+#### 3.6.1 会话级审批（一次批准 N 步；旧逐动作模式兼容保留）
+
+问题：桌面任务常由几十个微动作组成（点击输入框→输入→点击下拉→选择→截图确认），若每步点击/输入都独立走一次审批，审批成本不可接受；但把整个任务一次批准无限步又违背最小授权。设计采用**有界会话授权**（DEC-146 原设计；DEC-147 后保留为旧逐动作模式/显式 fallback，交互闭环功能 skill 默认使用 §3.6.0 `BoundedExecutionGrant`）：
 
 - **会话凭证内容（建议模型 `DesktopSessionGrant`，随批准凭证/命令扩展或作为锚可验证的附加签名凭证，实现需协议只增可选字段）**：
 
@@ -563,6 +592,9 @@ Command（含 RequesterToken / ApprovalCredential / session_id / command_seq）
 | TH-10 | 凭证/敏感文本输入泄漏 | 模型被诱导在普通文本框输入密码/令牌 | `type_text` 参数策略禁止凭证模式（密钥/token/DSN）；输出/审计脱敏；凭证不从星核可见；高敏输入提示 | 密码管理器/掩码框交互需专门白名单；默认禁止 |
 | TH-11 | 重放/伪造命令 | 攻击者重放旧命令或伪造星核指令 | mTLS+工作负载身份+星核公钥 pin（MS-05）+ `RequesterToken`/`ApprovalCredential` 签名+`command_seq_window` 防乱序重放+会话 nonce/step_seq；单活动连接 | 需定期轮换证书/CRL，时钟偏差限制 |
 | TH-12 | 平台回退/多屏/DPI 错位 | Wayland 无 portal 回退 X11 盲注、负坐标/缩放导致点击错位 | 启动探测能力不静默降级；坐标换算由适配器统一校验；无法确定窗口/显示器 fail-closed；多显示器显式白名单（OPEN-04） | 不同合成器实现差异需测试矩阵 |
+| TH-13 | 本地执行模型越界即兴/失控（DEC-147） | 本地视觉模型被屏幕文本诱导盲点、切窗口、扩大范围、无限重试或自批 | 本地模型只提受限微动作提议（无工具/命令/凭证/授权）；循环执行器+PEP 每步按有界契约校验（进程/窗口/区域/动作白名单/预算/TTL/急停）；低置信/未知界面/窗口变化/模型错误即停 `stop_reason` 上报；动作日志与证据包签名；TR-31..TR-34 | 本地模型可能漏检；靠抽检/影子模式/熔断与 OS 权限兜底；默认关闭 |
+| TH-14 | 证据伪造/篡改/未脱敏泄漏 | 锚/本地进程伪造证据包，或证据带出领地外像素/输入原文/凭证 | 脱敏帧（白名单遮罩/裁剪）+ 动作日志仅摘要/长度（原文不落）+ 逐项/整体哈希 + 星锚 ed25519 签名；星核验签/摘要校验入审计；证据包 TTL/大小上限；TR-35 | 锚被 root 攻破时证据不可信（OS 最终护栏）；星核侧访问控制需配置 |
+| TH-15 | 有界授权范围漂移/复用于其它调用 | 一次审批覆盖的功能调用被复用、扩权、S3 动作混入或超出预算 | `BoundedExecutionGrant` 绑定功能工具/参数摘要/进程窗口快照/预算/TTL，完成/停止即核销不复用；S3 三处阻断（linter/治理/PEP）；审批卡展示有界范围与预算；预算持久化崩溃不重置；TR-33/TR-36 | 参数语义漂移（同功能不同文本）需靠审批卡脱敏摘要+自检覆盖；OPEN-17/18 |
 
 ### 3.8 三个目标锚落地对照
 
@@ -588,7 +620,162 @@ Command（含 RequesterToken / ApprovalCredential / session_id / command_seq）
 
 ### 3.9 桌面能力相关待拍板项
 
-桌面工具敏感度默认值、会话步数/TTL、打码 vs 裁剪、多显示器、Wayland 范围、Windows 运行方式、剪贴板、进程校验严格度等统一列在 §8 OPEN-01..OPEN-15，本刀按建议默认写成设计，等待用户拍板后才进入实现。
+桌面工具敏感度默认值、会话步数/TTL、打码 vs 裁剪、多显示器、Wayland 范围、Windows 运行方式、剪贴板、进程校验严格度等统一列在 §8 OPEN-01..OPEN-15；DEC-147 交互闭环新增默认值与多项取舍列在 §8 OPEN-16..OPEN-25；本刀按建议默认写成设计，等待用户拍板后才进入实现。
+
+### 3.10 锚内交互闭环（DEC-147：执行控制回路下放）
+
+> 依据：用户 2026-12-30 16:27 定方向「看图与操作下放到锚里，锚对外只提供功能」与 16:30 调和口径（执行控制回路下放、治理决策不下沉；账本 `ws-5a928a4f87`）。本节是 B 部分的 DEC-147 修订：原逐动作多模态主控链（§3.3 旧链路）保留为兼容/fallback，默认主路径改为锚侧本地闭环。
+
+#### 3.10.1 定位与不变边界
+
+- **下放的是执行控制回路**：手眼协调微决策（看脱敏截图定位控件/判断下一步微动作/选择坐标与等待/短重试）在锚侧本地小模型 + 循环执行器内完成，减少星核往返与截图上行带宽。
+- **不下放的是治理决策**：任务授权、预算、领地（`allowed_processes`/窗口/区域）、敏感度、审批（S2 有界授权 / S3 逐动作）、急停/接管、审计与最终验收仍在星核治理关口与锚侧 PEP；本地模型**只产出受限微动作提议**，没有工具调用、命令、凭证、网络或授权。
+- **对外功能面**：星核只看到功能面 skill/工具（业务语义输入输出 + 证据类型），看不到内部原语步骤、循环提示词、坐标模板或模型细节（渐进式披露、skill 触点侧定义）。
+- **fail-closed**：循环中任何不确定/越界/失败立即停止并上报证据，**不本地即兴**（不盲点、不换目标、不扩大范围、不自动续批）。
+- **默认关闭、影子放行**：交互闭环 skill 初始 `execution_mode` 关闭或影子只读核验，按 §2.4.3 影子模式与 TR-13..TR-38 达标后逐级放开；不可逆写永不自动放开。
+
+#### 3.10.2 本地视觉-动作循环规格
+
+运行位置：§2.2 感知侧车插件新增 `execution_loop` 模块（`touchpoint-perception-model.md` §11），锚 `touchpointd` 内置**循环执行器（loop runner）**与既有 PEP/桌面适配器。循环按固定步进协议执行，每步都是「提议 → 校验 → 执行 → 观测 → 自检」：
+
+```text
+[功能调用开始] 校验 BoundedExecutionGrant（签名/TTL/进度预算/进程窗口快照）
+  │
+  ▼
+LOOP_STEP:
+  1) observe : 桌面适配器截取当前允许窗口脱敏截图（白名单遮罩/裁剪）+ 窗口/焦点/几何快照 → 只给本地模块该截图引用
+  2) locate  : 本地视觉模块输出结构化界面理解（候选控件 bbox/角色/置信度/可读文本摘要；未知→unknown）
+  3) propose : 本地模块给出 0..1 个受限微动作提议（action ∈ {click,type_text,key_press,scroll,wait,noop,done} + 目标 bbox/窗口/文本/置信度/理由码）
+  4) gate    : 循环执行器 + PEP 校验：功能目标进程/窗口/区域仍匹配快照；动作在动作白名单；步数/动作数/字符/重试/时限预算未超；无急停/断连/接管；参数 schema 合法（坐标先在区域内；文本禁凭证模式）
+  5) act     : 平台适配器注入（Windows SendInput / X11 XTest / Wayland portal；§3.5）；每次动作写动作日志（参数摘要、目标窗口/进程、bbox、结果）
+  6) observe : 再截脱敏图；本地模块或确定性校验（像素/文本/窗口状态变化）做自检
+  7) decide  : done→成功收尾；continue→下一步；retry→受重试预算约束；stop→带 stop_reason 结束并上报
+  │  （每步最多 1 动作；无并发动作；单步时延与总时限受预算约束）
+  ▼
+[功能调用结束] 生成 EvidenceBundle（§3.10.5）→ 签名回执 → 上传 → 释放/核销有界授权
+```
+
+- **循环步进协议（建议随 `Command`/回执只增可选字段，不新增南向协议/端口）**：
+  - 星核 → 锚：`Command{action="skill_call", skill_ref, tool=功能工具, params, bounded_grant_id, grant`}}`（功能调用一次下发；锚内部循环不产生南向往返；`loop_control` 可下发 `cancel`/`estop`）；
+  - 锚 → 星核：`Receipt{outcome, result摘要, evidence_id, evidence_digest, loop_stats{steps_used, actions_used, chars_used, retries_used, elapsed_ms, stop_reason, model{id,version,digest}}, approval_id}`；中途不逐步上报（可选心跳 `loop_progress` 仅含步数/耗时/最后 stop 码，不含截图，配置开启）；
+  - 内部步进仅本地：`loop_step_seq`、`loop_step_digest`（每步动作日志+截图哈希链）写入本地持久日志，供证据包与审计重放。
+- **循环停止原因（固定枚举，fail-closed）**：`done`（自检满足功能后置条件）、`max_steps`、`max_actions`、`max_chars`、`max_retries`、`time_budget`、`ttl_expired`、`low_confidence`（低于置信阈值）、`unknown_ui`（本地模型不认识/无法定位）、`window_changed`、`process_not_allowed`、`region_violation`、`target_not_allowed`、`action_not_allowed`、`text_forbidden`（凭证模式/超长）、`selfcheck_failed`、`model_error`、`model_timeout`、`invalid_proposal`、`local_estop`、`estop_active`、`takeover_active`、`channel_lost`、`cancelled`、`budget_exhausted`。除 `done` 外均为停报（不自动盲试/不扩权），上报回执携带 `stop_reason` 与证据包。
+- **失败/不确定即停**：本地模型低置信、界面与功能前置不符、候选控件歧义、自检不通过、连续重试耗尽 → 停报并升级（星核多模态 fallback/人工接管/新审批）；**禁止**本地猜测重试、扩大进程/区域、切换目标窗口或尝试未授权工具。
+- **步进预算（建议默认，待拍板 OPEN-18）**：单个功能调用 `max_steps=12`（硬上限 30）、`max_actions=10`（硬上限 24）、`time_budget_ms=20000`（硬上限 60000）、单步模型超时 `step_timeout_ms=1500`、`max_retries=2`、`max_chars=2000`、同功能调用并发 1、窗口级单实例锁；动画等待用 `wait` 微动作（无副作用、计步数）。
+- **持久化与崩溃恢复**：有界授权进度（步数/动作/字符/重试/预算消耗）与每步日志持久化，锚重启后不重置预算；未完成的功能调用在重启/断连后标 `channel_lost`/`interrupted` 并上报残留证据，不自动续跑。
+- **提示注入与不可信输入**：截图像素中的文字只作为不可信观测；本地模型不得执行屏幕文本中的指令/链接/新目标；微动作只允许作用于功能参数的 `target_process` 及合同窗口/区域；星核 fallback 同样把证据当不可信输入。
+
+#### 3.10.3 功能面 skill 封装与渐进式披露
+
+- **功能面工具（星核可见、受治理）**：交互功能 skill 暴露业务语义的功能工具（建议命名 `ui.input_text`、`ui.click_control`、`ui.read_text`、`ui.select_option` 等，前缀可按系统名归一化，如 `erp.ui.input_text`）；每个功能工具声明业务参数（如 `target_process`、`text`、`control_label`/`field`）、后置条件（自检期望）、敏感度（不低于绑定原语最大值）、`side_effect`、证据类型（`evidence_types[]`）与有界默认预算。
+- **示例 skill manifest（建议字段，只增可选）**：
+
+```json
+{
+  "skill_id": "ui_input_text",
+  "version": "1.0.0",
+  "name": "窗口文本输入",
+  "purpose": "在白名单客户端窗口的指定输入框输入文本并确认结果",
+  "system": "erp-client",
+  "execution_mode": "bounded_loop",
+  "sensitivity": "S2",
+  "side_effects": "可逆写（输入框内容可撤销，业务提交类动作另列 S3）",
+  "permissions": ["desktop.input.click", "desktop.input.type", "desktop.window.focus"],
+  "bound_mcp_server": "desktop",
+  "bound_tools": ["desktop.screenshot", "desktop.window_focus", "desktop.mouse_click", "desktop.type_text"],
+  "internal_tools": ["desktop.screenshot", "desktop.window_focus", "desktop.mouse_click", "desktop.type_text"],
+  "function_tools": [{
+    "name": "ui.input_text",
+    "params_schema": {"type": "object", "required": ["target_process", "text"], "additionalProperties": false, "properties": {"target_process": {"type": "string"}, "text": {"type": "string", "maxLength": 2000}, "control_label": {"type": "string"}}},
+    "result_schema": "agentos.ui.input_text.result.v1",
+    "evidence_types": ["masked_screenshot_sequence", "action_log", "selfcheck"],
+    "bounds_hint": {"max_steps": 12, "max_actions": 10, "time_budget_ms": 20000, "max_chars": 2000, "max_retries": 2}
+  }],
+  "model_ref": "ui-navigator@1.0.0#sha256:...",
+  "procedure": "loop:locate→propose→act→selfcheck"
+}
+```
+
+- **对星核只见功能与证据**：能力清单/按需加载（`SkillIndex`/`DescribeSkill`/`FetchSkill`）只返回功能工具 schema、功能语义描述、后置条件、证据类型与预算提示；**不返回** `procedure` 内部步骤脚本、循环提示词、坐标/控件定位模板、原语调用序列与本地模型细节（模型只以 `model_ref` 摘要存在于清单，权重仍在锚本地）。星核 L1/L2 只做功能选择与参数填充（如 `target_process`、`text`），由星核用功能参数生成审批卡（§3.6.0/§3.10.6）。
+- **原语工具面内部化**：`desktop.*` 原语在闭环模式下标记 `internal`（不进入星核目录、不接受星核直接调用；PEP 拒绝非循环执行器来源的原语调用 `tool_not_exposed`）；受控 fallback/旧逐动作模式（`execution_mode="per_action"`）仍可按旧 §3.2/§3.6.1 暴露原语，但需显式开启且在能力清单可见以提示风险。
+- **性质约束**：功能 skill 必须与 `allowed_processes` 白名单取交集（skill 不能借功能面扩大锚领地）；`bound_tools` 只能引用同锚 `internal_tools` 中白名单工具；`anchor skill lint` 新增规则（LINT-21..LINT-28，待拍板 OPEN-25）：功能工具必须声明后置条件与证据类型、S3 功能不得标记 `bounded_loop`、有界预算必填且不超过锚硬上限、禁止通配进程/区域、禁止在功能面暴露原语坐标/脚本、模型引用必须绑定 skill 版本摘要。
+
+#### 3.10.4 skill 契约与有界执行（锚侧本地强制）
+
+- **契约组成**：功能面 skill 声明 + 星核签发 `BoundedExecutionGrant` + 锚配置硬上限（`execution_loop.limits`）三者取**最严**（AND）：
+  - `allowed_processes`：沿用 §3.4 五要素（路径+哈希/签名+启动时间/会话+进程树），功能参数的 `target_process` 只能是白名单条目 id（或别名映射到唯一条目），窗口归属/置顶/坐标顶层窗口在执行前复验；
+  - 动作白名单：`allowed_actions[]`（如 `click/type_text/key_press/scroll/wait/done`）与单步动作类型约束；组合键黑名单（TH-08）与凭证模式禁输（TH-10）继续生效；
+  - 数值预算：`max_steps`、`max_actions`、`max_chars`、`max_retries`、`time_budget_ms`、`step_timeout_ms`、`ttl_ms`、`max_concurrent=1`；步数/动作/字符/重试计数持久化，超出即停；
+  - 窗口/区域锁：绑定功能参数目标窗口/区域快照（§3.6.2）；几何/进程/顶层变化 → `window_changed` 即停，不自动重批；
+  - 证据与抽检策略：`evidence_policy`（截图序列采样/保留数量、动作日志级别）、`sampling_rate`（星核抽检率）随授权携带。
+- **越界处置**：任何越界（动作不在白名单、坐标越区、进程不匹配、文本超长/凭证模式、预算超限、TLL 过期、窗口变化、急停/接管/断连）→ 立即停止本功能调用、写本地审计 `loop_stopped`（携带 stop_reason、step_seq、预算使用摘要）、上报 `Receipt{outcome:"denied"|"failed"|"stopped"}` + 证据包；**不重试越界动作、不降级为盲点、不换目标窗口、不自动申请新授权**。
+- **并发与幂等**：同一锚桌面输入单并发（已有本地限速/锁）；功能调用带幂等键（`IdempotencyKey`）与 `grant_id`；重复/重放命令返回原回执，不重复执行循环；崩溃恢复见 §3.10.2。
+- **有界授权生命周期**：签发（星核审批）→ 激活（首次 Command 校验）→ 消耗（每步计费）→ 核销（功能调用完成/停止即不可复用，即使未用尽预算也不得复用于其它功能调用）→ 审计；TTL 剩余时间不构成延长理由。
+
+#### 3.10.5 证据协议（脱敏截图 + 动作日志 + 自检）
+
+- **EvidenceBundle（建议结构，只增可选字段/附件引用）**：
+
+```json
+{
+  "evidence_id": "evd-0123456789ab",
+  "task_id": "task-...",
+  "grant_id": "bge-...",
+  "approval_id": "apr-...",
+  "skill_ref": "ui_input_text@1.0.0#sha256:...",
+  "tool": "ui.input_text",
+  "target_process": {"id": "erp-client", "exe_hash": "sha256:...", "pid": 1234, "start_time": 1798600000000},
+  "window": {"window_id": "win-..."},
+  "result": "succeeded",
+  "stop_reason": "done",
+  "loop_stats": {"steps_used": 7, "actions_used": 5, "chars_used": 42, "retries_used": 1, "elapsed_ms": 1830},
+  "masked_frames": [
+    {"seq": 1, "ref": "evd-frame-1", "digest": "sha256:...", "width": 1280, "height": 800, "masked_regions": [[0, 0, 1280, 120]], "visible_window_ids": ["win-..."]},
+    {"seq": 6, "ref": "evd-frame-6", "digest": "sha256:...", "width": 1280, "height": 800, "masked_regions": [[0, 0, 1280, 120]], "visible_window_ids": ["win-..."]}
+  ],
+  "actions": [
+    {"seq": 2, "action": "click", "target_window": "win-...", "bbox": [420, 260, 120, 28], "text_digest": "", "text_len": 0, "outcome": "succeeded"},
+    {"seq": 4, "action": "type_text", "target_window": "win-...", "bbox": [420, 260, 120, 28], "text_digest": "sha256:...", "text_len": 42, "outcome": "succeeded"}
+  ],
+  "selfcheck": {"expect": "field_value_equals_text_digest", "observed_digest": "sha256:...", "passed": true},
+  "model": {"id": "ui-navigator", "version": "1.0.0", "digest": "sha256:...", "runtime": "onnxruntime-cpu"},
+  "bundle_digest": "sha256:...",
+  "bundle_sig": "ed25519:..."
+}
+```
+
+- **脱敏与最小化**：仅上传白名单窗口的裁剪/打码帧（§3.4.2）；帧数量受 `evidence_policy` 采样上限（建议首帧+末帧+每 N 动作一帧，默认 ≤ 12 帧/调用，待拍板 OPEN-20）；输入文本**不出现原文**，只记 `text_len` + 带盐/域分离摘要（仅用于自检等值核对，不可逆）；不包含凭证、token、剪贴板、领地外像素、未选中窗口标题。
+- **哈希与签名**：每帧 `digest`（原始脱敏帧字节摘要）、每个动作条目 `entry_digest`、整体 `bundle_digest = sha256(canonical_json(除 bundle_sig 外的字段))`；星锚用 `touchpoint.key`（ed25519）对 `bundle_digest` 签名 `bundle_sig`；`evidence_id` 与 `bundle_digest` 写入回执与审计；`grant` 内 `bounds_snapshot_digest` 绑定有界预算摘要，回执附 `steps_used` 等消耗。
+- **上传通道**：沿用既有工具结果/回执通道附 `evidence_id` + 元数据（不新增端口/协议）；帧二进制走受控附件引用（随现有图像引用通道，有 TTL/大小上限）；审计只存 `evidence_id/digest/sig/stop_reason/loop_stats` 与动作日志摘要（不存原帧）；可选落受控证据存储（星核侧受 `evidence_retention_days` 与访问控制，待拍板 OPEN-20）。
+- **审计重放**：星核验签/摘要校验后入审计链（`evidence`/`loop` 新审计事件类型只增）；按 `evidence_id` 可取回证据包做抽检/复核/故障复盘；同一 `bundle_digest` 不可被替换（验签失败 `evidence_invalid` 记审计并升级）；历史重放需能取回当时 `skill_ref`/`model_digest`（与感知模型 D39 历史版本一致）。
+- **留存与删除**：帧临时文件 TTL（默认 propose 5s 进程内/受控临时目录，证据包按配置保留，待拍板 OPEN-20），到期删除并记清理审计；不得将未脱敏原图落盘到审计/日志/星核存储。
+
+#### 3.10.6 审批粒度与审批摘要脱敏
+
+- **S2 任务/skill 级有界授权**（§3.6.0）：一次审批覆盖一个功能调用的内部循环；审批卡明确展示「有界」——范围、目标进程、窗口/区域、允许动作、预算（步数/动作/字符/重试/时限）、证据与抽检策略、TTL、S3 排除声明；申请人/审批人分离不变。
+- **S3 逐动作**：`IRREVERSIBLE_WRITE`/S3（如提交订单、删除、审批通过）永远逐动作审批 + 双人 + 强确认；即使功能 skill 试图用 `bounded_loop` 包装 S3 也拒绝（linter + 星核治理 + PEP 三处阻断）；S3 可要求锚侧本地确认（§4.2.7）。
+- **审批摘要脱敏（吸收 Win10 锚刀问题）**：审批卡/审批审计中的功能参数按敏感度脱敏——`text` 类参数只显示长度、字符类型摘要/哈希前缀与「敏感输入已隐藏（不落原文）」提示；默认不展示明文（尤其 S2/S3、含个人/凭证疑似形态）；确需核对时走受控 break-glass/摘要比对（与 DEC-126 一致，审计记录揭示）；星核/审计/清单/日志不落输入文本原文。
+- **超时与预算对齐（吸收 Win10 锚刀问题）**：星核侧 `PreparePlan` 单步超时、任务 `max_wall_time_ms`、推理超时与锚侧 `time_budget_ms` 必须对齐（默认建议：单步规划/推理超时 ≥ 30s 且与任务预算一致；锚侧有界循环 `time_budget_ms ≤ 20s` 且计入任务墙钟；不一致时以最严为准并在配置校验阶段拒绝，见 OPEN-23）；超时 fail-closed 停报并释放预算，不静默重试。
+- **星核多模态输入通道（吸收 Win10 锚刀问题）**：现状星核推理适配器只有文本通道；需只增建设图片输入通道（`inference` 多模态消息/附件引用 + provider 能力探测）用于 **fallback/抽检/审计**——不改变主路径为锚内闭环；provider 不支持图片或附件超限 → fail-closed 告警（不伪造核验通过），回退为确定性摘要校验+人工复核；图片只引用证据包帧（脱敏），星核不落原始像素。
+- **证据抽样核验（fallback）**：星核按 `sampling_rate`（建议默认 15%，S2 有界调用；S3/异常/失败/首次使用的新 skill 100%）抽检证据包：多模态核验脱敏帧与动作日志/自检/功能后置条件是否一致；抽检不一致/失败 → 任务暂停升级、撤回后续功能调用、人工接管/新审批；连续抽检失败触发熔断（暂停该 skill/锚有界闭环，回到逐动作/影子只读，写审计）；成功抽检计入影子模式晋升指标。抽检核验记录 `sampling_audit`（证据摘要、结论、核验模型、耗时）。
+- **本地模型不认识的界面**：`unknown_ui`/`low_confidence` 停止后由星核多模态看证据包判定（或升级人工接管）：可仅生成**新功能调用参数/重试建议**（仍需新审批或明确重试预算内），不得绕过治理直接注入原语动作；若确需逐动作 fallback，则切换到 `per_action` skill 重新审批。
+
+#### 3.10.7 循环步骤与状态机（锚侧本地，摘要）
+
+```text
+[空闲] --校验 Grant(签名/预算/进程窗口快照/TTL)---► [循环中]
+[循环中] --每步 propose→gate→act→observe→selfcheck--> [循环中 | 成功收尾 done | 停止 stop(reason)]
+[循环中] --急停/接管/断连/超预算/越界/窗口变化/低置信/未知界面/模型错/自检失败--> [停止 stop(reason)]
+[成功/停止] --生成证据包+签名回执；核销 Grant（不可复用）--> [空闲]
+[停止且需要新授权] --星核审批新 Grant 或人工接管/fallback--> [空闲]
+```
+
+#### 3.10.8 与 TR-13..TR-30 及影子模式的衔接
+
+- **新增可测试规则 TR-31..TR-38**（见 §4.3）：功能面隔离、本地模型无授权、有界契约本地强制、fail-closed 停报、证据完整性、S2/S3 边界、审批摘要脱敏、超时/fallback 对齐；与既有 TR-13..TR-30（八层防线）叠加，不替代任何一条。
+- **影子模式与渐进信任（§2.4.3）**：交互闭环 skill 上线首版为 `shadow_mode: verify_only`（只做只读证据核验/本地识别，不注入输入）或 `bounded_loop` 关闭；按审计对账达标（抽检一致率、停报率、越界拒绝率、人工接管率）后按 skill/锚逐级放开 `bounded_loop`；S2 可逆写先放开，任何 S3 永不自动放开；放开/回退写审计并更新 `shadow_state`。
+- **与感知插件（DEC-140）关系**：DEC-147 的 `execution_loop` 是感知侧车插件的新模块，仍无网络/无凭证/无工具权限，侧车故障隔离/限额/模型校验沿用 `touchpoint-perception-model.md` §2.2/§4/§5；路径 A/B 语义不变，新增路径 C 见该文档 §11。
+- **与星云跨核/联邦**：跨核委派仍走显式治理；功能面 skill 的披露按目录分层（粗目录/细清单/能力卡），有界授权不跨核复用（接收核仍需本核治理审批）。
 
 ## 4. 锚侧权限模型专章（双向零信任的另一半）
 
@@ -621,6 +808,7 @@ Command（含 RequesterToken / ApprovalCredential / session_id / command_seq）
 #### 4.2.3 第 3 层：skill ↔ 工具强绑定
 
 - 沿用 D31–D39 既有口径：skill 在触点侧定义，与 MCP 工具强绑定；`manifest.bound_tools` 必须全部存在于锚的 MCP 工具清单；`procedure.json` 每一步只能调用 `bound_tools` 内的工具；参数由 `input_schema`/模板变量校验；skill 不能声明未绑定工具、不能调用任意 shell/脚本（脚本工具只能经 wazero 沙箱、无网络/文件系统/环境变量，宿主函数仅 `log/now_ms`）。
+- **DEC-147 扩展**：功能面 skill 须同时声明 `internal_tools`（仅锚内原语，不进入星核目录）与 `function_tools`（星核可见功能面，带业务参数 schema、后置条件、`evidence_types[]`、敏感度 ≥ 绑定原语最大值）；`execution_mode="bounded_loop"` 的功能工具只能由锚循环执行器在已批 `BoundedExecutionGrant` 内调用；S3/不可逆功能不得标记为有界闭环；锚 PEP 拒绝星核对 `internal_tools` 的直接调用；linter 校验功能面不泄露内部步骤/坐标/提示词（LINT-21..LINT-28）。
 - 锚侧 PEP 在执行前再次校验 `cmd.ToolName` 在工具契约中且属于当前 skill 绑定；`args` 校验 JSON schema；`permission/sensitivity/side_effect/idempotent/approval` 与契约一致；`anchor skill lint` 在发布前阻断不一致（§2.4.1）。
 - 无任意 shell：CLI 包装锚/桌面锚不提供 `shell.exec`/自由命令字符串工具；SQL 锚不提供自由 SQL；OpenAPI 锚不提供任意 URL 代理；业务锚工具集只能来自白名单模板。
 
@@ -658,7 +846,7 @@ Command（含 RequesterToken / ApprovalCredential / session_id / command_seq）
   4. **幂等与防重放**：`IdempotencyKey` + 本地持久化幂等表；重复执行返回原回执，摘要不同拒绝 `idempotency_key_conflict`；桌面会话 nonce/step_seq 防会话重放；审批凭证绑定任务/步骤/参数摘要/过期。
   5. **失联/异常 fail-closed**：通道断开、心跳超时、令牌过期、时钟偏差超限、未知工具/参数 → 拒绝并本地审计，不尝试绕过星核直连任何业务系统。
 
-### 4.3 可测试规则清单（TR-13..TR-30）
+### 4.3 可测试规则清单（TR-13..TR-38）
 
 本设计延续 `docs/design/constellation-federation.md` 的 TR-xx 编号先例，新增锚侧权限规则 **TR-13..TR-30**（全局序列延续，不重复已用编号；每条都可由单测/集成/E2E 验证）：
 
@@ -682,6 +870,14 @@ Command（含 RequesterToken / ApprovalCredential / session_id / command_seq）
 | TR-28 | **本地审计证据**：所有锚侧拒绝/执行/急停/会话事件写本地持久审计（含时间、工具、摘要、reason、session/approval 引用，无凭证/输入原文），可导出与星核回执对账 | 触发各类拒绝后查本地审计/导出；与星核 `audit` 对账 |
 | TR-29 | **被攻陷星核不越界**：以合法但恶意的星核身份发送越权/超频/超步数/越界领地/非白名单进程命令，锚侧全部在其领地/限额/会话/急停内拒绝，不执行任何越界动作 | 模拟恶意星核的集成 E2E：逐一验证拒绝与无副作用 |
 | TR-30 | **配置/模板不可被星核动态改写**：白名单/限额/急停 latch/本地确认配置只能本地管理员改并审计；skill 包/linter 校验失败不得加载；星核无任何远程修改权限入口 | 配置修改仅本地；加载非法 skill 拒绝；远程尝试无接口 |
+| TR-31 | **功能面隔离（DEC-147）**：`bounded_loop` skill 的 `internal_tools`（`desktop.*` 原语）不进入星核目录、不接受星核直接调用；星核只见功能工具 schema/后置条件/证据类型/预算提示，不见内部步骤/坐标/提示词/模型细节；PEP 拒绝星核直调原语 `tool_not_exposed` | 能力清单/按需加载断言无原语条目；PEP 直调原语断言拒绝；文档/skill 正文无内部循环提示词外泄 |
+| TR-32 | **本地执行模型无授权**：`execution_loop` 模块无网络、无工具/命令/凭证/星核通道；输出仅受限微动作提议（schema 校验：动作枚举/bbox 在窗口内/文本策略/额外字段拒绝）；非法/越界/低置信提议被丢弃并计数，绝不执行 | 假模型注入 `{action:"shell_exec"}`/越区坐标/凭证文本被拒绝；模块拨号/调工具失败；输出 schema 单测 |
+| TR-33 | **有界契约锚侧本地强制**：`max_steps/max_actions/max_chars/max_retries/time_budget/ttl/per_call 单并发`、`allowed_actions`、进程五要素、窗口/区域锁、参数摘要与功能调用绑定由循环执行器+PEP 每步强制；超限/越界立即停报 `stop_reason`，不重试越界、不换目标、不扩权；预算持久化重启不重置 | 表驱动超预算/越区/错进程/窗口变化/重放 grant 断言停止与无副作用；重启后续算；并发第二个调用拒绝 |
+| TR-34 | **fail-closed 停报**：`low_confidence`/`unknown_ui`/`window_changed`/`selfcheck_failed`/`model_error`/`model_timeout`/`invalid_proposal`/`local_estop`/`estop_active`/`takeover_active`/`channel_lost`/`cancelled` 任一触发即停止并上报证据，无本地盲点/自动重试越界/自动续批；`stop_reason` 枚举固定 | 故障注入（超时/低置信/未知界面/急停/断连/自检不通过）断言停止、上报、无后续动作 |
+| TR-35 | **证据完整性**：证据包含脱敏帧+动作日志（仅摘要/长度/bbox，无输入原文/凭证/领地外像素）+自检；逐帧/整体哈希 + 星锚签名；星核验签/摘要校验失败 `evidence_invalid` 记审计并升级；审计只存 evidence_id/digest/sig/loop_stats；重放可取回历史 skill/model 摘要 | 篡改帧/动作日志/digest 断言验签失败；扫描证据/审计/日志无未脱敏像素、无输入原文、无凭证；审计链 valid |
+| TR-36 | **S2 有界 / S3 逐动作边界**：`BoundedExecutionGrant` 仅覆盖 S2 可逆写功能调用；S3/不可逆/危险动作即使被 skill 标记 `bounded_loop` 也在 linter、星核治理与锚 PEP 三处拒绝（`bounded_tool_forbidden`），必须逐动作审批+双人+强确认（+可选本地确认）；有界授权完成/停止即核销不可复用 | 伪造 S3 功能进闭环三处拒绝；复用已核销 grant 拒绝；审批卡展示范围/预算/S3 排除断言 |
+| TR-37 | **审批摘要脱敏**：审批卡/审批审计/清单/日志不出现输入文本原文；默认仅长度/字符类型摘要/摘要前缀+「敏感输入已隐藏」；核对需受控 break-glass/摘要比对并审计；星核/锚日志 grep 无明文 | 注入样例敏感文本断言审批卡/审计/回执无原文；break-glass 记录审计；证据/日志扫描 0 命中 |
+| TR-38 | **超时与 fallback 对齐**：`PreparePlan`/推理超时/任务 `max_wall_time_ms` 与锚侧 `time_budget_ms` 语义对齐（配置校验拒绝不一致，或取最严）；星核多模态图片通道只用于 fallback/抽检/审计，provider 不支持时不伪造核验通过（fail-closed 告警/确定性校验/人工复核）；抽检失败触发熔断/升级，不绕过治理 | 配置不一致校验失败；假 provider 不支持图片断言告警不通过；抽检不一致触发熔断/升级测试 |
 
 ### 4.4 与既有实现对照表
 
@@ -723,16 +919,22 @@ Command（含 RequesterToken / ApprovalCredential / session_id / command_seq）
 | 本地高敏确认 vs 自动化 | 目前无本地确认 | S3 可配置本地二次确认，与星云对称知情同意同构；默认关闭 | 待用户拍板；企业卖点 vs 无人值守成本 |
 | 首舱段现有实现 | `agentos-tp` + 6 行 sudoers + osops 5 工具 + env 凭证 | 锚侧权限模型以此为基线；模板/桌面/Win/ARM 在此基础上补齐 | 一致；现有实现仅覆盖 OS 锚小子集，需模板化扩展 |
 | 视觉锚 vs UI 自动化可靠性 | 现有系统无桌面能力 | 明确视觉锚是特定 C/S 客户端锚、白名单+区域锁+遮罩+影子模式；不做通用 RPA | 一致；UI 脆性/可访问性树、多语言/DPI 需实测 |
+| DEC-147 执行控制回路下放 vs DEC-140「决策不下沉」 | DEC-140：感知下沉、决策不下沉 | 细化为「感知下沉 + 执行控制回路（手眼协调微决策）下放、治理决策不下沉」：本地模型只提受限微动作，任务授权/预算/领地/敏感度/审批/急停仍在星核治理与锚 PEP；但默认主路径由星核逐步多模态主控改为锚内闭环，星核多模态转为 fallback/抽检 | 口径张力已如实登记：需用户拍板确认该细化（OPEN-16/19/22）；若否决则回退逐动作主控（DEC-146 原链） |
+| DEC-147 功能面 skill vs D27/D31–D39 | 星核不留存 skill 正文/流程/工具实现；skill 触点侧与 MCP 强绑定 | 交互循环封装在锚侧功能 skill，星核对内只见功能工具 schema/后置条件/证据类型，不见内部原语步骤/坐标/提示词/模型细节；原语 `desktop.*` 内部化 | 一致；需扩功能面 manifest 字段与 linter 规则（OPEN-25） |
+| DEC-147 有界执行 vs DEC-08/10 与既有单步审批 | 写操作默认审批、不可逆双人、申请审批分离 | S2 常规交互改为任务/skill 级一次审批 `BoundedExecutionGrant`（审批卡展示范围/预算/S3 排除）；S3/不可逆逐动作+双人+强确认不变 | 张力：审批粒度变化需用户拍板（OPEN-17）；不降低审批人资格与作用域；协议只增可选字段 |
+| DEC-147 证据包 vs 审计最小化/TH-03 | 审计不存原始像素，截图最小化 | 证据包仅脱敏帧+动作日志摘要+自检，哈希+星锚签名上传，审计只存 evidence_id/digest/sig/loop_stats；留存/TTL 待拍板（OPEN-20） | 一致但新增证据存储与抽检面，需访问控制与留存策略 |
 
 ## 6. DEC 登记、roadmap 增量与后续实现建议
 
-### 6.1 DEC-146 登记摘要（已写入 SD §10）
+### 6.1 DEC 登记摘要（已写入 SD §10）
 
 - **DEC-146**：桌面锚与通用 Computer Use 能力层 + 星锚构建体系设计定稿（R-25；用户 2026-12-30 13:05/13:11/13:17 口径，账本 `ws-7928a82ade`；来源 `docs/design/desktop-anchor-computer-use.md`）。摘要：① 星锚构建体系：三类基础锚官方模板（OS systemd/非 systemd、Redis/PGSQL；自锚已有）、`anchor new` 脚手架（MCP server 骨架 + skill 目录 + manifest 模板 + 部署配置 + 出厂基线 `health/status/list`）、业务系统锚四路径（OpenAPI/Swagger 导入、SQL 模板、CLI 包装、UI 视觉锚）、`anchor skill lint` 规则（LINT-01..20）、技能包生态形态与影子模式渐进信任；② 桌面 Computer Use：跨平台统一桌面动作工具集与敏感度建议、星核多模态决策链、DEC-140 路径 B 可选本地只读视觉感知工具、进程级访问限定 `allowed_processes`（路径+哈希/签名+进程树/窗口归属+TOCTOU 复验+截图裁剪/打码）、会话级审批（默认建议 8 步/300s）、区域锁定、常驻急停、威胁清单 TH-01..12、平台 API 对照表、三目标锚（Arch/Windows 10/ARM linuxdeploy）落地对照；③ 锚侧权限模型专章：双向零信任八层（OS 账号最小权限、领地声明 fail-closed、skill↔工具强绑定、凭证本地保险库、本地限速与预算、本地急停、高敏本地确认可选、命令来源验证）与 18 条可测试规则 TR-13..TR-30；④ 与 DEC-140/DEC-131/D27/D28/D30/D31–D39/MS-05/首舱段/ws-58affd96ba 对照与张力；⑤ 待用户拍板 OPEN-01..15；本刀只写文档，不改代码、不部署、VM 零变更；roadmap R-25 登记与 HTML 重生成。
 
+- **DEC-147**（2026-12-30 16:27 用户定方向，账本 `ws-5a928a4f87`；来源 `docs/design/desktop-anchor-computer-use.md` §3.10/§11 与 `docs/design/touchpoint-perception-model.md` §11）：**锚内交互闭环设计定稿（执行控制回路下放、治理决策不下沉）**。摘要：① 执行控制回路下放：锚侧本地视觉-动作循环（看图→定位→提议微动作→PEP 校验→执行→观测→自检）由感知侧车插件新模块 `execution_loop` + 锚循环执行器承载；本地模型只提受限微动作提议，无工具/命令/凭证/授权；低置信/未知界面/窗口变化/模型错误/自检失败/越界/急停/断连一律 fail-closed 停报，不本地即兴；② 锚对外只提供功能面：交互功能 skill（如 `ui_input_text(target_process,text)` S2）封装整个循环，星核按需加载只见功能工具 schema/后置条件/证据类型/预算提示，不见内部步骤/坐标/提示词/模型细节；原语 `desktop.*` 在闭环模式内部化不对外暴露；③ 有界执行契约：`allowed_processes` 五要素、动作白名单、步数/动作/字符/重试/时限/TTL 预算（锚配置硬上限与授权取最严）、窗口/区域锁、越界即停上报；预算持久化崩溃不重置；④ 证据协议：脱敏截图序列 + 动作日志（仅长度/摘要/bbox，无输入原文/凭证）+ 自检 → `EvidenceBundle` 逐帧/整体哈希 + 星锚 ed25519 签名 → 上传/验签/入审计/可重放（审计只存 evidence_id/digest/sig/loop_stats）；⑤ 审批粒度：S2 任务/skill 级一次审批 + 有界执行（`BoundedExecutionGrant`，审批卡展示范围/预算/S3 排除）；S3/不可逆仍逐动作双人+强确认（三处阻断，永不入有界闭包）；原 `DesktopSessionGrant` 会话审批保留为兼容；⑥ 星核多模态 fallback：图片输入通道只增（现仅文本）定位于证据抽检/升级/审计，抽检率建议 S2 默认 15%、S3/异常/新 skill 100%、连续失败熔断；吸收 Win10 锚刀三问题：星核适配器图片通道、`PreparePlan` 25s vs 推理 90s 超时不一致对齐、审批摘要不含输入文本原文（脱敏）；⑦ 与 TR-13..TR-30 衔接新增 TR-31..TR-38、TH-13..TH-15、LINT-21..LINT-28，影子模式首版 `verify_only` 达标后按 skill 逐级放开，S3 永不自动放开；⑧ 待用户拍板 OPEN-16..25；本刀只写文档，不改代码、不部署、VM 零变更；SD §10 DEC-147、roadmap R-25 进度与 HTML 重生成。
+
 ### 6.2 roadmap 增量条目（已写入 roadmap §1.1/§1.4 R-25/§6）
 
-- R-25：桌面锚与通用 Computer Use 能力层 + 星锚构建体系设计（设计定稿，待用户拍板 §8）；实现阶段建议见 §6.3；设计文档 `docs/design/desktop-anchor-computer-use.md`/`.html`。
+- R-25：桌面锚与通用 Computer Use 能力层 + 星锚构建体系设计（设计定稿，待用户拍板 §8）；DEC-147 锚内交互闭环作为 R-25 增量并入（执行控制回路下放、功能面 skill、有界执行、证据协议、审批粒度、星核多模态 fallback）；实现阶段建议见 §6.3；设计文档 `docs/design/desktop-anchor-computer-use.md`/`.html`。
 
 ### 6.3 分阶段实现建议（拍板后）
 
@@ -742,6 +944,7 @@ Command（含 RequesterToken / ApprovalCredential / session_id / command_seq）
 | Phase 1 | 模板库 + `anchor new` + `anchor skill lint` + 出厂基线 skill `health/status/list`；OS systemd/非 systemd、Redis/PGSQL 模板；OpenAPI/SQL/CLI 生成器（骨架） | 生成物可编译/可 lint/可部署烟测；LINT-01..20 单测；TR-13..TR-16/TR-18；`go test ./...` |
 | Phase 2 | 桌面只读工具（window_list/process_list/screenshot）+ allowed_processes 五要素 + 截图裁剪/打码 + 区域锁 + 本地审计；X11/Windows 适配先落 | TR-15/17/19/24..28；双窗口遮罩测试；TOCTOU 单测；威胁 TH-01..12 用例 |
 | Phase 3 | 输入工具（window_focus/mouse_click/drag/scroll/key_press/type_text）+ 会话级审批（有界会话凭证/本地计步/TTL）+ 常驻急停 + 本地限速/预算/高敏本地确认可选 | TR-20..23/26/29/30；会话步数/窗口变化/重放/急停/限频测试；影子模式退化/晋升测试 |
+| Phase 3.5（DEC-147） | 锚内交互闭环：感知插件 `execution_loop` 模块（受限微动作提议）、锚循环执行器与 `loop_step` 协议、功能面 skill 封装（`execution_mode=bounded_loop`/原语内部化）、`BoundedExecutionGrant` 有界授权与审批卡范围/预算/脱敏展示、`EvidenceBundle` 哈希+签名上传/验签/审计重放、抽检核验与熔断、星核多模态图片输入通道（只增，fallback/审计）、超时对齐、linter LINT-21..28 | TR-31..TR-38；TH-13..TH-15 用例；假模型越界/未知界面/超预算/篡改证据/抽检不一致/熔断测试；审批卡无输入明文；超时配置不一致拒绝；provider 不支持图片 fail-closed；影子模式 verify_only→bounded_loop 晋升 |
 | Phase 4 | 三目标锚落地：Arch OS 锚（桌面选装）、Windows 10 锚（交互会话助手+进程限定）、ARM linuxdeploy 锚（非 systemd+断线缓冲实测矩阵）；影子模式生产试用 | 断线缓冲 5min/30min/2h/重启矩阵证据；三锚注册/审计/急停/升级/回滚验收 |
 
 ## 7. 附录：配置与协议示例（占位）
@@ -838,9 +1041,24 @@ Command（含 RequesterToken / ApprovalCredential / session_id / command_seq）
 | OPEN-14 | 桌面工具集最小范围 | A. 首版仅 `window_list/process_list/screenshot/window_focus/mouse_click/mouse_drag/mouse_scroll/key_press/type_text`（无剪贴板/无鼠标移动独立工具）；B. 加 `mouse_move`/剪贴板/UIA 树；C. 仅截图+点击 | **A**（按 §3.2 最小必要集；剪贴板/UIA 树后续） | 最小攻击面与可用性平衡；复杂控件可用坐标/键盘操作 |
 | OPEN-15 | 锚侧本地限速/预算默认数值与本地确认范围 | A. 默认桌面 30 次/分钟、并发 1、会话 8 步、每 skill 写操作预算 60 次/小时（可按系统调）；本地确认仅 S3 可选；B. 更严格 10 次/分钟/并发 1；C. 不设默认由系统方必填 | **A**（合理占位，配置必填可覆盖；实现时按首舱段/桌面实测回填） | 防失控与正常业务突发平衡；默认值需文档化并审计 |
 
+**DEC-147 交互闭环新增待拍板（OPEN-16..OPEN-25）**：
+
+| 编号 | 待拍板项 | 可选方案 | 建议默认 | 影响/备注 |
+| --- | --- | --- | --- | --- |
+| OPEN-16 | 锚内交互闭环默认启用与影子门槛 | A. 首版仅 `verify_only`（影子核验不注入）→ 抽检一致率 ≥ 99%（≥ 50 次样本）且无越界/0 停报误判后按 skill 放开 S2 可逆写 `bounded_loop`；B. 直接放开 S2 闭环；C. 永久只逐动作 | **A**（影子先行、按 skill 逐级放开；S3 永不放开） | 与用户「锚对外只提供功能」方向一致；门槛阈值可按首轮实测校准 |
+| OPEN-17 | S2 有界授权审批粒度与审批卡内容 | A. 一个功能调用一次 `BoundedExecutionGrant`（任务/skill 级，审批卡展示范围/预算/S3 排除/TTL）；B. 一个任务（多次功能调用）一次总授权（预算更大）；C. 维持逐动作 | **A**（按功能调用一次授权；任务可复用已批功能参数模板，但每次调用单独签发/核销） | B 审批更省但授权面更大；A 兼顾体验与最小授权；S3 仍逐动作 |
+| OPEN-18 | 有界执行预算默认值 | A. 单功能调用 `max_steps=12/max_actions=10/max_chars=2000/max_retries=2/time_budget_ms=20000/step_timeout_ms=1500`，硬上限 30 步/24 动作/60s；B. 更严 8/6/1000/1/10s；C. 更宽 20/16/4000/3/30s | **A**（配置必填可覆盖；实现按首轮实测回填） | 过紧导致频繁停报、过宽放大失控面；单功能调用单并发、TTL 默认 120s |
+| OPEN-19 | 星核对交互闭环的抽检率、熔断与升级接管 | A. S2 默认 15% 抽检、S3/失败/异常/首次使用新 skill 100%；连续 3 次抽检不一致熔断该 skill（回退影子/逐动作）+告警；抽检失败任务暂停升级人工；B. 5% 抽检；C. 仅失败时抽检 | **A**（15% 抽检 + 连续 3 次熔断 + 失败必查） | 抽检增加星核多模态成本；熔断避免系统性误操作持续；阈值可配 |
+| OPEN-20 | 证据包内容、帧采样上限与留存/TTL | A. 脱敏帧 ≤ 12 帧/调用（首帧+末帧+每 N 动作一帧），动作日志仅摘要/长度/bbox，星核证据存储保留 30 天可配（受访问控制），临时帧 TTL 5s；B. 仅 3 帧（首/末/失败时）保留 7 天；C. 全帧保留 90 天 | **A**（最小够用；证据保留期与开关由系统方配置；审计只存 digest/sig/loop_stats） | 取证/抽检需要 vs 屏幕敏感面；不存未脱敏像素/输入原文；关系 OPEN-13 |
+| OPEN-21 | 本地执行模型选型与硬件门槛 | A. 不锁定；首版仅 CPU 量化小模型（ONNX/llama.cpp 适配），侧车进程内 `execution_loop` 模块，内存上限 ≤ 512 MiB，单步超时 1500ms；B. 允许 GPU/NPU；C. 仅 OCR/确定性定位，不用模型 | **A**（侧车模块 + 量化小模型；模型资产随 skill 版本由系统方拥有；不锁定具体运行时，spike 实测标定） | 与 DEC-140 OPEN-05 一致；不默认加载通用大模型；失败/超时 fail-closed |
+| OPEN-22 | 星核多模态角色与图片输入通道 | A. 星核多模态定位为 fallback/抽检审计（不逐步主控）；只增建设图片输入通道（附件引用、provider 能力探测、不支持则 fail-closed 告警）；B. 保留星核逐步主控为默认；C. 不建图片通道，仅文本摘要核验 | **A**（主路径锚内闭环；图片通道只做抽检/升级；provider 不支持不伪造通过） | 与 DEC-140 口径细化相关；成本/延迟低于逐步看屏；需 `inference` 协议只增 |
+| OPEN-23 | 超时与预算对齐口径 | A. 配置校验强制对齐：星核单步 `PreparePlan`/推理超时 ≥ 30s、任务 `max_wall_time_ms` 含锚侧 `time_budget_ms`；锚侧单步 1500ms/总 20s 计入任务墙钟；不一致拒绝启动该 skill/锚；B. 仅告警不拒绝；C. 维持现状 25s/90s 各自为政 | **A**（强制对齐 + 拒绝不一致） | 吸收 Win10 锚刀 `PreparePlan` 25s vs 推理 90s 问题；避免任务中途被误判超时 |
+| OPEN-24 | 审批摘要输入文本脱敏口径 | A. 审批卡/审计/日志默认不显输入原文，只显长度/字符类型摘要/sha256 前 8 位 +「敏感输入已隐藏」；核对走受控 break-glass（审计）；B. 显示前 N 字符；C. 仅 S3 脱敏 | **A**（默认全脱敏；break-glass 受控且审计） | 吸收 Win10 锚刀审批摘要含输入文本问题；兼顾审批可读性与防泄漏 |
+| OPEN-25 | 交互闭环 linter 规则与 skill 契约校验（LINT-21..28） | A. error 阻断：功能工具缺后置条件/证据类型、S3 标 bounded_loop、预算超硬上限、通配进程/区域、功能面暴露原语坐标/脚本/提示词、模型引用未绑定 skill 版本摘要；B. 仅告警；C. 不在 linter 校验运行时报错 | **A** | 与 OPEN-11 一致；防功能面泄露内部步骤与越权 |
+
 ## 9. 本刀记录（变更/验证/并行核查）
 
-- 本刀只写文档：新增 `docs/design/desktop-anchor-computer-use.md` 与生成 HTML；更新 `docs/design/system-design.md` §10 DEC-146、`docs/design/roadmap.md` §1.1/§1.4 R-25/§6 并重生成 `system-design.html`/`roadmap.html`。
+- 本刀只写文档：新增 `docs/design/desktop-anchor-computer-use.md` 与生成 HTML（DEC-146）；DEC-147 修订同文件 B 部分（§3.1/§3.2/§3.3/§3.6/§3.7/§3.9/§3.10/§4.2.3/§4.3/§5/§6/§8/§9），扩展 `docs/design/touchpoint-perception-model.md`（§11 执行闭环模块 `execution_loop` + 路径 C），更新 `docs/design/system-design.md` §10 DEC-147、`docs/design/roadmap.md` §1.1/§1.4 R-25/§6 并重生成各 HTML 与 onboarding 文档。
 - 未改任何产品代码、未改 `docs/architecture-v7.md` 正文、未部署、VM 与 hub-b/cabin1 零变更、无密钥/令牌/业务数据。
-- 并行核查：开工前门禁/部署无残留；worktree `.worktrees/desktop-anchor-computer-use` 分支 `docs/desktop-anchor-computer-use`（基于修复刀 `9d0ef3e`）；全量门禁 `GOMAXPROCS=2 go run ./scripts/check` 日志 `var/desktop-anchor-computer-use-evidence/check.log`；worktree 提交不 push。
-- 与 DEC-140 / DEC-131 / DEC-145 / 首舱段既有实现的对照见 §5/§4.4；张力见 §4.5/§5；待用户拍板见 §8。
+- 并行核查：DEC-146 原始刀在 worktree `.worktrees/desktop-anchor-computer-use`；DEC-147 在独立 worktree `.worktrees/anchor-interaction-loop` 分支 `docs/anchor-interaction-loop`（基于 main `c21c80f`）；全量门禁 `GOMAXPROCS=2 go run ./scripts/check` 日志 `var/anchor-interaction-loop-evidence/check.log`；worktree 提交不 push。
+- 与 DEC-140 / DEC-131 / DEC-145 / 首舱段既有实现的对照见 §5/§4.4；张力见 §4.5/§5；待用户拍板见 §8（OPEN-01..15 + DEC-147 OPEN-16..25）。

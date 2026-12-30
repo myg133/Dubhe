@@ -2,7 +2,7 @@
 
 > 状态：设计定稿 · 2026-12-30（本刀只设计，不改产品代码、不部署；实现与运行时选型待**第二个真实业务系统实战驱动排期**，启动前待用户拍板 §9 取舍项）
 > 依据：用户 2026-12-30 08:22 提出「星锚加小参数模型推理能力」——动机是高并发下把轻量计算下放星锚（决策模型、内容提取小模型），商业上后续做星锚侧训练微调服务；08:26 认可主对话框架；口径账本 `ws-1046024a77`
-> 关联：`docs/design/system-design.md` §10 DEC-140；`docs/design/roadmap.md` §1.4 R-22；`docs/architecture-v7.md` §0.1 / §3.1 / §4A.6 / §5.2 / §5.7 / §9.1 / §13（D27、D31–D39、D51；概念层增补建议见 §7.2，本刀不改 v7 正文）
+> 关联：`docs/design/system-design.md` §10 DEC-140 / DEC-147；`docs/design/roadmap.md` §1.4 R-22 / R-25；`docs/design/desktop-anchor-computer-use.md`（DEC-146 + DEC-147 「锚内交互闭环」§3.10）；`docs/architecture-v7.md` §0.1 / §3.1 / §4A.6 / §5.2 / §5.7 / §9.1 / §13（D27、D31–D39、D51；概念层增补建议见 §7.2，本刀不改 v7 正文）
 > 概念命名：遵循 DEC-131，正文用「星核 / 星门 / 星锚 / 星桥 / 外部 agent」具体概念；机器层标识符保持 `touchpoint_id`、`tp.v1`、`Event`、`Skill` 等现行名称不改（D49/P-07）
 > 说明：本文不含任何真实密钥、训练数据、业务日志或模型权重；协议/配置示例均为占位。运行时内存、延迟与模型精度为规划估算，须由第二个真实业务系统选型 spike 实测标定，不锁定实现
 
@@ -21,6 +21,7 @@
 | 微调服务 | 概念层商业边界：**训练数据不出系统**；训练在星锚/系统侧本地算力执行；由系统归属方发起与批准；平台提供训练器/配方/可选商业认证，生态伙伴提供各系统定制感官模型；产物在本地签发（星锚密钥签名，平台可选联签），文件哈希/包摘要/清单签名进审计链 |
 | 冲突自查 | 与 D27/D31–D39/DEC-131 基本一致；**需用户拍板/登记的张力**：① D1「不做商业产品」与未来微调商业层口径；② 路径 B 按需 MCP 工具调用本地模型的「模型出口/anspire」边界（D9/D15/D47，v7 §5.7 允许数据不出域本地模型但需明确调用口径）；③ D39 历史版本保留期/存储容量对模型权重的适配；④ 衍生事件与既有 DEC-28/30（另见 v7 D28/D30）的编号对应已澄清、治理关口不变 |
 | 排期 | 设计定稿、待第二个真实业务系统实战驱动排期；本刀不改代码、不部署、VM 零变更 |
+| DEC-147 扩展（2026-12-30 16:27） | 感知插件新增 **`execution_loop` 模块（路径 C）**：在已批有界执行授权内，本地视觉模型只输出受限微动作提议（click/type_text/key_press/scroll/wait/noop/done + 目标 bbox/置信度/理由码），由锚循环执行器 + 锚侧 PEP 逐步校验并执行；模块仍无网络/无凭证/无工具/无授权；低置信/未知界面/非法提议即停上报（fail-closed）；星核多模态转为证据抽样核验/升级 fallback；详见 §11 与 `desktop-anchor-computer-use.md` §3.10 |
 
 ## 1. 动机与瓶颈账
 
@@ -567,3 +568,90 @@ EventDerivation derivation = 16;
 - **变更文件（仅文档）**：`docs/design/touchpoint-perception-model.md`/`.html`（新增）；`docs/design/system-design.md`/`.html`（§10 新增 DEC-140 行）；`docs/design/roadmap.md`/`.html`（§1.1 进度补充、§1.4 R-22 行、§6 状态表行）。不改 `architecture-v7.md`（仅 §7.2 建议措辞）、不改 `scripts/docsgen/build.mjs`、不改任何产品代码/配置/部署；未改 `docs/onboarding/`。
 - **并行核查**：开工前检查 main HEAD `f6ff361`、工作区干净（`git status --short` 无输出）、近四小时 `docs/` 与 `northbound/core/touchpoint/web` 无 tracked 文件改动、无活跃 `go`/`tests` 进程（仅常驻 `agentd` 与桌面 `node` 进程）；本刀在独立 worktree `.worktrees/touchpoint-perception-model`（分支 `docs/touchpoint-perception-model`）只改文档，未与主对话/其他任务冲突。
 - **验证**：`GOMAXPROCS=2 go run ./scripts/check` → `[check] PASS`（`generate`/`gofmt`/`go vet`/`go test`（`agentos/tests` 125.269s）/`checkimports`/`commentlint` 502 文件与 `--include-build` 505 文件 0 违规/`complexity` 2723 函数 baseline=229/`eval` EVAL PASS/`run-demo` DEMO PASS；全量日志 `var/touchpoint-perception-evidence/check.log`，sha256 `06734918e76057aac7ff243b07fbe5667a92ce24732eb522d114fff88f2ea989`）；新文档与生成 HTML 均为 UTF-8 无 BOM/LF，HTML 自包含无外网资源；`docs/design/system-design.html`/`roadmap.html` 已同步重生成且 `docs/onboarding` 未变更；未改产品代码、未部署、VM 零变更、无密钥/令牌/真实训练数据。
+
+## 11. DEC-147 扩展：执行闭环模块（`execution_loop`，路径 C）
+
+> 依据：用户 2026-12-30 16:27 定方向「看图与操作下放到锚里，锚对外只提供功能」与 16:30 调和口径（执行控制回路下放、治理决策不下沉；账本 `ws-5a928a4f87`）。本章是 DEC-140 的增量扩展，不改变路径 A（自动衍生事件）与路径 B（按需只读感知 MCP 工具）的语义；完整交互闭环规范（功能面 skill、有界执行契约、证据协议、审批粒度、星核 fallback）见 `docs/design/desktop-anchor-computer-use.md` §3.10。
+
+### 11.1 定位与不变边界
+
+- **同一侧车插件的新模块**：`execution_loop` 运行在 §2.2 的 `perception-plugin` 侧车进程内（独立可选进程、本地 IPC、启动/加载校验/限额/故障隔离沿用 §2.2/§2.3/§5），仍**无网络、无系统凭证、无 MCP client、无 RequesterToken、无星核通道**。
+- **只提微动作提议，不做授权**：模块输入是锚循环执行器提供的「允许窗口脱敏截图引用 + 功能目标（后置条件）+ 当前循环步数/预算剩余 + 可用动作枚举」；输出是 0..1 个受限微动作提议（`click/type_text/key_press/scroll/wait/noop/done` + 目标 bbox/窗口/文本/置信度/理由码）或 `unknown_ui`；它不执行动作、不选择权限、不读写预算、不调用工具。
+- **治理决策不下沉**：提议由锚循环执行器 + 锚侧 PEP 按星核已批 `BoundedExecutionGrant`（§3.10.4）与锚配置硬上限逐步校验后，才由桌面适配器执行；任何越界/低置信/未知界面/自检失败/急停/断连即停报（fail-closed，不本地即兴）。
+- **与路径 A/B 的关系**：路径 A（自动感知→衍生事件）与路径 B（按需只读感知 MCP 工具，默认关闭）口径不变；`execution_loop` 为**路径 C**——执行闭环模块，只能由锚循环执行器在已批有界授权内调用，不向星核直接暴露为 MCP 工具，不自动生成衍生事件（若需审计，由锚写 `loop_*` 审计与证据包，§3.10.5）。
+
+### 11.2 模块接口与协议（建议，仅本地 IPC；下一刀实现前评审）
+
+请求（循环执行器 → 插件 `execution_loop.propose`）：
+
+```json
+{
+  "request_id": "lr-0123456789ab",
+  "grant_id": "bge-0123456789ab",
+  "function_tool": "ui.input_text",
+  "target_process": {"id": "erp-client", "exe_hash": "sha256:...", "pid": 1234},
+  "window": {"window_id": "win-...", "client_rect": [0, 0, 1280, 800]},
+  "function_goal": {"expect": "field_value_equals_text_digest", "text_len": 42, "text_digest": "sha256:..."},
+  "allowed_actions": ["click", "type_text", "key_press", "scroll", "wait", "noop", "done"],
+  "loop_state": {"step": 3, "steps_remaining": 9, "actions_remaining": 7, "retries_remaining": 2, "elapsed_ms": 1200, "time_remaining_ms": 18800},
+  "observation": {"frame_ref": "evd-frame-3", "frame_digest": "sha256:...", "width": 1280, "height": 800, "masked_regions": [[0, 0, 1280, 120]], "visible_window_ids": ["win-..."]},
+  "model_ref": "ui-navigator@1.0.0#sha256:...",
+  "step_timeout_ms": 1500
+}
+```
+
+返回（插件 → 循环执行器）：
+
+```json
+{
+  "request_id": "lr-0123456789ab",
+  "kind": "proposal",
+  "ui_understanding": {"known": true, "controls": [{"role": "text_input", "bbox": [420, 260, 120, 28], "confidence": 0.94, "label_digest": "sha256:..."}], "confidence": 0.92},
+  "proposal": {"action": "click", "target": {"window_id": "win-...", "bbox": [420, 260, 120, 28]}, "text": "", "text_digest": "", "reason_code": "focus_input_field", "confidence": 0.94},
+  "model_id": "ui-navigator", "model_version": "1.0.0", "model_digest": "sha256:...", "latency_ms": 210
+}
+```
+
+- **严格输出校验（循环执行器侧，非法即丢弃并 `invalid_proposal`）**：`kind ∈ {proposal, unknown_ui, error}`；`action` 必在 `allowed_actions` 且属于固定枚举；未知字段/动作语义字段（如 `tool_name`/`command`/`approval`/`shell`/`url`）拒绝；`bbox` 必须落在目标窗口/区域/允许显示器内；`text` 遵循功能参数长度与凭证模式禁输（只接受本轮功能授权文本，不接受模型自拟文本）；`confidence ∈ [0,1]`；`ui_understanding.known=false` 或 `confidence < low_confidence_threshold` 直接 `unknown_ui`/`low_confidence` 停报；模型不得输出多动作链、脚本、循环提示词或新目标。
+- **模型资产**：`execution_loop` 模型（如 `ui-navigator`）与感知模型同规则——系统方 skill 资产、版本目录存放、`model_digest` 校验、`models[]` 元数据在 `CapabilityManifest`/`SkillIndex` 仅摘要、历史版本 D39、加载失败 fail-closed（沿用 §5/§6.3）；区别是它只作为功能 skill 的内部模型，**不出现在星核可见的函数工具描述中**，只以 `model_ref` 摘要存在。
+
+### 11.3 配置草案（`touchpoint.json` 可选块，默认关闭）
+
+```json
+{
+  "perception": {
+    "enabled": true,
+    "execution_loop": {
+      "enabled": false,
+      "mode": "verify_only",
+      "model_ref": "ui-navigator@1.0.0#sha256:...",
+      "step_timeout_ms": 1500,
+      "time_budget_ms": 20000,
+      "max_steps": 12,
+      "max_actions": 10,
+      "max_chars": 2000,
+      "max_retries": 2,
+      "low_confidence_threshold": 0.75,
+      "max_concurrent": 1,
+      "evidence": {"frames_max": 12, "frame_ttl_ms": 5000, "mask_policy": "inherit_desktop"},
+      "allowed_actions": ["click", "type_text", "key_press", "scroll", "wait", "noop", "done"],
+      "memory_limit_mb": 512
+    }
+  }
+}
+```
+
+- 旧 `touchpoint.json` 不配置 `execution_loop` 或 `enabled=false` 时行为与今日完全一致；`mode`：`off`（默认/未配置同 off）/`verify_only`（只做界面理解与提议记录、不执行动作；用于影子模式与基线评估）/`bounded_loop`（在已批 `BoundedExecutionGrant` 内执行，待拍板 OPEN-16 后放开）；`mask_policy` 继承桌面截图策略 `inherit_desktop`（默认）或更严；预算硬上限锚配置不可被星核/功能 skill 放宽（取最严）。
+- 故障/超时/非法输出：返回 `error_class`/`unknown_ui`/`timeout`，循环执行器按 §3.10.2 停报 `model_error`/`model_timeout`/`invalid_proposal`/`low_confidence`/`unknown_ui`，通道/命令/回执/事件不受影响（沿用 §2.2 故障隔离）。
+
+### 11.4 不变量与可测试规则（与 `desktop-anchor-computer-use.md` §4.3 对齐）
+
+| 规则 | 不变量 | 测试方式（实现阶段） |
+| --- | --- | --- |
+| TR-32（感知侧） | `execution_loop` 模块无网络/无凭证/无工具/无授权；输出仅受限微动作提议，非法字段/越界 bbox/自拟文本/多动作链被拒绝或丢弃，不执行 | 假插件注入非法提议；模块拨号/调工具失败；schema 单测 |
+| TR-34（感知侧） | 低置信/未知界面/模型超时/非法输出 → 循环停止并上报 `stop_reason`，不本地即兴/不盲点；原始传感器/通道/回执不受影响 | 故障注入（低置信/unknown/超时/error）；断言停止、上报、通道 active |
+| TR-35（感知侧） | 模块输入帧仅脱敏引用；输出/日志不落输入原文/凭证；证据包哈希+签名由锚生成，模块不伪造 | 扫描 IPC/日志/证据/审计无原文与凭证；鉴权/签名测试 |
+
+### 11.5 本扩展记录
+
+- 仅文档：本文 §11 与头部/速览/关联更新；配套修订 `docs/design/desktop-anchor-computer-use.md` §3.10（DEC-147）与 `docs/design/system-design.md` §10 DEC-147、`docs/design/roadmap.md` R-25；HTML 重生成；未改产品代码、未部署、VM 零变更。
