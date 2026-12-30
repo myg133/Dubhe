@@ -304,6 +304,41 @@ func (t *Touchpoint) rejectReceipt(cmd *pb.Command, kind, decision, outcome, rea
 	return t.signOnly(r)
 }
 
+func (t *Touchpoint) replayIdempotent(cmd *pb.Command, argsDigest string, r *pb.Receipt) (*pb.Receipt, bool) {
+	if cmd.IdempotencyKey != "" {
+		t.inflightMu.Lock()
+		owner, busy := t.inflightIdemCmd[cmd.IdempotencyKey]
+		t.inflightMu.Unlock()
+		if busy && owner != cmd.CommandId {
+			r.Decision = "allowed"
+			r.Outcome = "unknown"
+			r.Reason = "in_progress"
+			return t.signOnly(r), true
+		}
+	}
+	if cmd.IdempotencyKey == "" {
+		return nil, false
+	}
+	rec, found, err := t.store.GetIdem(cmd.IdempotencyKey)
+	if err != nil || !found {
+		return nil, false
+	}
+	if rec.ArgsDigest != argsDigest {
+		r.Decision = "denied"
+		r.Outcome = "failed"
+		r.Reason = "idempotency_key_conflict"
+		t.counters.DeniedCommands.Add(1)
+		return t.signOnly(r), true
+	}
+	stored, err := rec.ReceiptPB()
+	if err != nil {
+		return nil, false
+	}
+	t.counters.IdempotencyHits.Add(1)
+	obs.Default().Counter("agentos.touchpoint.idempotency_hits", map[string]string{"touchpoint_id": t.cfg.TouchpointID}, 1)
+	return stored, true
+}
+
 func (t *Touchpoint) pepExecute(ctx context.Context, cmd *pb.Command) *pb.Receipt {
 	r := t.baseReceipt(cmd, "command")
 	deny := func(decision, reason string) *pb.Receipt {
@@ -347,28 +382,12 @@ func (t *Touchpoint) pepExecute(ctx context.Context, cmd *pb.Command) *pb.Receip
 	if isWrite && cmd.IdempotencyKey == "" {
 		return deny("denied", "missing_idempotency_key")
 	}
-	if cmd.IdempotencyKey != "" {
-		t.inflightMu.Lock()
-		owner, busy := t.inflightIdemCmd[cmd.IdempotencyKey]
-		t.inflightMu.Unlock()
-		if busy && owner != cmd.CommandId {
-			r.Decision = "allowed"
-			r.Outcome = "unknown"
-			r.Reason = "in_progress"
-			return t.signOnly(r)
-		}
+	if replay, done := t.replayIdempotent(cmd, argsDigest, r); done {
+		return replay
 	}
-	if cmd.IdempotencyKey != "" {
-		if rec, found, err := t.store.GetIdem(cmd.IdempotencyKey); err == nil && found {
-			if rec.ArgsDigest != argsDigest {
-				return deny("denied", "idempotency_key_conflict")
-			}
-			if stored, err := rec.ReceiptPB(); err == nil {
-
-				t.counters.IdempotencyHits.Add(1)
-				obs.Default().Counter("agentos.touchpoint.idempotency_hits", map[string]string{"touchpoint_id": t.cfg.TouchpointID}, 1)
-				return stored
-			}
+	if t.desktopGate != nil && t.desktopGate.Handles(cmd.ToolName) {
+		if why, ok := t.desktopGate.Check(cmd, tool, argsDigest); !ok {
+			return deny("denied", why)
 		}
 	}
 

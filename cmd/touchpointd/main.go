@@ -8,6 +8,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	"agentos/desktop"
 	"agentos/shared/obs"
 	"agentos/touchpoint"
 )
@@ -17,6 +18,9 @@ func main() {
 	flag.Parse()
 	if *cfgPath == "" {
 		log.Fatal("usage: touchpointd -config <touchpoint.json>")
+	}
+	if err := desktop.EnsureLeastPrivilege(); err != nil {
+		log.Fatalf("touchpointd: %v", err)
 	}
 	cfg, err := touchpoint.Load(*cfgPath)
 	if err != nil {

@@ -97,6 +97,8 @@ type Touchpoint struct {
 	inflightIdemCmd map[string]string
 	pepDecisions    map[string]*pb.ApprovalCredential
 
+	desktopGate *desktopGate
+
 	ch       channelState
 	counters counters
 }
@@ -153,6 +155,14 @@ func New(cfg *Config) (*Touchpoint, error) {
 		pepDecisions:    map[string]*pb.ApprovalCredential{},
 	}
 	t.ch.init()
+	if cfg.Desktop.Enabled {
+		gate, gerr := newDesktopGate(cfg, func() time.Time { return t.now() })
+		if gerr != nil {
+			_ = st.Close()
+			return nil, fmt.Errorf("desktop gate: %w", gerr)
+		}
+		t.desktopGate = gate
+	}
 	t.breaker = newToolCircuitBreaker(cfg.TouchpointID, cfg.Resilience.CircuitBreaker, func() time.Time { return t.now() })
 	obs.Default().Log("info", "touchpoint", "touchpoint_started", map[string]any{
 		"touchpoint_id": cfg.TouchpointID, "dept_id": cfg.OwnerDept,
@@ -232,7 +242,7 @@ func (t *Touchpoint) Run(ctx context.Context) error {
 		case "alert-poll":
 			s := src
 			go t.runAlertPoller(ctx, s)
-		case SourceKindSystemdFailed, SourceKindJournalUnit, SourceKindHostMemory:
+		case SourceKindSystemdFailed, SourceKindJournalUnit, SourceKindHostMemory, SourceKindDesktopPresence:
 			s := src
 			go t.runOSSourcePoller(ctx, s)
 		}

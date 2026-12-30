@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 
+	"agentos/desktop"
 	"agentos/shared/obs"
 )
 
@@ -40,6 +41,11 @@ type Config struct {
 	Health              HealthConfig                  `json:"health"`
 	Resilience          ResilienceConfig              `json:"resilience"`
 	Credentials         CredentialConfig              `json:"credentials"`
+	Desktop             desktop.Config                `json:"desktop,omitempty"`
+}
+
+type ShadowConfig struct {
+	Stage string `json:"stage"`
 }
 
 type CredentialConfig struct {
@@ -133,10 +139,11 @@ type SourceConfig struct {
 }
 
 type SkillConfig struct {
-	SourceDir       string            `json:"source_dir"`
-	StoreDir        string            `json:"store_dir"`
-	Current         map[string]string `json:"current"`
-	WatchIntervalMs int64             `json:"watch_interval_ms"`
+	SourceDir       string                  `json:"source_dir"`
+	StoreDir        string                  `json:"store_dir"`
+	Current         map[string]string       `json:"current"`
+	WatchIntervalMs int64                   `json:"watch_interval_ms"`
+	Shadow          map[string]ShadowConfig `json:"shadow,omitempty"`
 }
 
 type ToolContractConfig struct {
@@ -163,7 +170,39 @@ func Load(path string) (*Config, error) {
 	if err := c.Validate(); err != nil {
 		return nil, err
 	}
+	if err := c.finalizeRuntimeConfig(); err != nil {
+		return nil, err
+	}
 	return &c, nil
+}
+
+func (c *Config) finalizeRuntimeConfig() error {
+	if c.Desktop.Enabled {
+		norm, err := c.Desktop.Normalize()
+		if err != nil {
+			return err
+		}
+		c.Desktop = norm
+	}
+	return validateShadowConfig(c.Skills.Shadow)
+}
+
+func validateShadowConfig(shadow map[string]ShadowConfig) error {
+	for skillID, sc := range shadow {
+		if strings.TrimSpace(skillID) == "" {
+			return errors.New("touchpoint: skills.shadow skill id is empty")
+		}
+		switch sc.Stage {
+		case desktop.ShadowStageShadowRead, desktop.ShadowStageApprovalGated, desktop.ShadowStageActive:
+		default:
+			return fmt.Errorf("touchpoint: skills.shadow[%s].stage %q is invalid", skillID, sc.Stage)
+		}
+	}
+	return nil
+}
+
+func noConfiguredSources(c *Config) bool {
+	return len(c.Sources) == 0 && !c.Desktop.Enabled
 }
 
 func (c *Config) ApplyDefaults() {
@@ -288,6 +327,7 @@ func (c *Config) ApplyDefaults() {
 			s.IntervalMs = DefaultOSPollIntervalMs
 		}
 		applyHostMemoryDefaults(s)
+		applyDesktopSourceDefaults(s)
 	}
 }
 
@@ -307,7 +347,7 @@ func (c *Config) Validate() error {
 	if c.MCPServerURL == "" {
 		return errors.New("touchpoint: mcp_server_url is required")
 	}
-	if len(c.Sources) == 0 {
+	if noConfiguredSources(c) {
 		return errors.New("touchpoint: at least one source is required")
 	}
 	for name, tc := range c.ToolContracts {

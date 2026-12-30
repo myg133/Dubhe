@@ -1,0 +1,22 @@
+{
+  "steps": [
+    {
+      "tool": "desktop.window_list",
+      "params": {},
+      "reason": "只读枚举白名单进程拥有的顶层窗口及其快照",
+      "expected_impact": "只读，无副作用"
+    },
+    {
+      "tool": "desktop.process_list",
+      "params": {},
+      "reason": "只读枚举白名单进程与允许子进程",
+      "expected_impact": "只读，无副作用"
+    },
+    {
+      "tool": "desktop.screenshot",
+      "params": {},
+      "reason": "截取只保留白名单窗口区域像素的遮罩截图",
+      "expected_impact": "只读，领地外区域打码，无副作用"
+    }
+  ]
+}

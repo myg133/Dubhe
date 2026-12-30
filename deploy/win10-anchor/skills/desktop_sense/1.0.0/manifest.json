@@ -1,0 +1,18 @@
+{
+  "skill_id": "desktop_sense",
+  "version": "1.0.0",
+  "name": "桌面领地只读感知",
+  "purpose": "只读感知 win10-host 桌面锚领地内的白名单窗口、白名单进程与遮罩截图",
+  "summary": "适用于桌面锚的只读侦察与复核：依次调用 desktop.window_list、desktop.process_list、desktop.screenshot，返回白名单进程拥有的窗口快照（窗口 ID、PID、路径/哈希、矩形、快照摘要）、白名单进程清单与只保留领地像素的遮罩截图元数据；无审批、无副作用。",
+  "inputs": "无（可选 limit 由工具默认值控制）",
+  "outputs": "windows[]（window_id、pid、process_name、exe_path、exe_sha256、title、rect、client_rect、display、foreground、snapshot_digest）、processes[]（pid、ppid、exe_path、exe_sha256、start_time、session、role）、screenshot（image_ref、sha256、width、height、visible_window_ids、masked_regions、masked_ratio）",
+  "side_effects": "只读：desktop.window_list / desktop.process_list / desktop.screenshot（READ_ONLY，S1，无审批、无副作用）",
+  "system": "win10-desktop",
+  "permissions": ["desktop.window.read", "desktop.process.read", "desktop.screen.read"],
+  "sensitivity": "S1",
+  "bound_mcp_server": "desktop",
+  "bound_tools": ["desktop.window_list", "desktop.process_list", "desktop.screenshot"],
+  "category": "desktop-computer-use",
+  "tags": ["desktop", "window", "process", "screenshot", "read"],
+  "procedure_file": "procedure.json"
+}

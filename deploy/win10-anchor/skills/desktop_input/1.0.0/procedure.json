@@ -1,0 +1,28 @@
+{
+  "steps": [
+    {
+      "tool": "desktop.window_list",
+      "params": {},
+      "reason": "只读核对白名单窗口清单与目标窗口",
+      "expected_impact": "只读，无副作用"
+    },
+    {
+      "tool": "desktop.mouse_click",
+      "params": {},
+      "reason": "点击目标窗口客户区以聚焦并定位输入光标",
+      "expected_impact": "可逆写，需审批"
+    },
+    {
+      "tool": "desktop.type_text",
+      "params": {},
+      "reason": "向目标窗口输入任务要求的文本",
+      "expected_impact": "可逆写，需审批"
+    },
+    {
+      "tool": "desktop.screenshot",
+      "params": {},
+      "reason": "截图复核输入结果",
+      "expected_impact": "只读，无副作用"
+    }
+  ]
+}
