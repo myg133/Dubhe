@@ -71,6 +71,8 @@ func (t *Touchpoint) runOSSourcePoller(ctx context.Context, src SourceConfig) {
 			t.pollJournalUnitSource(ctx, src)
 		case SourceKindHostMemory:
 			t.pollHostMemorySource(ctx, src)
+		case SourceKindDesktopPresence:
+			t.pollDesktopPresenceSource(ctx, src)
 		}
 		select {
 		case <-ctx.Done():

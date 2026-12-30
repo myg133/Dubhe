@@ -1,0 +1,18 @@
+{
+  "skill_id": "desktop_input",
+  "version": "1.0.0",
+  "name": "桌面受控输入闭环（点击与文字输入）",
+  "purpose": "在白名单客户端窗口内执行坐标点击、Unicode 文本输入并截图复核的电脑操作闭环",
+  "summary": "适用于在白名单客户端窗口内完成输入任务：先 desktop.window_list 核对窗口，再用 desktop.mouse_click 点击客户区编辑区域，再用 desktop.type_text 输入文本，最后 desktop.screenshot 截图复核。点击与输入为 S2 可逆写，必须经星核审批；只允许操作 allowed_processes 白名单窗口，领地外窗口或遮挡一律被锚拒绝。",
+  "inputs": "event.payload.target_window（window_id、click_x、click_y 等窗口快照字段）与 event.payload.text（要输入的文本）",
+  "outputs": "window_list 窗口快照、mouse_click 点击回执（坐标/窗口/PID/哈希）、type_text 回执（字符数/文本摘要，不含原文）、screenshot 遮罩截图元数据",
+  "side_effects": "可逆写：desktop.mouse_click、desktop.type_text（REVERSIBLE_WRITE，S2，需审批）；只读：desktop.window_list、desktop.screenshot（READ_ONLY，S1）",
+  "system": "win10-desktop",
+  "permissions": ["desktop.window.read", "desktop.screen.read", "desktop.input.click", "desktop.input.type"],
+  "sensitivity": "S2",
+  "bound_mcp_server": "desktop",
+  "bound_tools": ["desktop.window_list", "desktop.mouse_click", "desktop.type_text", "desktop.screenshot"],
+  "category": "desktop-computer-use",
+  "tags": ["desktop", "mouse", "click", "type", "screenshot", "write"],
+  "procedure_file": "procedure.json"
+}
