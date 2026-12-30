@@ -123,6 +123,13 @@ export function App() {
   const viewNode = tokenOn ? currentView() : null;
   return html`
     <div id="toast" class=${"toast " + (toast ? toast.kind : "")} hidden=${!toast}>${toast ? toast.msg : ""}</div>
+    <section id="session-restore" class="login-view" hidden=${!state.sessionRestoring}>
+      <div class="login-card">
+        <div class="brand-mark large">枢</div>
+        <h1>天枢 · Dubhe 运行控制台</h1>
+        <p class="login-sub">正在恢复本标签页会话…</p>
+      </div>
+    </section>
     <${LoginView} />
     <div id="app-view" class="shell" hidden=${!tokenOn} data-busy=${busyOn ? "true" : "false"} data-refreshing=${state.refreshing ? "true" : "false"}>
       <aside class="sidebar">

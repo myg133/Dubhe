@@ -78,28 +78,38 @@ export function historyFeed() {
 }
 
 
+export function eventFeedItem(ev, source) {
+  const ts = ev.occurred_at_ms || ev.received_at_ms || 0;
+  const isHigh = String(ev.priority || "").toUpperCase() === "HIGH";
+  const src = source || "event";
+  return {
+    id: (src === "replay" ? "replay-" : "evt-") + (ev.seq || ev.event_id || ts),
+    ts,
+    kind: "事件",
+    title: eventHuman(ev),
+    type: "",
+    ref: "",
+    from: ev.source || "事件源",
+    to: ev.touchpoint_id || "星核",
+    status: (isHigh ? "高优先级" : "普通") + " · " + (ev.sensitivity || "—") + (ev.trimmed ? " · 已裁剪" : ""),
+    tone: isHigh ? "warn" : "info",
+    source: src,
+    taskId: "",
+    link: { view: "module", param: "events-funnel" },
+    nodes: ["events-funnel"]
+  };
+}
+
+
 export function eventsFeed() {
   const list = (state.events || []).slice().sort((a, b) => (b.seq || 0) - (a.seq || 0)).slice(0, 12);
-  return list.map((ev) => {
-    const ts = ev.occurred_at_ms || ev.received_at_ms || 0;
-    const isHigh = String(ev.priority || "").toUpperCase() === "HIGH";
-    return {
-      id: "evt-" + (ev.seq || ev.event_id || ts),
-      ts,
-      kind: "事件",
-      title: eventHuman(ev),
-      type: "",
-      ref: "",
-      from: ev.source || "事件源",
-      to: ev.touchpoint_id || "星核",
-      status: (isHigh ? "高优先级" : "普通") + " · " + (ev.sensitivity || "—") + (ev.trimmed ? " · 已裁剪" : ""),
-      tone: isHigh ? "warn" : "info",
-      source: "event",
-      taskId: "",
-      link: { view: "module", param: "events-funnel" },
-      nodes: ["events-funnel"]
-    };
-  });
+  return list.map((ev) => eventFeedItem(ev, "event"));
+}
+
+
+export function replayFeedItems(events, cursor) {
+  const played = (events || []).slice(0, Math.max(0, Number(cursor) || 0));
+  return played.slice(-10).reverse().map((ev) => eventFeedItem(ev, "replay"));
 }
 
 
@@ -122,7 +132,7 @@ export function recordSubscriptionPush(p) {
     const name = d.name || "funnel";
     const val = d.value;
     const delta = Number(d.delta || 0);
-    if (state.pipeline && state.pipeline.funnel) state.pipeline.funnel[name] = val;
+    if (!state.mapReplay.enabled && state.pipeline && state.pipeline.funnel) state.pipeline.funnel[name] = val;
     item = {
       ts: now, kind: "漏斗", title: "漏斗更新 · " + (FUNNEL_LABELS[name] || name) + " " + val, type: "", ref: "",
       from: "事件", to: "漏斗", status: delta ? (delta > 0 ? "+" : "") + delta : "",
@@ -204,10 +214,7 @@ export function flashMapNodes(ids) {
   }
 }
 
-export function pushFeed(item) {
-  item.id = item.id || "ws-" + (++state.wsFeedSeq);
-  item.ts = item.ts || Date.now();
-  item.source = "ws";
+export function applyLivePush(item) {
   state.wsFeed.unshift(item);
   if (state.wsFeed.length > 60) state.wsFeed.length = 60;
   state.wsPushCount += 1;
@@ -216,4 +223,17 @@ export function pushFeed(item) {
   if (state.token && state.route.view === "map" && !isTyping()) {
     if (!item.noise) flashMapNodes(item.nodes || []);
   }
+}
+
+export function pushFeed(item) {
+  item.id = item.id || "ws-" + (++state.wsFeedSeq);
+  item.ts = item.ts || Date.now();
+  item.source = "ws";
+  if (state.mapReplay.enabled) {
+    const buf = state.mapReplay.buffer;
+    buf.push(item);
+    if (buf.length > 60) buf.splice(0, buf.length - 60);
+    return;
+  }
+  applyLivePush(item);
 }

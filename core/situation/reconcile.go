@@ -64,6 +64,28 @@ func (s *Service) MarkStale(nowMs int64) (int, error) {
 	return changed, err
 }
 
+func (s *Service) RefreshSource(nowMs int64, snap SourceSnapshot) (ReconcileResult, error) {
+	if nowMs <= 0 {
+		nowMs = s.nowMs()
+	}
+	if _, err := s.MarkStale(nowMs); err != nil {
+		return ReconcileResult{}, err
+	}
+	if strings.TrimSpace(snap.Source) == "" {
+		return ReconcileResult{}, fmt.Errorf("%w: source is required", ErrInvalid)
+	}
+	res, err := s.Reconcile(snap)
+	if err != nil {
+		return res, err
+	}
+	if uerr := s.st.Update(func(tx *store.Tx) error {
+		return tx.Bucket([]byte(store.BSitMeta)).Put([]byte("last_reconcile:"+snap.Source), sitBE64(uint64(nowMs)))
+	}); uerr != nil {
+		return res, uerr
+	}
+	return res, nil
+}
+
 func (s *Service) Reconcile(snap SourceSnapshot) (ReconcileResult, error) {
 	res := ReconcileResult{Source: snap.Source}
 	if strings.TrimSpace(snap.Source) == "" {

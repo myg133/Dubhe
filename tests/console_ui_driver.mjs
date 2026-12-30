@@ -334,6 +334,57 @@ async function quiesceAutoRefresh() {
   await waitHubQuiet(250, "hub background refresh quiescent before decision");
 }
 
+async function openFreshTabCheck(url) {
+  const resp = await fetchWithTimeout("http://127.0.0.1:" + CDP_PORT + "/json/new?" + encodeURIComponent(url), { method: "PUT" }, 10000);
+  assert.equal(resp.status, 200, "fresh tab target created");
+  const target = await resp.json();
+  const tabWs = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => {
+    tabWs.onopen = () => resolve();
+    tabWs.onerror = () => reject(new Error("fresh tab cdp connect failed"));
+  });
+  let tabId = 0;
+  const tabPending = new Map();
+  tabWs.onmessage = (ev) => {
+    let m;
+    try { m = JSON.parse(ev.data); } catch (err) { return; }
+    if (!m.id) return;
+    const p = tabPending.get(m.id);
+    if (!p) return;
+    tabPending.delete(m.id);
+    if (m.error) p.reject(new Error(JSON.stringify(m.error)));
+    else p.resolve(m.result || {});
+  };
+  const sendTab = (method, params) => new Promise((resolve, reject) => {
+    const id = ++tabId;
+    tabPending.set(id, { resolve, reject });
+    tabWs.send(JSON.stringify({ id, method, params: params || {} }));
+  });
+  const evalTab = async (expression) => {
+    const r = await sendTab("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true });
+    return r.result ? r.result.value : undefined;
+  };
+  try {
+    let tabState = null;
+    const deadline = Date.now() + 15000;
+    while (Date.now() < deadline) {
+      try {
+        tabState = await evalTab("(() => { const lv = document.getElementById('login-view'); const av = document.getElementById('app-view'); return { ready: document.readyState === 'complete', loginVisible: Boolean(lv && !lv.hidden), appVisible: Boolean(av && !av.hidden), stored: sessionStorage.getItem('dubhe.console.session') }; })()");
+        if (tabState && tabState.ready && tabState.loginVisible && !tabState.appVisible) break;
+      } catch (err) {
+        void err;
+      }
+      await sleep(150);
+    }
+    assert.ok(tabState && tabState.ready && tabState.loginVisible && !tabState.appVisible, "new tab must require login: " + JSON.stringify(tabState));
+    assert.equal(tabState.stored, null, "new tab sessionStorage must start empty");
+    log("fresh tab requires login ok");
+  } finally {
+    try { tabWs.close(); } catch (err) { void err; }
+    try { await fetchWithTimeout("http://127.0.0.1:" + CDP_PORT + "/json/close/" + target.id, {}, 5000); } catch (err) { void err; }
+  }
+}
+
 async function login(token, subject) {
   await waitFor("document.getElementById('login-view') && !document.getElementById('login-view').hidden", 10000, "login view visible");
   await fill("#login-base", HUB_BASE);
@@ -348,6 +399,8 @@ async function login(token, subject) {
 async function logout() {
   await click("#logout-btn");
   await waitFor("!document.getElementById('login-view').hidden && document.getElementById('app-view').hidden", 10000, "logged out");
+  const remaining = await evaluate("sessionStorage.getItem('dubhe.console.session')");
+  assert.equal(remaining, null, "logout must clear sessionStorage");
 }
 
 async function clickRoute(view, param) {
@@ -454,6 +507,22 @@ async function run() {
 
   await login(TOKENS.alice, "alice");
   await waitFor("document.querySelector('.map-screen')", 12000, "alice map screen");
+  const storedBeforeReload = await evaluate("(() => { const raw = sessionStorage.getItem('dubhe.console.session'); let parsed = null; try { parsed = raw ? JSON.parse(raw) : null; } catch (err) { parsed = null; } return { raw: Boolean(raw), hasToken: Boolean(parsed && parsed.token), localRaw: localStorage.getItem('dubhe.console.session') }; })()");
+  assert.ok(storedBeforeReload.raw && storedBeforeReload.hasToken, "login must persist session in sessionStorage");
+  assert.equal(storedBeforeReload.localRaw, null, "session token must not be written to localStorage");
+  await send("Page.reload");
+  await waitFor("document.readyState === 'complete'", 15000, "page reload complete");
+  await waitFor("document.getElementById('app-view') && !document.getElementById('app-view').hidden && document.getElementById('identity-chip').innerText.includes('alice')", 20000, "session restored after reload");
+  await waitFor("document.querySelector('#ws-status.connected')", 10000, "ws connected after reload");
+  await waitFor("document.querySelector('.map-screen')", 12000, "map after reload");
+  assert.equal(await evaluate("document.getElementById('login-view').hidden"), true, "login view stays hidden after reload");
+  await sleep(350);
+  await waitAppIdle(15000, "app idle after reload");
+  await installHubProbe();
+  await shot("22-session-restored.png");
+  await openFreshTabCheck(CONSOLE_URL);
+  await waitFor("document.querySelector('#ws-status.connected')", 10000, "main tab stays connected after new tab check");
+  log("sessionStorage refresh persistence ok");
   let mapTxt = await pageText("#view-root");
   assert.ok(mapTxt.includes("L1 · 总图大屏") && mapTxt.includes("运行时事件流"), "map L1 header");
   assert.ok(mapTxt.includes(TPID), "map must include registered touchpoint: " + mapTxt.slice(0, 800));
@@ -487,7 +556,12 @@ async function run() {
   const labelFit = await evaluate("(() => { const bad = []; for (const node of document.querySelectorAll('#map-topology .topo-node')) { const box = node.querySelector('.topo-box'); if (!box) continue; const bx = Number(box.getAttribute('x')); const bw = Number(box.getAttribute('width')); const by = Number(box.getAttribute('y')); const bh = Number(box.getAttribute('height')); for (const t of node.querySelectorAll('.topo-title, .topo-line')) { const b = t.getBBox(); if (b.x < bx + 5 || b.x + b.width > bx + bw - 4 || b.y < by + 2 || b.y + b.height > by + bh - 1) { bad.push({ node: node.getAttribute('data-node-type') + ':' + node.getAttribute('data-node-id'), text: t.textContent, left: Math.round(b.x - bx), right: Math.round(bx + bw - (b.x + b.width)), w: Math.round(b.width) }); } } } return bad.slice(0, 8); })()");
   assert.equal(labelFit.length, 0, "topology labels must stay inside node boxes: " + JSON.stringify(labelFit));
   await expectNoContrastIssues("map");
-  await waitFor("!!document.querySelector('#map-topology .topo-flow.flowing')", 8000, "topology replay flow animation");
+  await sleep(2800);
+  const silentMap = await evaluate("(() => { const fs = document.getElementById('map-flow-status'); return { flowing: document.querySelectorAll('#map-topology .flowing').length, active: fs ? fs.dataset.active : '', silent: fs ? fs.dataset.silent : '', source: fs ? (fs.dataset.source || '') : '', replay: fs ? fs.dataset.replay : '', text: fs ? fs.innerText : '' }; })()");
+  assert.equal(silentMap.flowing, 0, "replay off with no new events must keep topology static: " + JSON.stringify(silentMap));
+  assert.ok(silentMap.active === "false" && silentMap.silent === "true" && silentMap.source === "" && silentMap.replay === "false", "replay off silent map status: " + JSON.stringify(silentMap));
+  assert.ok(silentMap.text.includes("实时静默"), "silent map flow label: " + JSON.stringify(silentMap));
+  log("silent map has no decorative flow loop: " + JSON.stringify(silentMap));
   await evaluate("if (document.activeElement) document.activeElement.blur();");
   await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
   await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
@@ -498,7 +572,7 @@ async function run() {
   await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
   await sleep(180);
   const reducedMotion = await evaluate("(() => { const flow = document.querySelector('#map-topology .topo-flow.flowing'); const live = document.querySelector('.map-live i'); return { media: matchMedia('(prefers-reduced-motion: reduce)').matches, flow: flow ? getComputedStyle(flow).animationName : 'absent', live: live ? getComputedStyle(live).animationName : 'absent', trans: parseFloat(getComputedStyle(document.getElementById('manual-refresh')).transitionDuration) }; })()");
-  assert.ok(reducedMotion.media && reducedMotion.flow === "none" && reducedMotion.live === "none" && reducedMotion.trans <= 0.001, "prefers-reduced-motion must disable map motion: " + JSON.stringify(reducedMotion));
+  assert.ok(reducedMotion.media && (reducedMotion.flow === "none" || reducedMotion.flow === "absent") && reducedMotion.live === "none" && reducedMotion.trans <= 0.001, "prefers-reduced-motion must disable map motion: " + JSON.stringify(reducedMotion));
   await send("Emulation.setEmulatedMedia", { features: [] });
   await sleep(150);
   log("focus-visible and reduced-motion ok");
@@ -610,6 +684,46 @@ async function run() {
   for (const token of [TPID, "工具契约", "Skill 清单", "急停该星锚", "最近活动"]) assert.ok(txt.includes(token), "touchpoint detail missing " + token);
   await expectNoContrastIssues("touchpoint");
   await shot("06-touchpoint-detail.png");
+  const rejectStubTime = Date.now() - 30000;
+  const stubTp = "tp-stub-ui";
+  const makeRegistryStub = (connected) => ({
+    touchpoints: connected === null ? [] : [{ touchpoint_id: stubTp, connected, builtin: false, kind: "external", owner_dept: "it-ops", scope: "dept-private", tools: [], skills: [], event_sources: [] }],
+    touchpoint_access: {
+      expected_touchpoints: [
+        { touchpoint_id: stubTp, whitelisted: true, in_registry: connected !== null, connected: connected === true, status: connected === null ? "waiting_registration" : (connected ? "active" : "disconnected"), owner_dept: "it-ops", scope: "dept-private", builtin: false, rejected_count: 5, last_reject_decision: "hello_rejected", last_reject_at_ms: rejectStubTime, last_reject_reason: "public key does not match pinned key" },
+        { touchpoint_id: "tp-wait-ui", whitelisted: true, in_registry: false, connected: false, status: "waiting_registration", owner_dept: "it-ops", scope: "dept-private", builtin: false, rejected_count: 2, last_reject_decision: "register_rejected", last_reject_at_ms: Date.now() - 60000, last_reject_reason: "manifest must declare at least one event source" }
+      ],
+      rejected_total: 7,
+      last_rejections: [{ audit_id: "aud-stub-1", seq: 1, timestamp_ms: rejectStubTime + 1000, touchpoint_id: "tp-wait-ui", decision: "register_rejected", reason: "manifest must declare at least one event source" }]
+    }
+  });
+  fetchStub = { match: "/hub/v1/registry", body: makeRegistryStub(true) };
+  await send("Fetch.enable", { patterns: [{ urlPattern: "*/hub/v1/registry*", requestStage: "Request" }] });
+  await click("#manual-refresh");
+  await sleep(400);
+  await waitAppIdle(10000, "app idle after active registry stub");
+  await goHash("#/touchpoint/" + stubTp);
+  await waitFor("document.getElementById('view-root').innerText.includes('身份、连接与租约')", 10000, "touchpoint active stub page");
+  const activeTpStubTxt = await pageText("#view-root");
+  assert.ok(activeTpStubTxt.includes("已连接") && !activeTpStubTxt.includes("最近拒绝"), "registered active touchpoint must not show stale rejection: " + activeTpStubTxt.slice(0, 500));
+  fetchStub = { match: "/hub/v1/registry", body: makeRegistryStub(false) };
+  await click("#manual-refresh");
+  await sleep(400);
+  await waitAppIdle(10000, "app idle after disconnected registry stub");
+  await waitFor("document.getElementById('view-root').innerText.includes('未连接')", 10000, "touchpoint disconnected stub page");
+  const discTpStubTxt = await pageText("#view-root");
+  assert.ok(!discTpStubTxt.includes("最近拒绝"), "registered disconnected touchpoint must not show stale rejection: " + discTpStubTxt.slice(0, 500));
+  fetchStub = { match: "/hub/v1/registry", body: makeRegistryStub(null) };
+  await click("#manual-refresh");
+  await sleep(400);
+  await waitAppIdle(10000, "app idle after waiting registry stub");
+  await goHash("#/touchpoint/tp-wait-ui");
+  await waitFor("document.getElementById('view-root').innerText.includes('最近拒绝')", 10000, "never-registered touchpoint shows rejection");
+  await send("Fetch.disable");
+  fetchStub = null;
+  await click("#manual-refresh");
+  await waitAppIdle(12000, "app idle after registry stub restore");
+  log("touchpoint stale rejection display ok");
 
   await clickRoute("module", "audit-evidence");
   await waitFor("document.querySelector('[data-chain-valid=\"true\"]')", 15000, "audit chain valid");
@@ -887,6 +1001,7 @@ async function run() {
   const stormAlerts = await Promise.all(Array.from({ length: 10 }, (_, i) => createAlert("v2-ui storm " + i)));
   assert.equal(stormAlerts.length, 10, "storm alerts created");
   await waitFor("(() => { const el = document.getElementById('map-ws-count'); return el && !el.innerText.includes('推送 0 条'); })()", 20000, "storm pushes received");
+  await waitFor("document.getElementById('map-flow-status').dataset.active === 'true' && document.getElementById('map-flow-status').dataset.source === 'live'", 12000, "live event driven topology pulse");
   await sleep(600);
   const storm = await evaluate("(() => { const fs = document.getElementById('map-flow-status'); const svg = document.getElementById('map-topology-svg'); return { queue: fs ? Number(fs.dataset.queue || 0) : -1, active: fs ? fs.dataset.active : '', flows: document.querySelectorAll('#map-topology .flowing').length, nodes: document.querySelectorAll('#map-topology .topo-node').length, overlap: svg ? svg.dataset.overlap : '', errors: document.querySelectorAll('#load-error-banner').length }; })()");
   assert.ok(storm.queue >= 0 && storm.queue <= 6, "storm pulse queue bounded: " + JSON.stringify(storm));
@@ -894,7 +1009,99 @@ async function run() {
   assert.ok(storm.flows <= 24, "storm limits concurrent flowing elements: " + JSON.stringify(storm));
   assert.equal(storm.errors, 0, "storm must not surface load errors");
   await shot("18-map-storm.png");
+
+  const wsCountBeforeReplay = await evaluate("document.getElementById('map-ws-count').innerText");
+  await evaluate("document.getElementById('map-replay-toggle').click()");
+  await waitFor("document.getElementById('map-replay-bar') && document.getElementById('map-replay-badge') && document.getElementById('map-replay-badge').innerText.includes('回放中')", 10000, "replay bar and badge");
+  await waitFor("document.getElementById('map-replay-bar').dataset.loading === 'false' && document.getElementById('map-replay-cursor').innerText.includes('进度')", 15000, "replay history loaded");
+  const replayUi = await evaluate("(() => { const live = document.querySelector('.map-live'); const win = document.getElementById('map-replay-window'); const cur = document.getElementById('map-replay-cursor'); return { live: live ? live.innerText : '', liveReplay: live ? live.className.includes('replay') : false, badge: document.getElementById('map-replay-badge').innerText, win: win ? win.innerText : '', cur: cur ? cur.innerText : '', rows: document.querySelectorAll('#map-feed-body tr[data-feed-source=\"replay\"]').length, head: document.getElementById('map-feed-card').innerText, total: Number(document.getElementById('map-replay-progress').max), options: document.querySelectorAll('#map-replay-window-span option').length }; })()");
+  assert.ok(replayUi.badge.includes("回放中") && replayUi.live.includes("回放中") && replayUi.liveReplay, "replay badge and paused live label: " + JSON.stringify(replayUi));
+  assert.ok(replayUi.win.includes("时间窗") && replayUi.cur.includes("进度") && replayUi.total >= 3, "replay window and progress: " + JSON.stringify(replayUi));
+  assert.ok(replayUi.rows >= 1 && replayUi.head.includes("回放中") && replayUi.options >= 4, "replay feed rows, header and time window options: " + JSON.stringify(replayUi));
+  await waitFor("(document.getElementById('map-flow-status').dataset.source || '') === 'replay'", 12000, "replay flow source");
+  await waitFor("document.getElementById('map-flow-status').innerText.includes('回放驱动')", 8000, "replay flow label");
+  await expectNoContrastIssues("map replay");
+  await setViewport(390, 844);
+  const replayNarrow = await evaluate("(() => ({ docW: document.documentElement.scrollWidth, winW: window.innerWidth, bar: !!document.getElementById('map-replay-bar') }))()");
+  assert.ok(replayNarrow.bar && replayNarrow.docW <= replayNarrow.winW + 1, "replay bar must not overflow narrow viewport: " + JSON.stringify(replayNarrow));
+  await setViewport(1440, 1020);
+  await shot("20-map-replay-on.png");
+
+  await evaluate("document.getElementById('map-replay-play').click()");
+  await waitFor("document.getElementById('map-replay-play').innerText.includes('播放')", 5000, "replay paused");
+  const pausedProgress = await evaluate("document.getElementById('map-replay-progress').value");
+  const pausedCursor = await evaluate("document.getElementById('map-replay-cursor').innerText");
+  await sleep(500);
+  assert.equal(await evaluate("document.getElementById('map-replay-progress').value + '|' + document.getElementById('map-replay-cursor').innerText"), pausedProgress + "|" + pausedCursor, "replay pause must freeze progress");
+  await evaluate("document.getElementById('map-replay-speed-4').click()");
+  assert.equal(await evaluate("document.getElementById('map-replay-speed-4').classList.contains('active') && document.getElementById('map-replay-speed-4').getAttribute('aria-pressed') === 'true'"), true, "replay speed 4x selected");
+  await evaluate("document.getElementById('map-replay-play').click()");
+  await waitFor("document.getElementById('map-replay-play').innerText.includes('暂停')", 5000, "replay playing again");
+  await waitFor("document.getElementById('map-replay-progress').value !== " + JSON.stringify(pausedProgress), 6000, "replay progress advances");
+  await evaluate("document.getElementById('map-replay-play').click()");
+  await waitFor("document.getElementById('map-replay-play').innerText.includes('播放')", 5000, "replay paused for scrub");
+  await evaluate("(() => { const el = document.getElementById('map-replay-progress'); el.value = '2'; el.dispatchEvent(new Event('input', { bubbles: true })); return true; })()");
+  await waitFor("document.getElementById('map-replay-cursor').innerText.includes('进度 2/')", 5000, "replay scrub to position 2");
+
+  const rangeResp = await api(TOKENS.ops, "GET", "/hub/v1/events?limit=10");
+  const latestSeq = Number(rangeResp.data.latest_seq || 0);
+  assert.ok(latestSeq >= 5, "event history has enough events for replay range: " + latestSeq);
+  await fill("#map-replay-from", String(latestSeq - 4));
+  await fill("#map-replay-to", String(latestSeq - 1));
+  await evaluate("document.getElementById('map-replay-apply').click()");
+  await waitFor("document.getElementById('map-replay-cursor').innerText.includes('/4')", 15000, "replay seq range applied");
+  assert.equal(await evaluate("document.getElementById('map-replay-window').innerText.includes('时间窗')"), true, "replay window text present after range apply");
+
+  const countBeforeLiveProbe = await evaluate("document.getElementById('map-ws-count').innerText");
+  await createAlert("replay pause live probe");
+  await waitApi(async () => {
+    const r = await api(TOKENS.ops, "GET", "/hub/v1/events?limit=10");
+    return Number(r.data.latest_seq || 0) > latestSeq ? true : null;
+  }, 25000, "new live event arrived during replay");
+  await sleep(700);
+  const duringReplay = await evaluate("(() => ({ count: document.getElementById('map-ws-count').innerText, wsRows: document.querySelectorAll('#map-feed-body tr[data-feed-source=\"ws\"]').length, replayRows: document.querySelectorAll('#map-feed-body tr[data-feed-source=\"replay\"]').length, liveCls: (document.querySelector('.map-live') || {}).className || '' }))()");
+  assert.equal(duringReplay.count, countBeforeLiveProbe, "live push count must stay paused during replay");
+  assert.equal(duringReplay.wsRows, 0, "live ws rows must not render during replay");
+  assert.ok(duringReplay.replayRows >= 1, "replay rows remain rendered while live paused");
+  assert.ok(duringReplay.liveCls.includes("replay"), "live label stays paused during replay");
+
+  await evaluate("document.getElementById('map-replay-exit').click()");
+  await waitFor("!document.getElementById('map-replay-bar') && !document.getElementById('map-replay-badge')", 10000, "replay exited");
+  assert.equal(await evaluate("document.getElementById('map-replay-toggle').checked"), false, "replay switch must be off after exit");
+  assert.equal(await evaluate("document.querySelector('.map-live').className.includes('replay')"), false, "live label restored after exit");
+  assert.equal(await evaluate("document.getElementById('view-root').innerText.includes('回放中')"), false, "replay marking removed after exit");
+  await waitFor("document.getElementById('map-ws-count').innerText !== " + JSON.stringify(countBeforeLiveProbe), 12000, "buffered pushes flushed after replay exit");
+  await sleep(400);
+  await waitAppIdle(15000, "app idle after replay exit");
+  await waitHubQuiet(250, "hub quiet after replay exit");
+  const afterResp = await api(TOKENS.ops, "GET", "/hub/v1/events?limit=5");
+  const latestSeqAfter = Number(afterResp.data.latest_seq || 0);
+  await waitApi(async () => {
+    const snapText = await evaluate("document.getElementById('map-snapshot') ? document.getElementById('map-snapshot').innerText : ''");
+    const m = snapText.match(/(\d+)\s*条事件/);
+    return m && Number(m[1]) >= latestSeqAfter ? true : null;
+  }, 15000, "latest state filled after replay exit");
+  await waitFor("!!document.querySelector('#map-feed-body tr[data-feed-source=\"ws\"]')", 12000, "live ws feed restored after replay exit");
+  await shot("21-map-replay-off.png");
+  log("map replay on and off states ok: wsCount=" + wsCountBeforeReplay);
   await logout();
+
+  await login(TOKENS.ops, "ops");
+  await waitFor("document.querySelector('.map-screen')", 12000, "ops map before 401");
+  await evaluate("(() => { window.__origFetchBefore401 = window.fetch; window.fetch = function(input, init) { const url = typeof input === 'string' ? input : ((input && input.url) || ''); if (url.indexOf('/hub/v1/') >= 0) return Promise.resolve(new Response(JSON.stringify({ code: 'ERR_CN_AUTH_INVALID', message: 'token expired' }), { status: 401, headers: { 'Content-Type': 'application/json' } })); return window.__origFetchBefore401(input, init); }; return true; })()");
+  await click("#manual-refresh");
+  await waitFor("!document.getElementById('login-view').hidden && document.getElementById('app-view').hidden", 10000, "401 returns to login view");
+  await waitFor("document.getElementById('login-error').innerText.includes('会话已失效')", 8000, "401 shows session expired message");
+  assert.equal(await evaluate("sessionStorage.getItem('dubhe.console.session')"), null, "401 must clear sessionStorage");
+  await evaluate("(() => { if (window.__origFetchBefore401) window.fetch = window.__origFetchBefore401; return true; })()");
+  log("401 session cleanup ok");
+
+  await evaluate("(() => { sessionStorage.setItem('dubhe.console.session', JSON.stringify({ base: location.origin, token: 'invalid-token-for-restore' })); window.__restoreReloadMarker = 1; return true; })()");
+  await send("Page.reload");
+  await waitFor("document.readyState === 'complete' && !window.__restoreReloadMarker", 20000, "reload with invalid stored session");
+  await waitFor("document.getElementById('session-restore').hidden && !document.getElementById('login-view').hidden && document.getElementById('login-error').innerText.includes('会话已失效')", 15000, "invalid stored session rejected on restore");
+  assert.equal(await evaluate("sessionStorage.getItem('dubhe.console.session')"), null, "invalid stored session must be cleared");
+  log("invalid stored session restore cleanup ok");
 
   const tokenResp = await fetchWithTimeout(TOKEN_URL, {}, 15000);
   const tokenJson = await tokenResp.json();

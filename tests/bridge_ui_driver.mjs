@@ -253,7 +253,18 @@ async function shot(name) {
 }
 
 async function login(token, subject) {
-  await waitFor("document.getElementById('login-view') && !document.getElementById('login-view').hidden", 12000, "login view visible");
+  await waitFor("(document.getElementById('login-view') && !document.getElementById('login-view').hidden) || (document.getElementById('app-view') && !document.getElementById('app-view').hidden && document.getElementById('identity-chip').innerText.trim().length > 0)", 15000, "login view or restored session");
+  const appVisible = await evaluate("Boolean(document.getElementById('app-view') && !document.getElementById('app-view').hidden)");
+  if (appVisible) {
+    const subjectNow = await evaluate("document.getElementById('identity-chip').innerText");
+    if (subjectNow.includes(subject)) {
+      log("restored same-tab session for " + subject);
+      await waitAppIdle(12000, "app idle after restored session");
+      return;
+    }
+    await click("#logout-btn");
+    await waitFor("!document.getElementById('login-view').hidden && document.getElementById('app-view').hidden", 10000, "logged out before switching account");
+  }
   await fill("#login-token", token);
   await click("#login-btn");
   await waitFor("document.getElementById('app-view') && !document.getElementById('app-view').hidden && document.getElementById('identity-chip').innerText.includes(" + JSON.stringify(subject) + ")", 15000, "login as " + subject);

@@ -321,6 +321,7 @@ func New(cfg *config.Config, opts Options) (*App, error) {
 	a.Gateway.SetTriggerPolicySource(trig.All)
 	a.Gateway.SetBudgetPolicySource(a.runtimeBudgetPolicy)
 	a.Gateway.SetQuarantineHandler(a.handleQuarantine)
+	a.Gateway.SetTouchpointStateHandler(a.refreshTouchpointSituation)
 	a.Dispatcher.Register(NewFunnelConsumer(st, ev, trig))
 	a.Dispatcher.Register(NewAuditConsumer(au))
 	a.Dispatcher.Register(NewSituationConsumer(st, sit))

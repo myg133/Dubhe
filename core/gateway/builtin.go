@@ -100,6 +100,7 @@ func (g *Gateway) AttachBuiltin(spec BuiltinSpec, handler BuiltinHandler) (strin
 			}
 			_ = g.reg.SetConnected(spec.TouchpointID, false, conn.ID)
 			_, _ = g.audit.Append(audit.Record{EventType: audit.TypeAdmin, Principal: &audit.Principal{AgentID: "star-core"}, Decision: "touchpoint_disconnected", TouchpointID: spec.TouchpointID, Detail: "connection_id=" + conn.ID + " builtin=true"})
+			g.notifyTouchpointState(spec.TouchpointID)
 			return
 		}
 		g.mu.Unlock()
@@ -253,6 +254,7 @@ func (g *Gateway) quarantineTouchpoint(tpID, serial, reason, actor string) error
 		TouchpointID: tpID, Decision: "touchpoint_quarantined",
 		Detail: fmt.Sprintf("touchpoint=%s serial=%s reason=%s isolation=new_tasks_rejected,in_flight_converged,approvals_blocked,events_isolated,commands_isolated", tpID, serial, reason),
 	})
+	g.notifyTouchpointState(tpID)
 	g.mu.Lock()
 	tpConns := []*Conn{}
 	for _, c := range g.conns {
@@ -292,6 +294,7 @@ func (g *Gateway) UnquarantineTouchpoint(tpID, actor, reason string) (bool, erro
 		EventType: audit.TypeAdmin, RequesterID: actor, Principal: &audit.Principal{UserID: actor, AgentID: "star-core"},
 		TouchpointID: tpID, Decision: "touchpoint_unquarantined", Detail: "touchpoint=" + tpID + " reason=" + reason,
 	})
+	g.notifyTouchpointState(tpID)
 	return true, nil
 }
 

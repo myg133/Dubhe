@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>天枢 · Dubhe 运行控制台</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="styles.css?v=20261229a">
-<script type="module" src="app.js?v=20261229a"></script>
+<link rel="stylesheet" href="styles.css?v=20261230a">
+<script type="module" src="app.js?v=20261230a"></script>
 </head>
 <body>
 <div id="app-root">
@@ -19,11 +19,11 @@
         <label for="login-base">星门网关地址</label>
         <input id="login-base" type="text" placeholder="https://127.0.0.1:7545" spellcheck="false">
         <label for="login-token">IdP 访问令牌</label>
-        <input id="login-token" type="password" placeholder="粘贴访问令牌（仅保存在当前页面内存）" spellcheck="false">
+        <input id="login-token" type="password" placeholder="粘贴访问令牌（仅保存在此标签页）" spellcheck="false">
         <button id="login-btn" type="submit" class="btn primary wide">登录并协商能力</button>
       </form>
       <div id="login-error" class="alert error">请填写星门网关地址（例：https://127.0.0.1:7545）</div>
-      <p class="login-note">令牌仅保存在当前页面内存。</p>
+      <p class="login-note">令牌仅保存在此标签页的会话存储里：刷新页面保持登录，关闭标签页或窗口即退出，不写入本地磁盘。</p>
       <p class="login-links"><a href="/hub/v1/docs/hub-onboarding.md" target="_blank" rel="noopener">星门接入手册</a><span>·</span><a href="/.well-known/agent-card.json" target="_blank" rel="noopener">Agent Card</a></p>
     </div>
   </section>

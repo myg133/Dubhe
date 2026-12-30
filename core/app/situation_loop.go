@@ -125,6 +125,23 @@ func (a *App) registrySnapshots(nowMs int64) map[string]situation.SourceSnapshot
 	return out
 }
 
+func (a *App) refreshTouchpointSituation(tpID string) {
+	if a == nil || a.Situation == nil || tpID == "" {
+		return
+	}
+	provider := a.getSituationProvider()
+	if provider == nil {
+		return
+	}
+	now := time.Now().UnixMilli()
+	snaps := provider(now)
+	snap, ok := snaps[tpID]
+	if !ok {
+		return
+	}
+	_, _ = a.Situation.RefreshSource(now, snap)
+}
+
 func (a *App) runSituationLoop(ctx context.Context, done chan struct{}) {
 	defer close(done)
 	interval := a.Cfg.Situation.ReconcileIntervalMs
