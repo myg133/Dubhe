@@ -10,6 +10,7 @@ import (
 
 	"agentos/core/hub"
 	"agentos/core/orchestration"
+	"agentos/shared/federation"
 	"agentos/shared/sign"
 )
 
@@ -24,15 +25,19 @@ func writeBridgeError(w http.ResponseWriter, status int, code, message string) {
 	writeBridgeJSON(w, status, BridgeError{Code: code, Message: message})
 }
 
+func writeBridgeReasonError(w http.ResponseWriter, status int, code, reason, message string) {
+	writeBridgeJSON(w, status, BridgeError{Code: code, Reason: reason, Message: message})
+}
+
 func bridgeHTTPStatus(code string) int {
 	switch code {
 	case ErrAuth, ErrPeerUnknown:
 		return http.StatusUnauthorized
-	case ErrQuarantined, ErrDelegationDenied, ErrCapabilityDenied, ErrCapabilityRequired:
+	case ErrQuarantined, ErrDelegationDenied, ErrCapabilityDenied, ErrCapabilityRequired, ErrHopLimit, ErrEnvelopeSignature:
 		return http.StatusForbidden
 	case ErrBadRequest:
 		return http.StatusBadRequest
-	case ErrConflict:
+	case ErrConflict, ErrCapabilityMismatch:
 		return http.StatusConflict
 	default:
 		return http.StatusInternalServerError
@@ -306,40 +311,26 @@ func (b *Bridge) handleDelegationCreate(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	req.MaxSensitivity = normalizeSensitivity(req.MaxSensitivity)
+	schema := strings.TrimSpace(req.Schema)
+	if schema == federation.SchemaDelegationV2 {
+		b.handleDelegationCreateV2(w, r, pr, claims, &req)
+		return
+	}
+	if schema != "" {
+		writeBridgeError(w, http.StatusBadRequest, ErrBadRequest, "unsupported delegation schema")
+		return
+	}
+	b.handleDelegationCreateV1(w, r, pr, claims, req)
+}
+
+func (b *Bridge) handleDelegationCreateV1(w http.ResponseWriter, r *http.Request, pr *peerRuntime, claims *TokenClaims, req DelegationRequest) {
 	rawReq, _ := json.Marshal(req)
 	digest, _ := sign.DigestJSON(rawReq)
-	key := "bridge:deleg_in:" + pr.config().PeerID + ":" + req.DelegationID
-	if raw, found := b.kvGet(key); found {
-		var existing delegInRecord
-		if json.Unmarshal([]byte(raw), &existing) == nil {
-			if existing.Digest != digest {
-				writeBridgeError(w, http.StatusConflict, ErrConflict, "delegation_id reused with different payload")
-				return
-			}
-			status := b.taskStatusString(existing.TaskID)
-			writeBridgeJSON(w, http.StatusOK, DelegationResponse{
-				Accepted: true, DelegationID: existing.DelegationID, TaskID: existing.TaskID, Status: status, AcceptedAtMs: existing.CreatedAtMs,
-			})
-			return
-		}
-	}
-	reject := func(status int, code, reason string) {
-		pr.mu.Lock()
-		pr.stats.DelegationsRejected++
-		pr.mu.Unlock()
-		b.auditPeer("bridge_delegation_rejected", pr.config().PeerID, "delegation_id="+req.DelegationID+" skill="+req.TargetSkill+" reason="+reason)
-		writeBridgeError(w, status, code, reason)
-	}
-	if allowed, code, reason := b.delegateSkillAllowedForPeer(pr.config().PeerID, req.TargetSkill, req.TargetVersion, req.RequesterDept, req.MaxSensitivity); !allowed {
-		reject(http.StatusForbidden, code, reason)
+	if b.delegationInReplay(w, pr.config().PeerID, &req, digest) {
 		return
 	}
-	if sensitivityRank(req.MaxSensitivity) > sensitivityRank(b.bc.DelegateMaxSensitivity) {
-		reject(http.StatusForbidden, ErrDelegationDenied, "delegation sensitivity exceeds delegate_max_sensitivity")
-		return
-	}
-	if strings.TrimSpace(b.bc.DelegateDept) == "" || len(b.bc.DelegateScope) == 0 {
-		reject(http.StatusForbidden, ErrDelegationDenied, "delegation receiver not configured")
+	if status, code, reason, ok := b.admitDelegationV1(pr.config().PeerID, &req); !ok {
+		b.rejectDelegationV1(w, pr, &req, status, code, reason)
 		return
 	}
 	ctxMap := req.Context
@@ -370,19 +361,11 @@ func (b *Bridge) handleDelegationCreate(w http.ResponseWriter, r *http.Request) 
 		Text: req.Intent, IdempotencyKey: "bridge:" + pr.config().PeerID + ":" + req.DelegationID, TaskHint: hint, TraceID: req.TraceID,
 	})
 	if herr != nil {
-		code := ErrInternal
-		status := http.StatusInternalServerError
-		switch herr.Code {
-		case hub.CodeForbidden:
-			code, status = ErrDelegationDenied, http.StatusForbidden
-		case hub.CodeUnsupportedType:
-			code, status = ErrBadRequest, http.StatusBadRequest
-		case hub.CodeRateLimited:
-			code, status = ErrInternal, http.StatusTooManyRequests
-		}
-		reject(status, code, "intake failed: "+herr.Message)
+		status, code := delegationV1SubmitFailure(herr)
+		b.rejectDelegationV1(w, pr, &req, status, code, "intake failed: "+herr.Message)
 		return
 	}
+	key := "bridge:deleg_in:" + pr.config().PeerID + ":" + req.DelegationID
 	rec := delegInRecord{
 		DelegationID: req.DelegationID, PeerID: pr.config().PeerID, TaskID: res.TaskID, Digest: digest,
 		Skill: req.TargetSkill, Intent: truncate(req.Intent, 256), Requester: req.RequesterSubject, CreatedAtMs: b.nowMs(),
@@ -404,6 +387,39 @@ func (b *Bridge) handleDelegationCreate(w http.ResponseWriter, r *http.Request) 
 	})
 }
 
+func (b *Bridge) admitDelegationV1(peerID string, req *DelegationRequest) (int, string, string, bool) {
+	if allowed, code, reason := b.delegateSkillAllowedForPeer(peerID, req.TargetSkill, req.TargetVersion, req.RequesterDept, req.MaxSensitivity); !allowed {
+		return http.StatusForbidden, code, reason, false
+	}
+	if sensitivityRank(req.MaxSensitivity) > sensitivityRank(b.bc.DelegateMaxSensitivity) {
+		return http.StatusForbidden, ErrDelegationDenied, "delegation sensitivity exceeds delegate_max_sensitivity", false
+	}
+	if strings.TrimSpace(b.bc.DelegateDept) == "" || len(b.bc.DelegateScope) == 0 {
+		return http.StatusForbidden, ErrDelegationDenied, "delegation receiver not configured", false
+	}
+	return 0, "", "", true
+}
+
+func (b *Bridge) rejectDelegationV1(w http.ResponseWriter, pr *peerRuntime, req *DelegationRequest, status int, code, reason string) {
+	pr.mu.Lock()
+	pr.stats.DelegationsRejected++
+	pr.mu.Unlock()
+	b.auditPeer("bridge_delegation_rejected", pr.config().PeerID, "delegation_id="+req.DelegationID+" skill="+req.TargetSkill+" reason="+reason)
+	writeBridgeError(w, status, code, reason)
+}
+
+func delegationV1SubmitFailure(herr *hub.HubError) (int, string) {
+	switch herr.Code {
+	case hub.CodeForbidden:
+		return http.StatusForbidden, ErrDelegationDenied
+	case hub.CodeUnsupportedType:
+		return http.StatusBadRequest, ErrBadRequest
+	case hub.CodeRateLimited:
+		return http.StatusTooManyRequests, ErrInternal
+	}
+	return http.StatusInternalServerError, ErrInternal
+}
+
 func (b *Bridge) taskStatusString(taskID string) string {
 	if b.state == nil {
 		return ""
@@ -418,6 +434,7 @@ func (b *Bridge) buildDelegationStatus(rec delegInRecord) DelegationStatus {
 	out := DelegationStatus{
 		DelegationID: rec.DelegationID, TaskID: rec.TaskID, Status: "unknown", Outcome: "pending",
 		Approvals: []DelegationApproval{}, Receipts: []DelegationReceipt{},
+		CorrelationID: rec.CorrelationID, HopIndex: rec.HopIndex, RootCoreID: rec.RootCoreID, CapabilityRef: rec.CapabilityRef,
 	}
 	t, ok, err := b.state.GetTask(rec.TaskID)
 	if err != nil || !ok || t == nil {
@@ -426,7 +443,6 @@ func (b *Bridge) buildDelegationStatus(rec delegInRecord) DelegationStatus {
 		return out
 	}
 	out.Status = t.Status
-	out.Reason = t.Reason
 	out.Summary = truncate(t.ModelSummary, 512)
 	out.Terminal = t.IsTerminal()
 	switch t.Status {
@@ -437,6 +453,7 @@ func (b *Bridge) buildDelegationStatus(rec delegInRecord) DelegationStatus {
 	default:
 		out.Outcome = "pending"
 	}
+	out.Reason = delegationStatusReason(rec, out.Status, out.Terminal, out.Outcome, t.Reason)
 	for _, st := range t.Steps {
 		if st == nil || st.ReceiptID == "" {
 			continue

@@ -102,6 +102,12 @@ func (s *Service) auditRecord(ident Identity, rec audit.Record) {
 	if len(rec.ActChain) == 0 {
 		rec.ActChain = append([]string(nil), ident.ActChain...)
 	}
+	if rec.CorrelationID == "" {
+		rec.CorrelationID = ident.CorrelationID
+	}
+	if rec.OriginTaskRef == nil && ident.OriginTaskRef != nil {
+		rec.OriginTaskRef = ident.OriginTaskRef
+	}
 	_, _ = s.d.Audit.Append(rec)
 }
 

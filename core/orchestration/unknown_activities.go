@@ -45,20 +45,7 @@ func (a *Activities) ResolveUnknown(ctx context.Context, in ResolveUnknownInput)
 	}
 	now := a.nowMs()
 	decision := "resolved_" + in.Resolution
-	if _, err := a.Audit.Append(audit.Record{
-		EventType:      audit.TypeReconcile,
-		RequesterID:    actor,
-		Principal:      &audit.Principal{UserID: actor, AgentID: "manual_reconcile"},
-		TaskID:         rec.TaskID,
-		RunID:          rec.RunID,
-		StepID:         rec.StepID,
-		TouchpointID:   rec.TouchpointID,
-		Decision:       decision,
-		IdempotencyKey: rec.IdempotencyKey,
-		ArgsDigest:     rec.ArgsDigest,
-		TraceID:        rec.TraceID,
-		Detail:         fmt.Sprintf("resolution=%s reason=%s", in.Resolution, in.Reason),
-	}); err != nil {
+	if err := a.appendUnknownResolvedAudit(rec, decision, actor, in); err != nil {
 		return nil, err
 	}
 	rec.Status = decision
@@ -91,6 +78,30 @@ func (a *Activities) ResolveUnknown(ctx context.Context, in ResolveUnknownInput)
 		a.recordTerminalMemory(updated)
 	}
 	return rec, nil
+}
+
+func (a *Activities) appendUnknownResolvedAudit(rec *UnknownRecord, decision, actor string, in ResolveUnknownInput) error {
+	var task *TaskState
+	if t, ok, err := a.State.GetTask(rec.TaskID); err == nil && ok {
+		task = t
+	}
+	_, err := a.Audit.Append(audit.Record{
+		EventType:      audit.TypeReconcile,
+		RequesterID:    actor,
+		Principal:      &audit.Principal{UserID: actor, AgentID: "manual_reconcile"},
+		TaskID:         rec.TaskID,
+		RunID:          rec.RunID,
+		StepID:         rec.StepID,
+		TouchpointID:   rec.TouchpointID,
+		Decision:       decision,
+		IdempotencyKey: rec.IdempotencyKey,
+		ArgsDigest:     rec.ArgsDigest,
+		TraceID:        rec.TraceID,
+		CorrelationID:  TaskCorrelation(task),
+		OriginTaskRef:  TaskOriginRef(task),
+		Detail:         fmt.Sprintf("resolution=%s reason=%s", in.Resolution, in.Reason),
+	})
+	return err
 }
 
 type MarkUnknownInput struct {
@@ -166,6 +177,8 @@ func (a *Activities) MarkUnknown(ctx context.Context, in MarkUnknownInput) error
 		PolicyIDVersion: task.PolicyVersion,
 		ModelProfile:    task.ModelProfile,
 		TraceID:         task.TraceID,
+		CorrelationID:   TaskCorrelation(task),
+		OriginTaskRef:   TaskOriginRef(task),
 		Decision:        "unknown_manual_queue",
 		TokenUsage:      task.TokenUsage,
 		CostUsd:         task.CostUsd,

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"sort"
 	"strconv"
+	"strings"
 
 	"agentos/core/governance"
 	"agentos/core/orchestration"
@@ -234,13 +235,18 @@ func (s *Server) handleAudit(w http.ResponseWriter, r *http.Request) {
 			limit = n
 		}
 	}
-	recs, err := s.d.Audit.List(limit)
+	correlationID := strings.TrimSpace(r.URL.Query().Get("correlation_id"))
+	recs, err := s.d.Audit.ListByCorrelation(correlationID, limit)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "internal", err.Error())
 		return
 	}
 	verify, _ := s.d.Audit.Verify()
-	writeJSON(w, http.StatusOK, map[string]any{"records": recs, "count": len(recs), "chain": verify})
+	res := map[string]any{"records": recs, "count": len(recs), "chain": verify}
+	if correlationID != "" {
+		res["correlation_id"] = correlationID
+	}
+	writeJSON(w, http.StatusOK, res)
 }
 
 func (s *Server) handleAuditVerify(w http.ResponseWriter, r *http.Request) {

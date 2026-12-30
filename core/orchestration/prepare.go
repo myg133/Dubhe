@@ -331,6 +331,8 @@ func (a *Activities) PreparePlan(ctx context.Context, in TaskWorkflowInput) (out
 			PolicyIDVersion: task.PolicyVersion,
 			ModelProfile:    profile,
 			TraceID:         traceID,
+			CorrelationID:   TaskCorrelation(task),
+			OriginTaskRef:   TaskOriginRef(task),
 			Decision:        "plan_failed",
 			TokenUsage:      failedTokens,
 			CostUsd:         failedCost,
@@ -383,6 +385,7 @@ func (a *Activities) PreparePlan(ctx context.Context, in TaskWorkflowInput) (out
 			Principal: &audit.Principal{UserID: task.Requester, AgentID: "star-core"},
 			TaskID:    task.TaskID, RunID: task.RunID, PolicyIDVersion: task.PolicyVersion,
 			ModelProfile: decisionProfile, TraceID: traceID, Decision: "budget_exceeded",
+			CorrelationID: TaskCorrelation(task), OriginTaskRef: TaskOriginRef(task),
 			TokenUsage: usageTokens, CostUsd: usageCost, Detail: err.Error(),
 		})
 		return out, temporal.NewNonRetryableApplicationError(err.Error(), "budget_exceeded", err)
@@ -404,6 +407,7 @@ func (a *Activities) PreparePlan(ctx context.Context, in TaskWorkflowInput) (out
 			Principal: &audit.Principal{UserID: task.Requester, AgentID: "star-core"},
 			TaskID:    task.TaskID, RunID: task.RunID, PolicyIDVersion: task.PolicyVersion,
 			ModelProfile: decisionProfile, TraceID: traceID, Decision: "need_input",
+			CorrelationID: TaskCorrelation(task), OriginTaskRef: TaskOriginRef(task),
 			TokenUsage: usageTokens, CostUsd: usageCost,
 			Detail: "need_input=" + decision.NeedInput,
 		})
@@ -551,6 +555,8 @@ func (a *Activities) PreparePlan(ctx context.Context, in TaskWorkflowInput) (out
 		PolicyIDVersion: task.PolicyVersion,
 		ModelProfile:    modelProfile,
 		TraceID:         traceID,
+		CorrelationID:   TaskCorrelation(task),
+		OriginTaskRef:   TaskOriginRef(task),
 		Decision:        "assembled",
 		TokenUsage:      usageTokens,
 		CostUsd:         usageCost,
@@ -575,6 +581,8 @@ func (a *Activities) planGuardrailError(task *TaskState, traceID, detail string)
 			PolicyIDVersion: task.PolicyVersion,
 			ModelProfile:    task.ModelProfile,
 			TraceID:         traceID,
+			CorrelationID:   TaskCorrelation(task),
+			OriginTaskRef:   TaskOriginRef(task),
 			Decision:        "plan_rejected",
 			Detail:          detail,
 		})
@@ -610,17 +618,18 @@ func (a *Activities) ReloadSkill(ctx context.Context, in ReloadSkillInput) (Relo
 		return out, fmt.Errorf("skill %s changed since approval (got %s@%s#%s); re-assembly required", in.SkillRef, doc.SkillId, doc.Version, doc.Digest)
 	}
 	_, _ = a.Audit.Append(audit.Record{
-		EventType:    audit.TypeAssembly,
-		DeptID:       task.DeptID,
-		RequesterID:  task.Requester,
-		Principal:    &audit.Principal{UserID: task.Requester, AgentID: "star-core"},
-		TaskID:       task.TaskID,
-		RunID:        task.RunID,
-		AssetRefs:    []string{in.SkillRef},
-		TouchpointID: tpID,
-		TraceID:      task.TraceID,
-		Decision:     "skill_reloaded",
-		Detail:       fmt.Sprintf("skill_ref=%s historical=%v digest=%s", in.SkillRef, doc.IsHistorical, doc.Digest),
+		EventType:     audit.TypeAssembly,
+		DeptID:        task.DeptID,
+		RequesterID:   task.Requester,
+		Principal:     &audit.Principal{UserID: task.Requester, AgentID: "star-core"},
+		TaskID:        task.TaskID,
+		RunID:         task.RunID,
+		AssetRefs:     []string{in.SkillRef},
+		TouchpointID:  tpID,
+		TraceID:       task.TraceID,
+		CorrelationID: TaskCorrelation(task), OriginTaskRef: TaskOriginRef(task),
+		Decision: "skill_reloaded",
+		Detail:   fmt.Sprintf("skill_ref=%s historical=%v digest=%s", in.SkillRef, doc.IsHistorical, doc.Digest),
 	})
 	out = ReloadSkillResult{SkillRef: in.SkillRef, Version: doc.Version, IsHistorical: doc.IsHistorical, Digest: doc.Digest}
 	return out, nil

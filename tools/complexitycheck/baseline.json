@@ -106,13 +106,6 @@
       "cognitive": 38
     },
     {
-      "file": "core/bridge/delegate_exec.go",
-      "package": "bridge",
-      "function": "(*Bridge).executeDelegate",
-      "cyclomatic": 38,
-      "cognitive": 57
-    },
-    {
       "file": "core/bridge/delegate_reconcile.go",
       "package": "bridge",
       "function": "(*Bridge).handleReconcile",
@@ -146,13 +139,6 @@
       "function": "(*Bridge).buildDelegationStatus",
       "cyclomatic": 17,
       "cognitive": 21
-    },
-    {
-      "file": "core/bridge/handler.go",
-      "package": "bridge",
-      "function": "(*Bridge).handleDelegationCreate",
-      "cyclomatic": 30,
-      "cognitive": 28
     },
     {
       "file": "core/bridge/handler.go",

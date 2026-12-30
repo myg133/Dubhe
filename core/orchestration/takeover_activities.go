@@ -53,6 +53,7 @@ func (a *Activities) EnterTakeoverPause(ctx context.Context, in TakeoverPauseInp
 	_, _ = a.Audit.Append(audit.Record{
 		EventType: audit.TypeTakeover, DeptID: task.DeptID, RequesterID: task.Requester, Principal: &audit.Principal{UserID: task.Requester, AgentID: "star-core"},
 		TaskID: task.TaskID, RunID: task.RunID, TraceID: task.TraceID,
+		CorrelationID: TaskCorrelation(task), OriginTaskRef: TaskOriginRef(task),
 		Decision: "workflow_paused", Detail: "manual takeover: automatic execution paused; information, suggestions and operation sheet only",
 	})
 	return nil
@@ -72,6 +73,7 @@ func (a *Activities) ExitTakeoverPause(ctx context.Context, in TakeoverPauseInpu
 	_, _ = a.Audit.Append(audit.Record{
 		EventType: audit.TypeTakeover, DeptID: task.DeptID, RequesterID: task.Requester, Principal: &audit.Principal{UserID: task.Requester, AgentID: "star-core"},
 		TaskID: task.TaskID, RunID: task.RunID, TraceID: task.TraceID,
+		CorrelationID: TaskCorrelation(task), OriginTaskRef: TaskOriginRef(task),
 		Decision: "workflow_resumed", Detail: "takeover released: automatic execution resumed",
 	})
 	return nil

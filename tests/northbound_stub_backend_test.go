@@ -686,11 +686,14 @@ func (s *stubBackend) QueryRegistry(ctx context.Context, ident hub.Identity) (ma
 	return s.registry, nil
 }
 
-func (s *stubBackend) QueryAudit(ctx context.Context, ident hub.Identity, limit int) (map[string]any, *hub.HubError) {
+func (s *stubBackend) QueryAudit(ctx context.Context, ident hub.Identity, limit int, correlationID string) (map[string]any, *hub.HubError) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := []map[string]any{}
 	for _, r := range s.auditRecords {
+		if correlationID != "" && fmt.Sprint(r["correlation_id"]) != correlationID {
+			continue
+		}
 		if hasRoleIn(ident.Roles, []string{"*", "platform_ops", "oncall", "security_oncall"}) {
 			out = append(out, r)
 			continue

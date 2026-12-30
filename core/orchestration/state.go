@@ -11,6 +11,7 @@ import (
 	"agentos/core/contextasm"
 	"agentos/core/inference"
 	"agentos/core/store"
+	"agentos/shared/federation"
 	"agentos/shared/obs"
 )
 
@@ -58,56 +59,71 @@ type TaskRunState struct {
 }
 
 type TaskState struct {
-	TaskID           string                `json:"task_id"`
-	RunID            string                `json:"run_id"`
-	WorkflowID       string                `json:"workflow_id"`
-	Status           string                `json:"status"`
-	Reason           string                `json:"reason,omitempty"`
-	TriggerID        string                `json:"trigger_id"`
-	PolicyVersion    string                `json:"policy_version"`
-	DeptID           string                `json:"dept_id"`
-	GoalID           string                `json:"goal_id,omitempty"`
-	Requester        string                `json:"requester"`
-	RequesterScope   []string              `json:"requester_scope"`
-	MaxSensitivity   string                `json:"max_sensitivity"`
-	IntentSummary    string                `json:"intent_summary"`
-	ConversationID   string                `json:"conversation_id,omitempty"`
-	Source           string                `json:"source"`
-	SourceTouchpoint string                `json:"source_touchpoint"`
-	EventID          string                `json:"event_id"`
-	EventType        string                `json:"event_type"`
-	EventCursor      int64                 `json:"event_cursor"`
-	DedupKey         string                `json:"dedup_key"`
-	TraceID          string                `json:"trace_id"`
-	SkillRef         string                `json:"skill_ref,omitempty"`
-	ModelTier        string                `json:"model_tier,omitempty"`
-	ModelProfile     string                `json:"model_profile,omitempty"`
-	ModelSummary     string                `json:"model_summary,omitempty"`
-	TokenUsage       int64                 `json:"token_usage"`
-	CostUsd          float64               `json:"cost_usd"`
-	Budget           config.BudgetConfig   `json:"budget"`
-	UsedToolCalls    int32                 `json:"used_tool_calls"`
-	Steps            []*StepState          `json:"steps"`
-	ApprovalIDs      []string              `json:"approval_ids"`
-	ReceiptIDs       []string              `json:"receipt_ids"`
-	Manifest         *Manifest             `json:"manifest,omitempty"`
-	Runs             []*TaskRunState       `json:"runs,omitempty"`
-	UserInputs       []string              `json:"user_inputs,omitempty"`
-	WaitingPrompt    string                `json:"waiting_prompt,omitempty"`
-	Reconciled       bool                  `json:"reconciled"`
-	UnknownReconcile bool                  `json:"unknown_reconciliation,omitempty"`
-	BudgetReason     string                `json:"budget_reason,omitempty"`
-	BudgetStatus     string                `json:"budget_status,omitempty"`
-	BudgetPausedAtMs int64                 `json:"budget_paused_at_ms,omitempty"`
-	BudgetExtensions int                   `json:"budget_extension_count,omitempty"`
-	Compensations    []*CompensationRecord `json:"compensations,omitempty"`
-	TakenOver        bool                  `json:"taken_over,omitempty"`
-	TakenOverBy      string                `json:"taken_over_by,omitempty"`
-	TakenOverAtMs    int64                 `json:"taken_over_at_ms,omitempty"`
-	TakeoverPaused   bool                  `json:"takeover_paused,omitempty"`
-	CreatedAtMs      int64                 `json:"created_at_ms"`
-	UpdatedAtMs      int64                 `json:"updated_at_ms"`
-	FinishedAtMs     int64                 `json:"finished_at_ms,omitempty"`
+	TaskID           string                  `json:"task_id"`
+	RunID            string                  `json:"run_id"`
+	WorkflowID       string                  `json:"workflow_id"`
+	Status           string                  `json:"status"`
+	Reason           string                  `json:"reason,omitempty"`
+	TriggerID        string                  `json:"trigger_id"`
+	PolicyVersion    string                  `json:"policy_version"`
+	DeptID           string                  `json:"dept_id"`
+	GoalID           string                  `json:"goal_id,omitempty"`
+	Requester        string                  `json:"requester"`
+	RequesterScope   []string                `json:"requester_scope"`
+	MaxSensitivity   string                  `json:"max_sensitivity"`
+	IntentSummary    string                  `json:"intent_summary"`
+	ConversationID   string                  `json:"conversation_id,omitempty"`
+	Source           string                  `json:"source"`
+	SourceTouchpoint string                  `json:"source_touchpoint"`
+	EventID          string                  `json:"event_id"`
+	EventType        string                  `json:"event_type"`
+	EventCursor      int64                   `json:"event_cursor"`
+	DedupKey         string                  `json:"dedup_key"`
+	TraceID          string                  `json:"trace_id"`
+	SkillRef         string                  `json:"skill_ref,omitempty"`
+	ModelTier        string                  `json:"model_tier,omitempty"`
+	ModelProfile     string                  `json:"model_profile,omitempty"`
+	ModelSummary     string                  `json:"model_summary,omitempty"`
+	TokenUsage       int64                   `json:"token_usage"`
+	CostUsd          float64                 `json:"cost_usd"`
+	Budget           config.BudgetConfig     `json:"budget"`
+	UsedToolCalls    int32                   `json:"used_tool_calls"`
+	Steps            []*StepState            `json:"steps"`
+	ApprovalIDs      []string                `json:"approval_ids"`
+	ReceiptIDs       []string                `json:"receipt_ids"`
+	Manifest         *Manifest               `json:"manifest,omitempty"`
+	Runs             []*TaskRunState         `json:"runs,omitempty"`
+	UserInputs       []string                `json:"user_inputs,omitempty"`
+	WaitingPrompt    string                  `json:"waiting_prompt,omitempty"`
+	Reconciled       bool                    `json:"reconciled"`
+	UnknownReconcile bool                    `json:"unknown_reconciliation,omitempty"`
+	BudgetReason     string                  `json:"budget_reason,omitempty"`
+	BudgetStatus     string                  `json:"budget_status,omitempty"`
+	BudgetPausedAtMs int64                   `json:"budget_paused_at_ms,omitempty"`
+	BudgetExtensions int                     `json:"budget_extension_count,omitempty"`
+	Compensations    []*CompensationRecord   `json:"compensations,omitempty"`
+	TakenOver        bool                    `json:"taken_over,omitempty"`
+	TakenOverBy      string                  `json:"taken_over_by,omitempty"`
+	TakenOverAtMs    int64                   `json:"taken_over_at_ms,omitempty"`
+	TakeoverPaused   bool                    `json:"takeover_paused,omitempty"`
+	CreatedAtMs      int64                   `json:"created_at_ms"`
+	UpdatedAtMs      int64                   `json:"updated_at_ms"`
+	FinishedAtMs     int64                   `json:"finished_at_ms,omitempty"`
+	Federation       *federation.TaskContext `json:"federation,omitempty"`
+}
+
+func TaskCorrelation(t *TaskState) string {
+	if t == nil || t.Federation == nil {
+		return ""
+	}
+	return t.Federation.CorrelationID
+}
+
+func TaskOriginRef(t *TaskState) *federation.OriginTaskRef {
+	if t == nil || t.Federation == nil {
+		return nil
+	}
+	return t.Federation.OriginTaskRef
 }
 
 type CompensationRecord struct {

@@ -718,6 +718,8 @@ C 任务（受限主体 bridge:<B>，C 本地审批/执行/回执）◄───
 - **状态**：设计完成（2026-12-30，DEC-141，**待用户拍板 §8；未实现、未改代码、未部署**）；实现顺序建议能力级授权管理先行、跨核委派协议随后；控制台 UI 提案进积压。
 - **验收建议**：`GOMAXPROCS=2 go run ./scripts/check` 全量 PASS（含 `-race -skip-demo`）；既有 `bridge_*` 测试全部回归通过；新增单测/E2E 覆盖 §5.2；双机实测沿用 R-19/R-20（邀请-审批建桥 → 导入 grants → 能力卡/清单 → v2 委派双审批 → 吊销/在途取消 → 多跳默认拒绝/开启通过 → 双链 `valid`）。
 
+> 2026-12-30：OPEN-01..08 已按建议默认经用户确认（账本 `ws-958251c7ec`）。OPEN-02（`guest-requester` + `bridge-peer/<core>` + `act_chain` 扩展）、OPEN-03（预算 owner 默认 `target_core` 不跨体结算）、OPEN-04（三类拒绝语义、撤销/暂停立即拒新并取消在途、不自动重试/fallback）、OPEN-05（默认 `max_hops=1`/`allow_subdelegation=false`，显式开启 + 硬上限 3 + 环路拒绝）已随阶段 2 实现落地（DEC-143，见 §9）；OPEN-01 随阶段 1 落地（DEC-142）；OPEN-06 的 L2/L3 端点、OPEN-07 控制台 UI 与 OPEN-08 的 v7 措辞仍待后续。
+
 ## 8. 待用户拍板项
 
 | 编号 | 取舍点 | 选项/影响 | 建议 |
@@ -737,6 +739,19 @@ C 任务（受限主体 bridge:<B>，C 本地审批/执行/回执）◄───
 - **并行核查**：开工前 main `3fa52f3` 干净、无 `.worktrees` 并行任务、无活跃 go/test 进程（仅常驻 agentd 与桌面 node）；近 3–4 小时仅上一刀设计文档（2026-12-30 08:41）改动；本刀在独立 worktree `.worktrees/constellation-federation`（分支 `docs/constellation-federation`，基于 `3fa52f3`）只改文档，未与主对话/其他任务冲突。
 - **验证**：`GOMAXPROCS=2 go run ./scripts/check` → `[check] PASS`（`generate`/`gofmt`/`go vet`/`go test`（`agentos/tests` 128.254s）/`checkimports`/`commentlint` 502 文件与 `--include-build` 505 文件 0 违规/`complexity` 2723 函数 baseline=229/`eval` EVAL PASS（11/11）/`run-demo` DEMO PASS；全量日志 `var/constellation-federation-evidence/check.log`，sha256 `75E1C6E9AD28F0BFA4872D96E935B32A07B5E89483ABB6FAF4DAC5B9DE22D731`）；`docs/design/constellation-federation.md` 与新 HTML 均为 UTF-8 无 BOM/LF，表格列数校验 0 失配，HTML 自包含无外网资源；`docs/design/system-design.html`/`roadmap.html` 已同步重生成且 `docs/onboarding` 未变更；未改产品代码、未部署、VM 零变更、无密钥/令牌/业务数据。
 
+### 9.1 阶段 1 实现记录（2026-12-30，DEC-142）
+
+- 能力级授权管理已落地：`bridge.federation`（默认关闭）、`bridge_capability_grants` 桶（TBL-C-33）、`CapabilityGrant` 状态机/审批/暂停/吊销/过期与在途取消、控制面 CTR-H-37 与北向镜像 CTR-N-21、导入、AND 判定 `evaluateGrantsAND`/`EvaluateFederationGrants`、grants 模式 v1 委派 fail-closed、legacy 零变化；测试 `core/bridge/grants_test.go`、`core/config/bridge_federation_test.go`、`tests/bridge_grants_test.go`；证据 `var/federation-grants-evidence/{check.log,check-race.log}`；详见 SD §10 DEC-142。
+
+### 9.2 阶段 2 实现记录（2026-12-30，DEC-143）
+
+- **协议与验签**：`shared/federation/federation.go` 定义 `bridge.delegation.v2` 结构（`correlation_id` 派生/校验、`origin_task_ref`、`capability_ref`、`budget`、`hop`、`origin_signature`、`inbound_declaration`）；`core/bridge/federation_v2.go` 以桥身份 ed25519 对去掉签名字段的规范 JSON 摘要签名/验签（`key_id==origin_bridge_id==令牌 iss`），身份/`capability_ref`/`budget`/`hop`/`inbound_declaration` 校验与固定 reason 枚举。
+- **被叫核（B）**：仅在 `federation.enabled=true` 且对端 `grants` 模式受理 v2；`SetPeerDeclaredGrants`（信封入站声明）+ 本侧出站暴露表 AND 判定；manifest pin 不一致 409 `ERR_BRIDGE_CAPABILITY_MISMATCH`；受限 principal 映射（`Subject=bridge:<peer_id>`、`Roles=["guest-requester"]`、`DeptID=local_dept/delegate_dept`、`Scope=delegate_scope`、`MaxSensitivity` 取最小、`ActChain` 扩展）；本地任务写入 `TaskState.Federation`；`deleg_in` 只增可选字段；状态查询对 v2 终态失败 reason 映射固定枚举，不泄漏内部审批/阈值细节。
+- **发起核（A）**：仅对端 `grants` 模式构建 v2 信封（`bridge.delegate` 增可选参数 `domain/manifest_digest/card_digest/max_hops/allow_subdelegation/budget_owner/max_steps`）；先校验本地 `inbound_use` grant 活跃（本地 deny 无网络请求），信封携带 active/suspended 入站声明；`deleg_out` 持久化 `envelope_json` 重试复用；`result_json` 仅 v2 增 `correlation_id/hop_index/root_core_id/capability_ref/remote_principal`；对端 terminal 拒绝/失败收敛 failed，不自动重试/fallback（DEC-31）。
+- **多跳**：默认 `max_hops=1`/`allow_subdelegation=false`，硬上限 `default_max_hops` 1–3；开启需父跳 `allow_subdelegation` + 本地 `federation.allow_subdelegation` + grant 允许；仅入站联邦任务的 `bridge.delegate` 发起下一跳（新 `delegation_id`、同 `correlation_id`、path 追加本核、末跳 `allow_subdelegation=false`）；路径含本地/目标核拒绝 `path_loop`；每跳独立授权/审批/预算/审计。
+- **跨核审计**：`audit.Record` 只增可选 `correlation_id`/`origin_task_ref`（omitempty，旧记录序列化与哈希不变），治理/编排各审计点与 `ApprovalRecord` 传播；`act_chain` 扩展 `[requester,"bridge-peer/<root>",...transit...,"bridge:<direct_peer>","agentos-core"]`；`GET /hub/v1/audit?correlation_id=` 与 `/api/audit?correlation_id=` 按关联 ID 过滤（含任务关联）并返回 `tasks` 摘要，沿用可见性裁剪，`chain` 全量 valid；不建共享审计库。
+- **测试**：`core/bridge/federation_v2_test.go`（签验/篡改/缺失/算法/key/格式、身份/capability_ref/budget/hop 校验与硬上限/子委派/路径/环路、inbound_declaration、reason 映射、act_chain、敏感度取最小、hop builder、legacy JSON/记录零增量）；`tests/bridge_federation_v2_test.go`（双核 v2 全流程与双链 `audit?correlation_id` 拼接 + control audit；B 审批拒绝 terminal failed 脱敏且不重试、B 出站 grant suspended pre-acceptance 403 无副作用且 A failed 收敛、A 本地入站 suspended 无网络拒绝、篡改信封 403 `signature_invalid`、默认多跳拒绝 `hop_limit_exceeded`、声明缺失/暂停 AND 拒绝；三核显式 hop2 成功且 `correlation_id` 贯穿 C `act_chain` 五段、硬上限 4 拒绝、环路 `path_loop` 本地拒绝且不到达 B）。
+- **门禁与证据**：`GOMAXPROCS=2 go run ./scripts/check` 与 `go run ./scripts/check -race` 全量 PASS，日志 `var/federation-delegation-evidence/{check.log,check-race.log}`；`tools/complexitycheck/baseline.json` 移除已降至限值内的 `executeDelegate`/`handleDelegationCreate`；未部署、hub-b/VM 零变更、密钥零泄漏。
 ## 10. 附录：业务走查
 
 > 2026-12-30 10:08 用户批准补遗（原话「可以」）：将主对话中向用户讲解的两个业务场景落进本文，仅作书面化整理，事实与流程不改动；不修改前文任何决定、字段、端点或待拍板项。以下人名/部门/资源均为示意（用户 a/b/c，部门 A/B/C，资源 Aa/Bb/Cc，星核记为 A 核/B 核/C 核），不涉及真实部署与真实云账号。

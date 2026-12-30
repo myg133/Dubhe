@@ -126,6 +126,7 @@ func (o *Orchestrator) StartTask(ctx context.Context, req funnel.TaskStartReques
 		ApprovalIDs: []string{},
 		ReceiptIDs:  []string{},
 		CreatedAtMs: nowMs, UpdatedAtMs: nowMs,
+		Federation: req.Federation,
 	}
 	if err := o.state.CreateTask(task); err != nil {
 		return "", err
@@ -260,6 +261,7 @@ func (o *Orchestrator) HandleApprovalRequest(tpID string, req *pb.ApprovalReques
 		log.Printf("[orchestration] create approval from pep request failed: %v", err)
 		return
 	}
+	_ = o.acts.Gov.AttachApprovalFederation(rec.ApprovalID, TaskCorrelation(task), TaskOriginRef(task))
 	_, err = o.state.UpdateTask(task.TaskID, func(t *TaskState) error {
 		if t.IsTerminal() {
 			return nil
@@ -318,6 +320,7 @@ func (o *Orchestrator) RequestCancel(ctx context.Context, taskID, actor, reason 
 	_, _ = o.acts.Audit.Append(audit.Record{
 		EventType: audit.TypeAdmin, DeptID: task.DeptID, RequesterID: actor, Principal: &audit.Principal{UserID: actor, AgentID: "star-core"},
 		TaskID: task.TaskID, RunID: task.RunID, TraceID: task.TraceID,
+		CorrelationID: TaskCorrelation(task), OriginTaskRef: TaskOriginRef(task),
 		Decision: "task_canceling", Detail: "reason=" + reason,
 	})
 	if o.c != nil && task.WorkflowID != "" {

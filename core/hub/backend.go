@@ -30,7 +30,7 @@ type Backend interface {
 	ListTasks(ctx context.Context, ident Identity, filter TaskFilter) ([]map[string]any, *HubError)
 	QuerySituation(ctx context.Context, ident Identity) (map[string]any, *HubError)
 	QueryRegistry(ctx context.Context, ident Identity) (map[string]any, *HubError)
-	QueryAudit(ctx context.Context, ident Identity, limit int) (map[string]any, *HubError)
+	QueryAudit(ctx context.Context, ident Identity, limit int, correlationID string) (map[string]any, *HubError)
 	QueryUnknown(ctx context.Context, ident Identity) ([]map[string]any, *HubError)
 	ResolveUnknown(ctx context.Context, ident Identity, req ResolveUnknownRequest) (map[string]any, *HubError)
 	ApproverEligible(ident Identity) bool

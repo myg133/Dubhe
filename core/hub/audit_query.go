@@ -10,15 +10,41 @@ import (
 	"agentos/core/orchestration"
 )
 
-func (s *Service) QueryAudit(ctx context.Context, ident Identity, limit int) (map[string]any, *HubError) {
+func (s *Service) QueryAudit(ctx context.Context, ident Identity, limit int, correlationID string) (map[string]any, *HubError) {
 	if limit <= 0 || limit > 500 {
 		limit = 50
 	}
-	recs, err := s.d.Audit.List(limit)
-	if err != nil {
-		return nil, NewError(CodeInternal, err.Error())
-	}
+	correlationID = strings.TrimSpace(correlationID)
 	priv := hasAnyRole(ident.Roles, s.readRoles())
+	var recs []audit.Record
+	var matchedTasks []map[string]any
+	if correlationID == "" {
+		all, err := s.d.Audit.List(limit)
+		if err != nil {
+			return nil, NewError(CodeInternal, err.Error())
+		}
+		recs = all
+	} else {
+		var herr *HubError
+		recs, matchedTasks, herr = s.queryCorrelationAudit(ident, priv, limit, correlationID)
+		if herr != nil {
+			return nil, herr
+		}
+	}
+	out := filterVisibleAudit(recs, ident, priv)
+	verify, _ := s.d.Audit.Verify()
+	res := map[string]any{"records": out, "count": len(out), "chain": verify}
+	if correlationID != "" {
+		res["correlation_id"] = correlationID
+		if matchedTasks == nil {
+			matchedTasks = []map[string]any{}
+		}
+		res["tasks"] = matchedTasks
+	}
+	return res, nil
+}
+
+func filterVisibleAudit(recs []audit.Record, ident Identity, priv bool) []audit.Record {
 	out := []audit.Record{}
 	for _, r := range recs {
 		if priv {
@@ -33,8 +59,50 @@ func (s *Service) QueryAudit(ctx context.Context, ident Identity, limit int) (ma
 			out = append(out, r)
 		}
 	}
-	verify, _ := s.d.Audit.Verify()
-	return map[string]any{"records": out, "count": len(out), "chain": verify}, nil
+	return out
+}
+
+func (s *Service) queryCorrelationAudit(ident Identity, priv bool, limit int, correlationID string) ([]audit.Record, []map[string]any, *HubError) {
+	all, err := s.d.Audit.List(0)
+	if err != nil {
+		return nil, nil, NewError(CodeInternal, err.Error())
+	}
+	taskIDs, tasks := s.correlationTasks(ident, priv, correlationID)
+	recs := []audit.Record{}
+	for _, r := range all {
+		if r.CorrelationID == correlationID || (r.TaskID != "" && taskIDs[r.TaskID]) {
+			recs = append(recs, r)
+		}
+	}
+	if limit > 0 && len(recs) > limit {
+		recs = recs[len(recs)-limit:]
+	}
+	return recs, tasks, nil
+}
+
+func (s *Service) correlationTasks(ident Identity, priv bool, correlationID string) (map[string]bool, []map[string]any) {
+	ids := map[string]bool{}
+	tasksOut := []map[string]any{}
+	if s.d.State == nil {
+		return ids, tasksOut
+	}
+	tasks, err := s.d.State.ListTasks()
+	if err != nil {
+		return ids, tasksOut
+	}
+	for _, t := range tasks {
+		if t == nil || orchestration.TaskCorrelation(t) != correlationID {
+			continue
+		}
+		ids[t.TaskID] = true
+		if priv || t.Requester == ident.Subject || t.DeptID == ident.DeptID {
+			tasksOut = append(tasksOut, map[string]any{
+				"task_id": t.TaskID, "status": t.Status, "requester": t.Requester,
+				"dept_id": t.DeptID, "correlation_id": correlationID, "federation": t.Federation,
+			})
+		}
+	}
+	return ids, tasksOut
 }
 
 func (s *Service) QueryUnknown(ctx context.Context, ident Identity) ([]map[string]any, *HubError) {

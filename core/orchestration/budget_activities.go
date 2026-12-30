@@ -39,6 +39,8 @@ func (a *Activities) EnterBudgetWait(ctx context.Context, in BudgetWaitInput) er
 		PolicyIDVersion: task.PolicyVersion,
 		Decision:        "budget_paused",
 		TraceID:         task.TraceID,
+		CorrelationID:   TaskCorrelation(task),
+		OriginTaskRef:   TaskOriginRef(task),
 		Detail:          fmt.Sprintf("dimension=%s requester=%s owner_dept=%s reason=%s", in.Dimension, task.Requester, task.DeptID, in.Reason),
 	})
 	return nil
@@ -86,6 +88,8 @@ func (a *Activities) ApplyBudgetExtension(ctx context.Context, in BudgetExtendIn
 		PolicyIDVersion: task.PolicyVersion,
 		Decision:        "budget_extended",
 		TraceID:         task.TraceID,
+		CorrelationID:   TaskCorrelation(task),
+		OriginTaskRef:   TaskOriginRef(task),
 		Detail: fmt.Sprintf("approver=%s extension_no=%d max_tool_calls=%d max_wall_time_ms=%d max_tokens=%d max_cost_usd=%.6f comment=%s",
 			in.Approver, task.BudgetExtensions, task.Budget.MaxToolCalls, task.Budget.MaxWallTimeMs, task.Budget.MaxTokens, task.Budget.MaxCostUsd, in.Comment),
 	})
@@ -117,6 +121,8 @@ func (a *Activities) SettleBudgetWait(ctx context.Context, in SettleBudgetInput)
 		PolicyIDVersion: task.PolicyVersion,
 		Decision:        "budget_" + in.Outcome,
 		TraceID:         task.TraceID,
+		CorrelationID:   TaskCorrelation(task),
+		OriginTaskRef:   TaskOriginRef(task),
 		Detail:          in.Reason,
 	})
 	return nil

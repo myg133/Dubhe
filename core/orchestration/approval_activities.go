@@ -20,6 +20,7 @@ func HandlePepApprovalRequest(state *StateStore, gov *governance.Governance, tpI
 	if err != nil {
 		return
 	}
+	_ = gov.AttachApprovalFederation(rec.ApprovalID, TaskCorrelation(task), TaskOriginRef(task))
 	_, _ = state.UpdateTask(task.TaskID, func(t *TaskState) error {
 		if t.IsTerminal() {
 			return nil
@@ -92,10 +93,15 @@ func (a *Activities) DeliverApprovalDecision(ctx context.Context, in DeliverAppr
 	if err := dg.DeliverApprovalDecision(ctx, tpID, dec); err != nil {
 		return err
 	}
+	var task *TaskState
+	if t, ok, err := a.State.GetTask(in.TaskID); err == nil && ok {
+		task = t
+	}
 	_, _ = a.Audit.Append(audit.Record{
 		EventType: audit.TypeApproval, Principal: &audit.Principal{AgentID: "star-core"}, TaskID: in.TaskID, RunID: in.RunID, StepID: in.StepID,
 		TouchpointID: tpID, ApprovalTicketID: in.ApprovalID, Decision: "decision_delivered",
 		ArgsDigest: in.ArgsDigest, TraceID: in.TraceID, Detail: "decision=" + in.Decision,
+		CorrelationID: TaskCorrelation(task), OriginTaskRef: TaskOriginRef(task),
 	})
 	return nil
 }
@@ -132,6 +138,7 @@ func (a *Activities) CreateApproval(ctx context.Context, in CreateApprovalInput)
 		ToolName: in.Requirement.ToolName, ArgsDigest: in.Requirement.ArgsDigest, IdempotencyKey: in.Requirement.IdempotencyKey,
 		SideEffect: in.Requirement.SideEffect, RequiredApprovals: in.Requirement.RequiredApprovals,
 		Risk: in.Requirement.Risk, Summary: in.Requirement.Summary, Rollback: in.Requirement.Rollback,
+		CorrelationID: TaskCorrelation(task), OriginTaskRef: TaskOriginRef(task),
 	}
 	rec, err := a.Gov.CreateApproval(task.TaskID, task.RunID, step.StepID, step.TouchpointID, task.Requester, task.DeptID, task.PolicyVersion, task.TraceID, req)
 	if err != nil {

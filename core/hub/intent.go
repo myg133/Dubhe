@@ -17,6 +17,7 @@ import (
 	"agentos/core/governance"
 	"agentos/core/orchestration"
 	"agentos/core/store"
+	"agentos/shared/federation"
 	"agentos/shared/obs"
 )
 
@@ -245,6 +246,7 @@ func (s *Service) SubmitIntent(ctx context.Context, ident Identity, req IntentRe
 		GoalID:           goalID,
 		OccurredAtMs:     s.nowMs(),
 		EventContext:     eventContext,
+		Federation:       req.Federation,
 	}
 	intentCtx, intentSpan := obs.StartSpan(obs.ContextWithTraceID(ctx, traceID), "hub.intent", "core.hub", map[string]string{
 		"dept_id": ident.DeptID, "skill_id": skillID,
@@ -350,14 +352,15 @@ type TaskHint struct {
 }
 
 type IntentRequest struct {
-	Text           string         `json:"text"`
-	Attachments    []Attachment   `json:"attachments,omitempty"`
-	ContextRefs    []string       `json:"context_refs,omitempty"`
-	IdempotencyKey string         `json:"idempotency_key"`
-	ConversationID string         `json:"conversation_id,omitempty"`
-	TaskHint       *TaskHint      `json:"task_hint,omitempty"`
-	TraceID        string         `json:"-"`
-	Raw            map[string]any `json:"-"`
+	Text           string                  `json:"text"`
+	Attachments    []Attachment            `json:"attachments,omitempty"`
+	ContextRefs    []string                `json:"context_refs,omitempty"`
+	IdempotencyKey string                  `json:"idempotency_key"`
+	ConversationID string                  `json:"conversation_id,omitempty"`
+	TaskHint       *TaskHint               `json:"task_hint,omitempty"`
+	TraceID        string                  `json:"-"`
+	Raw            map[string]any          `json:"-"`
+	Federation     *federation.TaskContext `json:"-"`
 }
 
 type IntentResult struct {

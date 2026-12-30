@@ -2,6 +2,9 @@ package bridge
 
 import (
 	"encoding/json"
+
+	"agentos/core/hub"
+	"agentos/shared/federation"
 )
 
 const (
@@ -28,6 +31,9 @@ const (
 	ErrJoinNotFound       = "ERR_BRIDGE_JOIN_NOT_FOUND"
 	ErrCapabilityDenied   = "ERR_BRIDGE_CAPABILITY_DENIED"
 	ErrCapabilityRequired = "ERR_BRIDGE_CAPABILITY_REQUIRED"
+	ErrCapabilityMismatch = "ERR_BRIDGE_CAPABILITY_MISMATCH"
+	ErrHopLimit           = "ERR_BRIDGE_HOP_LIMIT"
+	ErrEnvelopeSignature  = "ERR_BRIDGE_ENVELOPE_SIGNATURE"
 )
 
 const (
@@ -84,26 +90,45 @@ type HeartbeatResponse struct {
 }
 
 type DelegationRequest struct {
-	DelegationID     string         `json:"delegation_id"`
-	OriginCoreID     string         `json:"origin_core_id"`
-	OriginBridgeID   string         `json:"origin_bridge_id"`
-	TargetSkill      string         `json:"target_skill"`
-	TargetVersion    string         `json:"target_version,omitempty"`
-	Intent           string         `json:"intent"`
-	Context          map[string]any `json:"context,omitempty"`
-	RequesterSubject string         `json:"requester_subject"`
-	RequesterDept    string         `json:"requester_dept"`
-	MaxSensitivity   string         `json:"max_sensitivity,omitempty"`
-	TraceID          string         `json:"trace_id,omitempty"`
-	DeadlineMs       int64          `json:"deadline_ms,omitempty"`
+	DelegationID       string                        `json:"delegation_id"`
+	OriginCoreID       string                        `json:"origin_core_id"`
+	OriginBridgeID     string                        `json:"origin_bridge_id"`
+	TargetSkill        string                        `json:"target_skill"`
+	TargetVersion      string                        `json:"target_version,omitempty"`
+	Intent             string                        `json:"intent"`
+	Context            map[string]any                `json:"context,omitempty"`
+	RequesterSubject   string                        `json:"requester_subject"`
+	RequesterDept      string                        `json:"requester_dept"`
+	MaxSensitivity     string                        `json:"max_sensitivity,omitempty"`
+	TraceID            string                        `json:"trace_id,omitempty"`
+	DeadlineMs         int64                         `json:"deadline_ms,omitempty"`
+	Schema             string                        `json:"schema,omitempty"`
+	CorrelationID      string                        `json:"correlation_id,omitempty"`
+	FederatedSubject   string                        `json:"federated_subject,omitempty"`
+	OriginTaskRef      *federation.OriginTaskRef     `json:"origin_task_ref,omitempty"`
+	CapabilityRef      *federation.CapabilityRef     `json:"capability_ref,omitempty"`
+	Budget             *federation.Budget            `json:"budget,omitempty"`
+	Hop                *federation.HopChain          `json:"hop,omitempty"`
+	OriginSignature    *federation.EnvelopeSignature `json:"origin_signature,omitempty"`
+	InboundDeclaration []hub.CapabilityGrant         `json:"inbound_declaration,omitempty"`
+}
+
+type DelegationPrincipal struct {
+	Subject        string   `json:"subject"`
+	Roles          []string `json:"roles"`
+	DeptID         string   `json:"dept_id"`
+	MaxSensitivity string   `json:"max_sensitivity"`
 }
 
 type DelegationResponse struct {
-	Accepted     bool   `json:"accepted"`
-	DelegationID string `json:"delegation_id"`
-	TaskID       string `json:"task_id"`
-	Status       string `json:"status"`
-	AcceptedAtMs int64  `json:"accepted_at_ms"`
+	Accepted      bool                      `json:"accepted"`
+	DelegationID  string                    `json:"delegation_id"`
+	TaskID        string                    `json:"task_id"`
+	Status        string                    `json:"status"`
+	AcceptedAtMs  int64                     `json:"accepted_at_ms"`
+	CorrelationID string                    `json:"correlation_id,omitempty"`
+	Principal     *DelegationPrincipal      `json:"principal,omitempty"`
+	CapabilityRef *federation.CapabilityRef `json:"capability_ref,omitempty"`
 }
 
 type DelegationApproval struct {
@@ -122,15 +147,19 @@ type DelegationReceipt struct {
 }
 
 type DelegationStatus struct {
-	DelegationID string               `json:"delegation_id"`
-	TaskID       string               `json:"task_id"`
-	Status       string               `json:"status"`
-	Terminal     bool                 `json:"terminal"`
-	Outcome      string               `json:"outcome"`
-	Reason       string               `json:"reason,omitempty"`
-	Summary      string               `json:"summary,omitempty"`
-	Approvals    []DelegationApproval `json:"approvals"`
-	Receipts     []DelegationReceipt  `json:"receipts"`
+	DelegationID  string                    `json:"delegation_id"`
+	TaskID        string                    `json:"task_id"`
+	Status        string                    `json:"status"`
+	Terminal      bool                      `json:"terminal"`
+	Outcome       string                    `json:"outcome"`
+	Reason        string                    `json:"reason,omitempty"`
+	Summary       string                    `json:"summary,omitempty"`
+	Approvals     []DelegationApproval      `json:"approvals"`
+	Receipts      []DelegationReceipt       `json:"receipts"`
+	CorrelationID string                    `json:"correlation_id,omitempty"`
+	HopIndex      int                       `json:"hop_index,omitempty"`
+	RootCoreID    string                    `json:"root_core_id,omitempty"`
+	CapabilityRef *federation.CapabilityRef `json:"capability_ref,omitempty"`
 }
 
 type CrossEvent struct {

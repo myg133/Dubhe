@@ -315,14 +315,19 @@ func (b *Bridge) audit(decision, detail string) {
 }
 
 func (b *Bridge) auditPeer(decision, peerID, detail string) {
+	b.auditPeerCorrelation(decision, peerID, "", detail)
+}
+
+func (b *Bridge) auditPeerCorrelation(decision, peerID, correlationID, detail string) {
 	_, _ = b.au.Append(audit.Record{
 		EventType: audit.TypeAdmin, RequesterID: "system:bridge",
 		Principal: &audit.Principal{AgentID: "star-bridge"}, TouchpointID: b.bc.TouchpointID,
-		Decision: decision, Detail: "peer=" + peerID + " " + detail,
+		Decision: decision, Detail: "peer=" + peerID + " " + detail, CorrelationID: correlationID,
 	})
 }
 
 type BridgeError struct {
 	Code    string `json:"code"`
+	Reason  string `json:"reason,omitempty"`
 	Message string `json:"message"`
 }
