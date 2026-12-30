@@ -283,6 +283,7 @@ func TestMS07ConsoleUIEndToEnd(t *testing.T) {
 		"10-estop-active-banner.png", "11-unknown-combined.png", "12-readonly-check.png",
 		"13-gate-modal.png", "14-auditor-readonly.png", "15-audit-chain.png",
 		"16-peer-situation.png", "17-todo-complete.png", "18-map-storm.png",
+		"20-map-replay-on.png", "21-map-replay-off.png", "22-session-restored.png",
 	}
 	for _, s := range requiredShots {
 		_ = os.Remove(filepath.Join(shotsDir, s))

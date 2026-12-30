@@ -18,6 +18,7 @@ const rawState = {
   route: { view: "map", param: "" },
   routeEpoch: 0,
   pendingEstopOpen: false,
+  sessionRestoring: false,
   autoRefresh: true,
   pollTimer: null,
   tickTimer: null,
@@ -83,6 +84,11 @@ const rawState = {
   topology: { sessions: [], total: 0, available: true },
   mapView: { zoom: 1, panX: 0, panY: 0 },
   mapPulse: { queue: [], active: null, timer: null, replayTimer: null, lastStart: 0, lastLiveAt: 0, replayIdx: 0, seenSeq: 0, seenInit: false },
+  mapReplay: {
+    enabled: false, playing: false, speed: 1, loading: false, error: "",
+    events: [], fromSeq: "", toSeq: "", windowSpan: 0, appliedFrom: 0, appliedTo: 0,
+    cursor: 0, timer: null, buffer: [],
+  },
   modal: null,
   lastActionMessage: "",
   ui: { globalAlert: null, loginError: "", toast: null },
@@ -164,6 +170,13 @@ export function resetDataState() {
   state.topology = { sessions: [], total: 0, available: true };
   state.mapView = { zoom: 1, panX: 0, panY: 0 };
   state.mapPulse = { queue: [], active: null, timer: null, replayTimer: null, lastStart: 0, lastLiveAt: 0, replayIdx: 0, seenSeq: 0, seenInit: false };
+  if (typeof window !== "undefined" && state.mapReplay && state.mapReplay.timer) window.clearTimeout(state.mapReplay.timer);
+  state.mapReplay = {
+    enabled: false, playing: false, speed: 1, loading: false, error: "",
+    events: [], fromSeq: "", toSeq: "", windowSpan: 0, appliedFrom: 0, appliedTo: 0,
+    cursor: 0, timer: null, buffer: [],
+  };
+  state.sessionRestoring = false;
   state.events = [];
   state.latestSeq = 0;
   state.pipeline = {};

@@ -80,8 +80,14 @@ export function openSocket(base, token) {
       if (settled) return;
       settled = true;
       window.clearTimeout(timer);
-      if (ev.code === 4401) reject(new Error("认证失败：令牌无效或已过期"));
-      else reject(new Error("星门网关连接已关闭（" + ev.code + "）"));
+      if (ev.code === 4401) {
+        const err = new Error("认证失败：令牌无效或已过期");
+        err.code = "ERR_CN_AUTH_INVALID";
+        err.status = 401;
+        reject(err);
+        return;
+      }
+      reject(new Error("星门网关连接已关闭（" + ev.code + "）"));
     };
   });
 }

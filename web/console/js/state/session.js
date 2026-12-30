@@ -4,6 +4,35 @@ import { refreshNow, startTimers, stopTimers } from "./refresh.js";
 import { resetDataState, state } from "./store.js";
 import { setGlobalAlert, setLoginError } from "./ui.js";
 
+const SESSION_STORAGE_KEY = "dubhe.console.session";
+
+function readStoredSession() {
+  try {
+    if (typeof sessionStorage === "undefined") return null;
+    const raw = sessionStorage.getItem(SESSION_STORAGE_KEY);
+    if (!raw) return null;
+    const data = JSON.parse(raw);
+    if (!data || typeof data.token !== "string" || !data.token) return null;
+    return { base: typeof data.base === "string" ? data.base : "", token: data.token };
+  } catch (err) {
+    return null;
+  }
+}
+
+function writeStoredSession(base, token) {
+  try {
+    if (typeof sessionStorage === "undefined") return;
+    sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify({ base: base || "", token: token || "" }));
+  } catch (err) { void err; }
+}
+
+export function clearStoredSession() {
+  try {
+    if (typeof sessionStorage === "undefined") return;
+    sessionStorage.removeItem(SESSION_STORAGE_KEY);
+  } catch (err) { void err; }
+}
+
 export function readOnly() {
   return Boolean(state.permissions && (state.permissions.read_only || state.permissions.auditor));
 }
@@ -48,6 +77,8 @@ export function canCancelTask(t) {
 }
 
 export function logout(message) {
+  clearStoredSession();
+  state.sessionRestoring = false;
   state.token = "";
   state.identity = null;
   state.permissions = {};
@@ -105,6 +136,7 @@ export async function login() {
     const { ws, welcome } = await openSocket(state.base, state.token);
     applyWelcome(welcome, true);
     welcomed = true;
+    writeStoredSession(state.base, state.token);
     attachSocket(ws);
     updateWsStatus("connected", "WSS 已连接");
     subscribeAll();
@@ -116,12 +148,53 @@ export async function login() {
     if (welcomed) {
       setGlobalAlert("登录成功，但初始快照加载异常：" + msg + "；已显示静态拓扑，可点击刷新重试。");
     } else {
+      clearStoredSession();
       state.token = "";
       updateWsStatus("", "未连接");
       setLoginError(msg);
     }
   } finally {
     state.busy.login = false;
+  }
+}
+
+export async function restoreSession() {
+  const saved = readStoredSession();
+  if (!saved) return false;
+  let base = String(saved.base || "").trim();
+  const locOrigin = typeof location !== "undefined" && (location.protocol === "http:" || location.protocol === "https:") ? location.origin : "";
+  if (locOrigin) {
+    base = locOrigin;
+    state.loginBase = locOrigin;
+  }
+  if (!base) {
+    clearStoredSession();
+    return false;
+  }
+  state.sessionRestoring = true;
+  setLoginError("");
+  try {
+    state.base = base.replace(/\/+$/, "");
+    const { ws, welcome } = await openSocket(state.base, saved.token);
+    state.token = saved.token;
+    applyWelcome(welcome, true);
+    writeStoredSession(state.base, saved.token);
+    attachSocket(ws);
+    updateWsStatus("connected", "WSS 已连接");
+    subscribeAll();
+    startTimers();
+    state.sessionRestoring = false;
+    await refreshNow();
+    return true;
+  } catch (err) {
+    const authBad = Boolean(err && (err.code === "ERR_CN_AUTH_INVALID" || err.status === 401));
+    if (authBad) clearStoredSession();
+    state.token = "";
+    state.sessionRestoring = false;
+    updateWsStatus("", "未连接");
+    const detail = err && err.message ? err.message : String(err);
+    setLoginError(authBad ? "会话已失效，请重新登录。（令牌无效或已过期）" : "会话恢复失败，请重新登录：" + detail);
+    return false;
   }
 }
 

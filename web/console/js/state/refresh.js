@@ -1,7 +1,6 @@
 import { api } from "../api/client.js";
 import { state } from "./store.js";
 
-let epoch = 0;
 let running = false;
 
 const REFRESH_PATHS = {
@@ -28,6 +27,7 @@ async function fetchSnapshot() {
 }
 
 function commitSnapshot(keys, results) {
+  if (state.mapReplay.enabled) return;
   const failed = [];
   const next = {};
   for (let i = 0; i < keys.length; i += 1) {
@@ -88,8 +88,7 @@ function commitSnapshot(keys, results) {
 }
 
 export async function refreshNow() {
-  if (!state.token) return;
-  epoch += 1;
+  if (!state.token || state.mapReplay.enabled) return;
   if (running) {
     state.pendingRefresh = true;
     return;
@@ -97,12 +96,12 @@ export async function refreshNow() {
   running = true;
   state.refreshing = true;
   try {
-    while (state.token) {
-      const target = epoch;
+    while (state.token && !state.mapReplay.enabled) {
+      state.pendingRefresh = false;
       const { keys, results } = await fetchSnapshot();
-      if (target !== epoch) continue;
+      if (!state.token || state.mapReplay.enabled) break;
       commitSnapshot(keys, results);
-      break;
+      if (!state.pendingRefresh) break;
     }
   } finally {
     running = false;
@@ -112,7 +111,7 @@ export async function refreshNow() {
 }
 
 export function scheduleRefreshSoon() {
-  if (!state.token || !state.autoRefresh) return;
+  if (!state.token || !state.autoRefresh || state.mapReplay.enabled) return;
   if (state.refreshSoonTimer) return;
   state.refreshSoonTimer = window.setTimeout(() => {
     state.refreshSoonTimer = null;
@@ -129,6 +128,6 @@ export function stopTimers() {
 export function startTimers() {
   stopTimers();
   state.pollTimer = window.setInterval(() => {
-    if (state.token && state.autoRefresh) refreshNow();
+    if (state.token && state.autoRefresh && !state.refreshing) refreshNow();
   }, 2000);
 }
