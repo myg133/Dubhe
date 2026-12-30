@@ -4,9 +4,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
 
 	"agentos/shared/anchorloop"
+	"agentos/shared/sign"
 	pb "agentos/var/gen/proto/touchpoint/v1"
 )
 
@@ -90,7 +94,7 @@ func validFunctionToolName(name string) bool {
 	return true
 }
 
-func validateSkillLoopManifest(mf SkillManifest) error {
+func validateSkillLoopManifest(mf SkillManifest, dir string) error {
 	switch mf.ExecutionMode {
 	case "", anchorloop.ExecutionModePerAction, anchorloop.ExecutionModeVerifyOnly:
 		return nil
@@ -110,6 +114,9 @@ func validateSkillLoopManifest(mf SkillManifest) error {
 	if mf.ModelRef != "" && !modelRefPattern.MatchString(mf.ModelRef) {
 		return errors.New("model_ref must bind model version digest (name@semver#sha256:<64 hex>)")
 	}
+	if err := validateLoopDeclaredWildcards(mf); err != nil {
+		return err
+	}
 	if err := validateInternalTools(mf); err != nil {
 		return err
 	}
@@ -122,6 +129,89 @@ func validateSkillLoopManifest(mf SkillManifest) error {
 			return fmt.Errorf("duplicate function tool %q", ft.Name)
 		}
 		seen[ft.Name] = true
+	}
+	return validateModelRefBinding(mf, dir)
+}
+
+func containsWildcard(s string) bool {
+	return strings.Contains(s, "*")
+}
+
+func validateLoopDeclaredWildcards(mf SkillManifest) error {
+	lists := [][]string{mf.AllowedProcesses, mf.AllowedRegions, mf.InternalTools, mf.BoundTools}
+	for _, list := range lists {
+		for _, item := range list {
+			if containsWildcard(item) {
+				return fmt.Errorf("wildcard process/region target %q is forbidden", item)
+			}
+		}
+	}
+	if len(mf.RegionLock) > 0 && containsWildcard(string(mf.RegionLock)) {
+		return errors.New("wildcard region_lock target is forbidden")
+	}
+	return nil
+}
+
+func skillVersionContentDigest(dir string) (string, error) {
+	var files []*pb.FileDigest
+	err := filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return nil
+		}
+		rel, rerr := filepath.Rel(dir, path)
+		if rerr != nil {
+			return rerr
+		}
+		rel = filepath.ToSlash(rel)
+		if rel == "manifest.json" {
+			return nil
+		}
+		if !d.Type().IsRegular() {
+			return fmt.Errorf("skill package entry %s is not a regular file", rel)
+		}
+		data, rerr := os.ReadFile(path)
+		if rerr != nil {
+			return rerr
+		}
+		files = append(files, &pb.FileDigest{Path: rel, Sha256: sign.FileSHA256Hex(data), Size: int64(len(data))})
+		return nil
+	})
+	if err != nil {
+		return "", err
+	}
+	return sign.PackageDigest(files), nil
+}
+
+func validateModelRefBinding(mf SkillManifest, dir string) error {
+	expected, err := skillVersionContentDigest(dir)
+	if err != nil {
+		return fmt.Errorf("skill version digest: %w", err)
+	}
+	refs := []string{}
+	if mf.ModelRef != "" {
+		refs = append(refs, mf.ModelRef)
+	}
+	for _, ft := range mf.FunctionTools {
+		ref := ft.ModelRef
+		if ref == "" {
+			ref = mf.ModelRef
+		}
+		if ref != "" {
+			refs = append(refs, ref)
+		}
+	}
+	for _, ref := range refs {
+		if !modelRefPattern.MatchString(ref) {
+			return errors.New("model_ref must bind model version digest (name@semver#sha256:<64 hex>)")
+		}
+		idx := strings.LastIndex(ref, "#")
+		got := ref[idx+1:]
+		if !strings.EqualFold(got, expected) {
+			return fmt.Errorf("model_ref digest does not match skill version package digest: got %s want %s", got, expected)
+		}
 	}
 	return nil
 }
@@ -184,8 +274,58 @@ func validateFunctionToolBounds(ft FunctionToolManifest) error {
 	return nil
 }
 
+var primitiveXYPattern = regexp.MustCompile(`(?i)(^|[^a-z0-9_])(x|y)([^a-z0-9_]|$)`)
+
+var primitiveExposureTokens = []string{
+	"desktop.", "mouse_click", "type_text", "key_press", "window_focus", "window_list", "process_list",
+	"coord", "bbox", "script", "prompt", "tool_name", "command", "shell", "url", "坐标", "脚本", "提示词",
+}
+
+func containsPrimitiveExposure(text string) bool {
+	if primitiveXYPattern.MatchString(text) {
+		return true
+	}
+	lc := strings.ToLower(text)
+	for _, tok := range primitiveExposureTokens {
+		if strings.Contains(lc, tok) {
+			return true
+		}
+	}
+	return false
+}
+
+func validateFunctionalText(field, text string) error {
+	if containsWildcard(text) {
+		return fmt.Errorf("%s wildcard target is forbidden", field)
+	}
+	if containsPrimitiveExposure(text) {
+		return fmt.Errorf("%s exposes primitive coordinate/script/prompt detail", field)
+	}
+	return nil
+}
+
+func validateResultSchema(raw string) error {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil
+	}
+	if strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[") {
+		var parsed any
+		if err := json.Unmarshal([]byte(trimmed), &parsed); err == nil {
+			return scanSchema(parsed, 0)
+		}
+	}
+	return validateFunctionalText("result_schema", trimmed)
+}
+
 func validateFunctionTool(mf SkillManifest, ft FunctionToolManifest) error {
 	if err := validateFunctionToolBasics(mf, ft); err != nil {
+		return err
+	}
+	if err := validateFunctionalText("description", ft.Description); err != nil {
+		return err
+	}
+	if err := validateResultSchema(ft.ResultSchema); err != nil {
 		return err
 	}
 	if err := validateFunctionToolBounds(ft); err != nil {
@@ -214,17 +354,20 @@ var forbiddenSchemaKeys = map[string]bool{
 }
 
 func scanSchemaString(t string) error {
-	if strings.TrimSpace(t) == "*" {
+	if containsWildcard(t) {
 		return errors.New("params_schema wildcard target is forbidden")
 	}
-	if strings.Contains(t, "*") && strings.Contains(strings.ToLower(t), "window") {
-		return errors.New("params_schema wildcard target is forbidden")
+	if containsPrimitiveExposure(t) {
+		return errors.New("params_schema exposes primitive coordinate/script/prompt detail")
 	}
 	return nil
 }
 
 func scanSchemaMap(t map[string]any, depth int) error {
 	for k, vv := range t {
+		if containsWildcard(k) {
+			return fmt.Errorf("params_schema wildcard target %q is forbidden", k)
+		}
 		if forbiddenSchemaKeys[strings.ToLower(k)] {
 			return fmt.Errorf("params_schema exposes primitive field %q", k)
 		}

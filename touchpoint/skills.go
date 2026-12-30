@@ -52,7 +52,7 @@ func validateMetadataList(field string, values []string) error {
 	return nil
 }
 
-func validateSkillMetadata(mf SkillManifest) error {
+func validateSkillMetadata(mf SkillManifest, dir string) error {
 	if mf.Category != "" && !validMetadataToken(mf.Category) {
 		return fmt.Errorf("category %q is invalid", mf.Category)
 	}
@@ -62,7 +62,7 @@ func validateSkillMetadata(mf SkillManifest) error {
 	if err := validateMetadataList("triggers", mf.Triggers); err != nil {
 		return err
 	}
-	if err := validateSkillLoopManifest(mf); err != nil {
+	if err := validateSkillLoopManifest(mf, dir); err != nil {
 		return fmt.Errorf("execution contract: %w", err)
 	}
 	return nil
@@ -104,6 +104,9 @@ type SkillManifest struct {
 	FunctionTools     []FunctionToolManifest `json:"function_tools,omitempty"`
 	AllowedActions    []string               `json:"allowed_actions,omitempty"`
 	ModelRef          string                 `json:"model_ref,omitempty"`
+	AllowedProcesses  []string               `json:"allowed_processes,omitempty"`
+	AllowedRegions    []string               `json:"allowed_regions,omitempty"`
+	RegionLock        json.RawMessage        `json:"region_lock,omitempty"`
 }
 
 type BoundsHintManifest struct {
@@ -307,7 +310,7 @@ func loadPackage(dir string) (*SkillPackage, error) {
 	if mf.SkillID == "" || mf.Version == "" || len(mf.BoundTools) == 0 {
 		return nil, fmt.Errorf("manifest.json missing skill_id/version/bound_tools")
 	}
-	if err := validateSkillMetadata(mf); err != nil {
+	if err := validateSkillMetadata(mf, dir); err != nil {
 		return nil, fmt.Errorf("manifest.json metadata: %w", err)
 	}
 	content, err := os.ReadFile(filepath.Join(dir, "SKILL.md"))

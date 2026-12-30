@@ -45,12 +45,26 @@ func validBoundedManifest() map[string]any {
 	}
 }
 
+func skillTestContentDigest(skillMD, procedure []byte) string {
+	files := []*pb.FileDigest{
+		{Path: "SKILL.md", Sha256: sign.FileSHA256Hex(skillMD), Size: int64(len(skillMD))},
+		{Path: "procedure.json", Sha256: sign.FileSHA256Hex(procedure), Size: int64(len(procedure))},
+	}
+	return sign.PackageDigest(files)
+}
+
 func writeSkillPackage(t *testing.T, manifest map[string]any) string {
 	t.Helper()
 	dir := t.TempDir()
 	verDir := filepath.Join(dir, "ui_input_text", "1.0.0")
 	if err := os.MkdirAll(verDir, 0o755); err != nil {
 		t.Fatal(err)
+	}
+	skillMD := []byte("# secret internal procedure prompt DO_NOT_LEAK")
+	procedure := []byte(`{"steps":[{"tool":"desktop.mouse_click"}]}`)
+	placeholder := "#sha256:" + strings.Repeat("a", 64)
+	if ref, ok := manifest["model_ref"].(string); ok && strings.HasSuffix(ref, placeholder) {
+		manifest["model_ref"] = strings.TrimSuffix(ref, placeholder) + "#" + skillTestContentDigest(skillMD, procedure)
 	}
 	raw, err := json.Marshal(manifest)
 	if err != nil {
@@ -59,10 +73,10 @@ func writeSkillPackage(t *testing.T, manifest map[string]any) string {
 	if err := os.WriteFile(filepath.Join(verDir, "manifest.json"), raw, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(verDir, "SKILL.md"), []byte("# secret internal procedure prompt DO_NOT_LEAK"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(verDir, "SKILL.md"), skillMD, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(verDir, "procedure.json"), []byte(`{"steps":[{"tool":"desktop.mouse_click"}]}`), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(verDir, "procedure.json"), procedure, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	return dir
@@ -134,13 +148,42 @@ func TestBoundedSkillLintRejections(t *testing.T) {
 			props := ps["properties"].(map[string]any)
 			props["target_process"] = map[string]any{"type": "string", "enum": []string{"*"}}
 		}, "wildcard"},
+		{"wildcard_process_prefix", func(m map[string]any) {
+			ft := m["function_tools"].([]map[string]any)[0]
+			ps := ft["params_schema"].(map[string]any)
+			props := ps["properties"].(map[string]any)
+			props["target_process"] = map[string]any{"type": "string", "enum": []string{"notepad*"}}
+		}, "wildcard"},
+		{"wildcard_region_suffix", func(m map[string]any) {
+			ft := m["function_tools"].([]map[string]any)[0]
+			ps := ft["params_schema"].(map[string]any)
+			props := ps["properties"].(map[string]any)
+			props["window_id"] = map[string]any{"type": "string", "enum": []string{"win-*"}}
+		}, "wildcard"},
+		{"wildcard_allowed_processes", func(m map[string]any) {
+			m["allowed_processes"] = []string{"notepad*"}
+		}, "wildcard"},
+		{"wildcard_allowed_regions", func(m map[string]any) {
+			m["allowed_regions"] = []string{"win-*"}
+		}, "wildcard"},
 		{"primitive_coordinate_field", func(m map[string]any) {
 			ft := m["function_tools"].([]map[string]any)[0]
 			ps := ft["params_schema"].(map[string]any)
 			props := ps["properties"].(map[string]any)
 			props["x"] = map[string]any{"type": "integer"}
 		}, "primitive field"},
+		{"description_exposes_primitive", func(m map[string]any) {
+			ft := m["function_tools"].([]map[string]any)[0]
+			ft["description"] = "click with desktop.mouse_click at coords x y using prompt script"
+		}, "primitive"},
+		{"result_schema_exposes_primitive", func(m map[string]any) {
+			ft := m["function_tools"].([]map[string]any)[0]
+			ft["result_schema"] = `{"type":"object","properties":{"x":{"type":"integer"},"script":{"type":"string"}}}`
+		}, "primitive"},
 		{"model_ref_missing_digest", func(m map[string]any) { m["model_ref"] = "ui-navigator@1.0.0" }, "model_ref"},
+		{"model_ref_digest_mismatch", func(m map[string]any) {
+			m["model_ref"] = "ui-navigator@1.0.0#sha256:" + strings.Repeat("f", 64)
+		}, "does not match skill version package digest"},
 		{"missing_internal_tools", func(m map[string]any) { delete(m, "internal_tools") }, "internal_tools"},
 	}
 	for _, tc := range cases {
