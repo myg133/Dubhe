@@ -169,6 +169,21 @@ func r24FindAudit(recs []map[string]any, decision string) map[string]any {
 	return nil
 }
 
+func r24WaitAuditForCorrelation(t *testing.T, a *app.App, correlationID string, taskID string, timeout time.Duration, wants ...string) []map[string]any {
+	t.Helper()
+	var out []map[string]any
+	waitUntil(t, timeout, "correlation audit "+correlationID+" decisions recorded", func() bool {
+		out = r24AuditForCorrelation(a, correlationID, taskID)
+		for _, want := range wants {
+			if r24FindAudit(out, want) == nil {
+				return false
+			}
+		}
+		return true
+	})
+	return out
+}
+
 func r24PeerToken(t *testing.T, kp *sign.KeyPair, issuer, subject, audience string) string {
 	t.Helper()
 	tok, err := bridge.IssueToken(kp, bridge.NewTokenClaims(issuer, subject, audience, time.Now().UnixMilli()))
@@ -354,7 +369,7 @@ func TestR24FederationV2DelegationAndCorrelationAudit(t *testing.T) {
 	if cr, _ := st["capability_ref"].(map[string]any); cr == nil || cr["skill_id"] != "alert-triage" || cr["version"] != "1.0.0" {
 		t.Fatalf("hub-b status capability_ref unexpected: %v", st["capability_ref"])
 	}
-	auditA := r24AuditForCorrelation(env.a, corr, res.TaskID)
+	auditA := r24WaitAuditForCorrelation(t, env.a, corr, res.TaskID, 5*time.Second, "bridge_delegation_sent", "bridge_delegation_routed", "bridge_delegation_completed", "matched", "task_reconciled")
 	for _, want := range []string{"bridge_delegation_sent", "bridge_delegation_routed", "bridge_delegation_completed", "matched", "task_reconciled"} {
 		if r24FindAudit(auditA, want) == nil {
 			t.Fatalf("hub-a correlation audit missing %s (records=%d)", want, len(auditA))
@@ -366,7 +381,7 @@ func TestR24FederationV2DelegationAndCorrelationAudit(t *testing.T) {
 	if matched := r24FindAudit(auditA, "matched"); matched == nil || matched["correlation_id"] != corr {
 		t.Fatalf("hub-a matched audit missing correlation_id: %v", matched)
 	}
-	auditB := r24AuditForCorrelation(env.b, corr, taskB.TaskID)
+	auditB := r24WaitAuditForCorrelation(t, env.b, corr, taskB.TaskID, 5*time.Second, "bridge_delegation_accepted", "task_created", "requested", "approved", "matched", "task_reconciled")
 	for _, want := range []string{"bridge_delegation_accepted", "task_created", "requested", "approved", "matched", "task_reconciled"} {
 		if r24FindAudit(auditB, want) == nil {
 			t.Fatalf("hub-b correlation audit missing %s (records=%d)", want, len(auditB))
@@ -400,6 +415,13 @@ func TestR24FederationV2DelegationAndCorrelationAudit(t *testing.T) {
 	}
 	if r24FindAudit(r23AnyToMaps(ctlAudit["records"]), "bridge_delegation_sent") == nil {
 		t.Fatalf("hub-a control audit correlation query missing bridge_delegation_sent")
+	}
+	if r24FindAudit(r23AnyToMaps(ctlAudit["records"]), "task_created") == nil {
+		t.Fatalf("hub-a control audit correlation query missing task-scoped task_created record")
+	}
+	ctlTasks := r23AnyToMaps(ctlAudit["tasks"])
+	if len(ctlTasks) != 1 || ctlTasks[0]["task_id"] != res.TaskID || ctlTasks[0]["correlation_id"] != corr {
+		t.Fatalf("hub-a control audit correlation tasks summary unexpected: %v", ctlAudit["tasks"])
 	}
 	queryB := r24QueryCorrelationAudit(t, env.baseB, opsB, corr)
 	if r24FindAudit(queryB, "bridge_delegation_accepted") == nil || r24FindAudit(queryB, "task_reconciled") == nil {
@@ -480,7 +502,7 @@ func TestR24FederationV2FailuresAndRejections(t *testing.T) {
 	if strings.Contains(string(rawSt), "internal policy threshold detail") {
 		t.Fatalf("hub-b status leaked internal approval detail: %s", rawSt)
 	}
-	auditA2 := r24AuditForCorrelation(env.a, corr2, res2.TaskID)
+	auditA2 := r24WaitAuditForCorrelation(t, env.a, corr2, res2.TaskID, 5*time.Second, "bridge_delegation_sent", "bridge_delegation_completed")
 	if n := r24CountAudit(auditA2, "bridge_delegation_sent"); n != 1 {
 		t.Fatalf("hub-a must not auto-retry rejected delegation: sent=%d", n)
 	}
@@ -490,7 +512,7 @@ func TestR24FederationV2FailuresAndRejections(t *testing.T) {
 	if rej := r24FindAudit(auditA2, "bridge_delegation_completed"); rej == nil || rej["correlation_id"] != corr2 {
 		t.Fatalf("hub-a rejected completion audit missing correlation: %v", rej)
 	}
-	auditB2 := r24AuditForCorrelation(env.b, corr2, taskB2.TaskID)
+	auditB2 := r24WaitAuditForCorrelation(t, env.b, corr2, taskB2.TaskID, 5*time.Second, "rejected")
 	if r24FindAudit(auditB2, "rejected") == nil {
 		t.Fatalf("hub-b rejection audit missing for correlation %s", corr2)
 	}
@@ -523,14 +545,14 @@ func TestR24FederationV2FailuresAndRejections(t *testing.T) {
 	if r24TaskCount(t, env.b) != beforeB {
 		t.Fatalf("hub-b must not create task on pre-acceptance rejection")
 	}
-	rejB3 := r24FindAudit(r24AuditForCorrelation(env.b, corr3, ""), "bridge_delegation_rejected")
+	rejB3 := r24FindAudit(r24WaitAuditForCorrelation(t, env.b, corr3, "", 5*time.Second, "bridge_delegation_rejected"), "bridge_delegation_rejected")
 	if rejB3 == nil || rejB3["correlation_id"] != corr3 || !strings.Contains(r24String(rejB3["detail"]), "reason=capability_suspended") {
 		t.Fatalf("hub-b pre-acceptance rejection audit unexpected: %v", rejB3)
 	}
 	if strings.Contains(r24String(rejB3["detail"]), "cg-") || strings.Contains(r24String(rejB3["detail"]), "grant") {
 		t.Fatalf("hub-b rejection audit leaked grant internals: %v", rejB3)
 	}
-	rejA3 := r24FindAudit(r24AuditForCorrelation(env.a, corr3, res3.TaskID), "bridge_delegation_rejected")
+	rejA3 := r24FindAudit(r24WaitAuditForCorrelation(t, env.a, corr3, res3.TaskID, 5*time.Second, "bridge_delegation_rejected"), "bridge_delegation_rejected")
 	if rejA3 == nil || rejA3["correlation_id"] != corr3 || !strings.Contains(r24String(rejA3["detail"]), "reason=remote_capability_suspended") {
 		t.Fatalf("hub-a pre-acceptance rejection audit unexpected: %v", rejA3)
 	}
@@ -563,7 +585,7 @@ func TestR24FederationV2FailuresAndRejections(t *testing.T) {
 	if !federation.ValidCorrelationID(corr4) {
 		t.Fatalf("hub-a local inbound deny correlation missing: %v", outA4)
 	}
-	failedA4 := r24FindAudit(r24AuditForCorrelation(env.a, corr4, res4.TaskID), "bridge_delegation_failed")
+	failedA4 := r24FindAudit(r24WaitAuditForCorrelation(t, env.a, corr4, res4.TaskID, 5*time.Second, "bridge_delegation_failed"), "bridge_delegation_failed")
 	if failedA4 == nil || failedA4["correlation_id"] != corr4 || !strings.Contains(r24String(failedA4["detail"]), "reason=capability_suspended") {
 		t.Fatalf("hub-a local inbound deny audit unexpected: %v", failedA4)
 	}
@@ -586,7 +608,7 @@ func TestR24FederationV2FailuresAndRejections(t *testing.T) {
 	if r24TaskCount(t, env.b) != beforeB {
 		t.Fatalf("hub-b must not create task on tampered envelope")
 	}
-	rejT := r24FindAudit(r24AuditForCorrelation(env.b, corrT, ""), "bridge_delegation_rejected")
+	rejT := r24FindAudit(r24WaitAuditForCorrelation(t, env.b, corrT, "", 5*time.Second, "bridge_delegation_rejected"), "bridge_delegation_rejected")
 	if rejT == nil || rejT["correlation_id"] != corrT || !strings.Contains(r24String(rejT["detail"]), "reason=signature_invalid") {
 		t.Fatalf("hub-b tamper rejection audit unexpected: %v", rejT)
 	}
@@ -602,7 +624,7 @@ func TestR24FederationV2FailuresAndRejections(t *testing.T) {
 	if r24TaskCount(t, env.b) != beforeB {
 		t.Fatalf("hub-b must not create task on default multi-hop deny")
 	}
-	rejH := r24FindAudit(r24AuditForCorrelation(env.b, corrH, ""), "bridge_delegation_rejected")
+	rejH := r24FindAudit(r24WaitAuditForCorrelation(t, env.b, corrH, "", 5*time.Second, "bridge_delegation_rejected"), "bridge_delegation_rejected")
 	if rejH == nil || rejH["correlation_id"] != corrH || !strings.Contains(r24String(rejH["detail"]), "reason=hop_limit_exceeded") {
 		t.Fatalf("hub-b hop deny audit unexpected: %v", rejH)
 	}
@@ -626,7 +648,7 @@ func TestR24FederationV2FailuresAndRejections(t *testing.T) {
 		t.Fatalf("suspended peer declaration must fail AND: %d %v", code, body)
 	}
 	r24AssertNoDelegIn(t, env.b, "hub-a", "dlg-r24-decl-susp")
-	rejD := r24FindAudit(r24AuditForCorrelation(env.b, corrD, ""), "bridge_delegation_rejected")
+	rejD := r24FindAudit(r24WaitAuditForCorrelation(t, env.b, corrD, "", 5*time.Second, "bridge_delegation_rejected"), "bridge_delegation_rejected")
 	if rejD == nil || rejD["correlation_id"] != corrD || !strings.Contains(r24String(rejD["detail"]), "reason=capability_suspended") {
 		t.Fatalf("hub-b suspended declaration audit unexpected: %v", rejD)
 	}
@@ -933,7 +955,7 @@ func TestR24MultiHopExplicitSubdelegationLoopAndLimits(t *testing.T) {
 	if rp, _ := resB["remote_principal"].(map[string]any); rp == nil || rp["subject"] != "bridge:hub-b" {
 		t.Fatalf("hub-b receipt remote_principal unexpected: %s", rcptB.ResultJson)
 	}
-	auditC := r24AuditForCorrelation(env.c, corr, taskC.TaskID)
+	auditC := r24WaitAuditForCorrelation(t, env.c, corr, taskC.TaskID, 5*time.Second, "task_created", "bridge_delegation_accepted")
 	createdC := r24FindAudit(auditC, "task_created")
 	if createdC == nil || createdC["correlation_id"] != corr {
 		t.Fatalf("hub-c task_created audit missing correlation: %v", createdC)
@@ -948,7 +970,7 @@ func TestR24MultiHopExplicitSubdelegationLoopAndLimits(t *testing.T) {
 	if acceptedC == nil || acceptedC["correlation_id"] != corr || !strings.Contains(r24String(acceptedC["detail"]), "hop_index=2") {
 		t.Fatalf("hub-c accepted audit unexpected: %v", acceptedC)
 	}
-	auditB := r24AuditForCorrelation(env.b, corr, taskBID)
+	auditB := r24WaitAuditForCorrelation(t, env.b, corr, taskBID, 5*time.Second, "bridge_delegation_completed")
 	if r24FindAudit(auditB, "bridge_delegation_completed") == nil {
 		t.Fatalf("hub-b correlation audit missing completion")
 	}
@@ -1014,7 +1036,7 @@ func TestR24MultiHopExplicitSubdelegationLoopAndLimits(t *testing.T) {
 	if cLoopOut["state"] != "failed" || cLoopOut["reason"] != "path_loop" || r24String(cLoopOut["remote_task_id"]) != "" {
 		t.Fatalf("hub-c loop out record unexpected: %v", cLoopOut)
 	}
-	loopAudit := r24FindAudit(r24AuditForCorrelation(env.c, corrLoop, taskCLoop), "bridge_delegation_failed")
+	loopAudit := r24FindAudit(r24WaitAuditForCorrelation(t, env.c, corrLoop, taskCLoop, 5*time.Second, "bridge_delegation_failed"), "bridge_delegation_failed")
 	if loopAudit == nil || loopAudit["correlation_id"] != corrLoop || !strings.Contains(r24String(loopAudit["detail"]), "reason=path_loop") {
 		t.Fatalf("hub-c loop audit unexpected: %v", loopAudit)
 	}

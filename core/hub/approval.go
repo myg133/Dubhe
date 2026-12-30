@@ -14,6 +14,7 @@ import (
 	"agentos/core/notify"
 	"agentos/core/orchestration"
 	"agentos/core/store"
+	"agentos/shared/federation"
 	"agentos/shared/obs"
 )
 
@@ -35,6 +36,11 @@ func approvalToView(rec *governance.ApprovalRecord, sens string, nowMs int64) Ap
 	if status == governance.ApprovalPending && rec.ExpiresAtMs > 0 && nowMs > rec.ExpiresAtMs {
 		status = governance.ApprovalExpired
 	}
+	var originTaskRef *federation.OriginTaskRef
+	if rec.OriginTaskRef != nil {
+		cp := *rec.OriginTaskRef
+		originTaskRef = &cp
+	}
 	return ApprovalView{
 		ApprovalID: rec.ApprovalID, TaskID: rec.TaskID, RunID: rec.RunID, StepID: rec.StepID,
 		ToolName: rec.ToolName, TouchpointID: rec.TouchpointID, RequestSummary: rec.RequestSummary,
@@ -43,6 +49,7 @@ func approvalToView(rec *governance.ApprovalRecord, sens string, nowMs int64) Ap
 		RequiredApprovals: rec.RequiredApprovals, Approvers: append([]string(nil), rec.Approvers...),
 		Actions: actions, CreatedAtMs: rec.CreatedAtMs, ExpiresAtMs: rec.ExpiresAtMs,
 		DecidedAtMs: rec.DecidedAtMs, PolicyVersion: rec.PolicyVersion, Sensitivity: sens, Impact: impact,
+		CorrelationID: rec.CorrelationID, OriginTaskRef: originTaskRef,
 	}
 }
 
@@ -543,29 +550,31 @@ type ApprovalBatchResult struct {
 }
 
 type ApprovalView struct {
-	ApprovalID        string           `json:"approval_id"`
-	TaskID            string           `json:"task_id"`
-	RunID             string           `json:"run_id"`
-	StepID            string           `json:"step_id"`
-	ToolName          string           `json:"tool_name"`
-	TouchpointID      string           `json:"touchpoint_id"`
-	RequestSummary    string           `json:"request_summary"`
-	Risk              string           `json:"risk"`
-	SideEffect        string           `json:"side_effect"`
-	Rollback          string           `json:"rollback"`
-	Requester         string           `json:"requester"`
-	DeptID            string           `json:"dept_id"`
-	Status            string           `json:"status"`
-	ArgsDigest        string           `json:"args_digest"`
-	IdempotencyKey    string           `json:"idempotency_key"`
-	RequiredApprovals int              `json:"required_approvals"`
-	Approvers         []string         `json:"approvers"`
-	Actions           []map[string]any `json:"actions"`
-	CreatedAtMs       int64            `json:"created_at_ms"`
-	ExpiresAtMs       int64            `json:"expires_at_ms"`
-	DecidedAtMs       int64            `json:"decided_at_ms,omitempty"`
-	PolicyVersion     string           `json:"policy_version,omitempty"`
-	Sensitivity       string           `json:"sensitivity"`
-	Impact            string           `json:"impact"`
-	Trimmed           bool             `json:"trimmed,omitempty"`
+	ApprovalID        string                    `json:"approval_id"`
+	TaskID            string                    `json:"task_id"`
+	RunID             string                    `json:"run_id"`
+	StepID            string                    `json:"step_id"`
+	ToolName          string                    `json:"tool_name"`
+	TouchpointID      string                    `json:"touchpoint_id"`
+	RequestSummary    string                    `json:"request_summary"`
+	Risk              string                    `json:"risk"`
+	SideEffect        string                    `json:"side_effect"`
+	Rollback          string                    `json:"rollback"`
+	Requester         string                    `json:"requester"`
+	DeptID            string                    `json:"dept_id"`
+	Status            string                    `json:"status"`
+	ArgsDigest        string                    `json:"args_digest"`
+	IdempotencyKey    string                    `json:"idempotency_key"`
+	RequiredApprovals int                       `json:"required_approvals"`
+	Approvers         []string                  `json:"approvers"`
+	Actions           []map[string]any          `json:"actions"`
+	CreatedAtMs       int64                     `json:"created_at_ms"`
+	ExpiresAtMs       int64                     `json:"expires_at_ms"`
+	DecidedAtMs       int64                     `json:"decided_at_ms,omitempty"`
+	PolicyVersion     string                    `json:"policy_version,omitempty"`
+	Sensitivity       string                    `json:"sensitivity"`
+	Impact            string                    `json:"impact"`
+	Trimmed           bool                      `json:"trimmed,omitempty"`
+	CorrelationID     string                    `json:"correlation_id,omitempty"`
+	OriginTaskRef     *federation.OriginTaskRef `json:"origin_task_ref,omitempty"`
 }

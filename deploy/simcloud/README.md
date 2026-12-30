@@ -35,7 +35,7 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o bin/touchpointd ./cm
   "core_addr": "<hub-b 星核 gRPC 地址，如 127.0.0.1:7443>",
   "data_dir": "/var/lib/agentos/simcloud-tp",
   "key_file": "/var/lib/agentos/simcloud-tp/touchpoint.key",
-  "mcp_server_url": "http://127.0.0.1:18082/mcp",
+  "mcp_server_url": "http://127.0.0.1:18083/mcp",
   "mcp_server_name": "simcloud",
   "mcp_timeout_ms": 3000,
   "transport": {
@@ -50,7 +50,7 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o bin/touchpointd ./cm
     {
       "source": "simcloud.inventory",
       "kind": "alert-poll",
-      "url": "http://127.0.0.1:18082",
+      "url": "http://127.0.0.1:18083",
       "schema_id": "simcloud.inventory",
       "schema_version": "1",
       "priority_default": "NORMAL",
@@ -90,7 +90,7 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o bin/touchpointd ./cm
 }
 ```
 
-说明：`sources` 为触点配置校验必填项，`simcloud.inventory` 仅占位（`simcloud` 当前不产出事件；轮询器对 `/api/alerts` 404 静默忽略，不产生事件与副作用）。
+说明：`sources` 为触点配置校验必填项，`simcloud.inventory` 仅占位（`simcloud` 当前不产出事件；轮询器对 `/api/alerts` 404 静默忽略，不产生事件与副作用）。`agentos-mcp-simcloud` 默认监听 `127.0.0.1:18083`（`18082` 在 hub-b 上已由既有 `cabin2-vm` 触点健康端口占用，部署时不要复用）。
 
 4. hub-b 星核配置（重启前备份，只增字段）：
    - `expected_touchpoints` 追加 `{"touchpoint_id":"simcloud","owner_dept":"it-ops","scope":"dept-private","public_key":"<simcloud touchpoint.key 的 ed25519 公钥 base64>"}`（先启动一次 `agentos-mcp-simcloud` 与 `touchpointd` 生成 key，或预先生成 `/var/lib/agentos/simcloud-tp/touchpoint.key`，再把公钥指纹/公钥填入；若 hub-b 已配置 `cold_start.expected_touchpoints`，一并追加 `simcloud`）。
@@ -109,7 +109,7 @@ After=network.target
 [Service]
 User=agentos-tp
 Group=agentos-tp
-ExecStart=/opt/agentos/bin/agentos-mcp-simcloud -addr 127.0.0.1:18082 -state /var/lib/agentos/simcloud/state.json
+ExecStart=/opt/agentos/bin/agentos-mcp-simcloud -addr 127.0.0.1:18083 -state /var/lib/agentos/simcloud/state.json
 Restart=on-failure
 RestartSec=2
 
@@ -140,7 +140,7 @@ WantedBy=multi-user.target
 
 ## 4. 部署后核验（下一刀双机实测）
 
-1. 本机：`curl -s http://127.0.0.1:18082/healthz` 返回 `{"status":"ok","server":"agentos-mcp-simcloud","backend":"simcloud-state-file"}`。
+1. 本机：`curl -s http://127.0.0.1:18083/healthz` 返回 `{"status":"ok","server":"agentos-mcp-simcloud","backend":"simcloud-state-file"}`。
 2. hub-b 控制面 `GET /api/registry`：`simcloud` `connected=true`、`tools=3`、`skills=3`（`instance.create/list/terminate`）、`events=1`。
 3. 模拟链路：按 B 核治理审批 `instance.create`（S1 1 人）→ 状态文件出现 `simcloud-i-xxxx`；`instance.list` 只读返回该实例；`instance.terminate` 需 S2 权限 + 2 名互异审批人 + 强确认 `confirm=true`，终止后状态 `terminated`。
 4. 越权负例：S1 请求人调用 `instance.terminate` 被 `sensitivity_exceeded` 拦截；`confirm` 非 `true` 被 `strong_confirmation_required` 拒绝且实例保持 `running`。

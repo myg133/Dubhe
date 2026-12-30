@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"agentos/core/audit"
 	"agentos/core/governance"
 	"agentos/core/orchestration"
 	"agentos/core/store"
@@ -236,7 +237,7 @@ func (s *Server) handleAudit(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	correlationID := strings.TrimSpace(r.URL.Query().Get("correlation_id"))
-	recs, err := s.d.Audit.ListByCorrelation(correlationID, limit)
+	recs, tasks, err := s.auditRecords(limit, correlationID)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "internal", err.Error())
 		return
@@ -245,8 +246,54 @@ func (s *Server) handleAudit(w http.ResponseWriter, r *http.Request) {
 	res := map[string]any{"records": recs, "count": len(recs), "chain": verify}
 	if correlationID != "" {
 		res["correlation_id"] = correlationID
+		res["tasks"] = tasks
 	}
 	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) auditRecords(limit int, correlationID string) ([]audit.Record, []map[string]any, error) {
+	if correlationID == "" {
+		recs, err := s.d.Audit.List(limit)
+		return recs, nil, err
+	}
+	all, err := s.d.Audit.List(0)
+	if err != nil {
+		return nil, nil, err
+	}
+	taskIDs, tasks := s.auditCorrelationTasks(correlationID)
+	recs := []audit.Record{}
+	for _, rec := range all {
+		if rec.CorrelationID == correlationID || (rec.TaskID != "" && taskIDs[rec.TaskID]) {
+			recs = append(recs, rec)
+		}
+	}
+	if limit > 0 && len(recs) > limit {
+		recs = recs[len(recs)-limit:]
+	}
+	return recs, tasks, nil
+}
+
+func (s *Server) auditCorrelationTasks(correlationID string) (map[string]bool, []map[string]any) {
+	ids := map[string]bool{}
+	out := []map[string]any{}
+	if s.d.State == nil {
+		return ids, out
+	}
+	tasks, err := s.d.State.ListTasks()
+	if err != nil {
+		return ids, out
+	}
+	for _, t := range tasks {
+		if t == nil || orchestration.TaskCorrelation(t) != correlationID {
+			continue
+		}
+		ids[t.TaskID] = true
+		out = append(out, map[string]any{
+			"task_id": t.TaskID, "status": t.Status, "requester": t.Requester,
+			"dept_id": t.DeptID, "correlation_id": correlationID, "federation": t.Federation,
+		})
+	}
+	return ids, out
 }
 
 func (s *Server) handleAuditVerify(w http.ResponseWriter, r *http.Request) {
