@@ -1,0 +1,162 @@
+package scaffold
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"agentos/anchor/lint"
+)
+
+func writeCLIManifestForTest(t *testing.T, m cliImportManifest) string {
+	t.Helper()
+	dir := t.TempDir()
+	raw, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "manifest.json"), raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func sampleCLIImportManifest() cliImportManifest {
+	maxLen := 64
+	hashA := strings.Repeat("a", 64)
+	hashB := strings.Repeat("b", 64)
+	return cliImportManifest{
+		CLICommands: []cliImportCommand{
+			{
+				ID: "disk_usage", SkillID: "disk.usage", Name: "磁盘使用查询",
+				Description: "只读查看磁盘使用摘要",
+				Executable:  "/usr/bin/df", ExecutableSHA256: hashA,
+				ArgTemplate: []string{"-h", "{target}"},
+				Params: map[string]cliImportParam{
+					"target": {Type: "string", Pattern: `^/[A-Za-z0-9_./-]{1,64}$`, MaxLength: &maxLen},
+				},
+				Cwd: "/", TimeoutMs: 3000, EnvAllowlist: []string{"LANG"},
+				MaxOutputBytes: 4096, SideEffect: "read_only", Sensitivity: "S1", Approval: "none",
+			},
+			{
+				ID: "service_restart", SkillID: "service.restart", Name: "重启白名单服务",
+				Description: "重启指定白名单服务",
+				Executable:  "/usr/bin/systemctl", ExecutableSHA256: hashB,
+				Subcommand: "restart", AllowedSubcommands: []string{"restart"},
+				ArgTemplate: []string{"{unit}"},
+				Params: map[string]cliImportParam{
+					"unit": {Type: "string", Enum: []string{"rsyslog.service", "cron.service"}, MaxLength: &maxLen},
+				},
+				Cwd: "/", TimeoutMs: 5000, MaxOutputBytes: 4096,
+				SideEffect: "reversible_write", Sensitivity: "S2", Approval: "per_call", Confirm: true,
+				Rollback: "none（可逆写：由流程再次重启或恢复服务；锚不自动回滚）",
+			},
+		},
+	}
+}
+
+func TestScaffoldCLITemplateAnchor(t *testing.T) {
+	manifestDir := writeCLIManifestForTest(t, sampleCLIImportManifest())
+	opts := validBlankOpts(t)
+	opts.Template = "cli"
+	opts.ID = "ops-anchor"
+	opts.System = "ops"
+	opts.CLICommands = manifestDir
+	res, err := New(opts)
+	if err != nil {
+		t.Fatalf("scaffold cli failed: %+v", err)
+	}
+	if res.DraftSkills != 2 {
+		t.Fatalf("expected 2 draft skills, got %d", res.DraftSkills)
+	}
+	for _, rel := range []string{
+		"internal/anchor/cli_exec.go",
+		"internal/anchor/cli_exec_test.go",
+		"internal/anchor/cli_glue.go",
+		"cli_commands/manifest.json",
+		"skills/disk.usage/1.0.0/manifest.json",
+		"skills/service.restart/1.0.0/manifest.json",
+	} {
+		if _, statErr := os.Stat(filepath.Join(res.Dir, filepath.FromSlash(rel))); statErr != nil {
+			t.Fatalf("missing generated file %s: %v", rel, statErr)
+		}
+	}
+	toolsGen, rerr := os.ReadFile(filepath.Join(res.Dir, "internal", "anchor", "tools_gen.go"))
+	if rerr != nil {
+		t.Fatal(rerr)
+	}
+	for _, tool := range []string{"ops.disk_usage", "ops.service_restart"} {
+		if !strings.Contains(string(toolsGen), tool) {
+			t.Fatalf("tools_gen.go missing %s", tool)
+		}
+	}
+	policyRaw, perr := os.ReadFile(filepath.Join(res.Dir, "deploy", "anchor-policy.json"))
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	var policy map[string]any
+	if jerr := json.Unmarshal(policyRaw, &policy); jerr != nil {
+		t.Fatal(jerr)
+	}
+	commands, _ := policy["allowed_commands"].([]any)
+	if len(commands) != 2 || commands[0] != "disk_usage" || commands[1] != "service_restart" {
+		t.Fatalf("unexpected allowed_commands whitelist: %v", policy["allowed_commands"])
+	}
+	paths, _ := policy["allowed_paths"].([]any)
+	if len(paths) != 1 || paths[0] != "/usr/bin" {
+		t.Fatalf("unexpected allowed_paths whitelist: %v", policy["allowed_paths"])
+	}
+	cfgPath := filepath.Join(res.Dir, "deploy", "touchpoint.json")
+	cfgRaw, cfgErr := os.ReadFile(cfgPath)
+	if cfgErr != nil {
+		t.Fatal(cfgErr)
+	}
+	var cfg map[string]any
+	if jerr := json.Unmarshal(cfgRaw, &cfg); jerr != nil {
+		t.Fatal(jerr)
+	}
+	contracts, _ := cfg["tool_contracts"].(map[string]any)
+	writeContract, _ := contracts["ops.service_restart"].(map[string]any)
+	if writeContract["sensitivity"] != "S2" || writeContract["side_effect"] != "reversible_write" {
+		t.Fatalf("write contract governance fields unexpected: %v", writeContract)
+	}
+	readDir := filepath.Join(res.Dir, "skills", "disk.usage", "1.0.0")
+	rep, lerr := lint.Lint(readDir, lint.Options{ConfigPath: cfgPath})
+	if lerr != nil {
+		t.Fatal(lerr)
+	}
+	if rep.Passed || resultStatus(rep, "LINT-10") != "reject" {
+		t.Fatalf("draft skill should be blocked by LINT-10 until confirmed: %+v", rep)
+	}
+	confirmDraft(t, readDir)
+	confirmDraft(t, filepath.Join(res.Dir, "skills", "service.restart", "1.0.0"))
+	rep, lerr = lint.Lint(filepath.Join(res.Dir, "skills"), lint.Options{ConfigPath: cfgPath})
+	if lerr != nil || !rep.Passed {
+		t.Fatalf("confirmed cli skills should pass lint: %+v %v", rep, lerr)
+	}
+}
+
+func TestScaffoldCLITemplateRejectsBadManifest(t *testing.T) {
+	m := sampleCLIImportManifest()
+	m.CLICommands[1].Approval = ""
+	manifestDir := writeCLIManifestForTest(t, m)
+	opts := validBlankOpts(t)
+	opts.Template = "cli"
+	opts.ID = "bad-cli-anchor"
+	opts.System = "ops"
+	opts.CLICommands = manifestDir
+	_, err := New(opts)
+	if err == nil || err.Code != 2 || !strings.Contains(err.Message, "approval") {
+		t.Fatalf("expected exit 2 approval rejection, got %+v", err)
+	}
+	if _, statErr := os.Stat(filepath.Join(opts.Out, opts.ID)); statErr == nil {
+		t.Fatalf("rejected manifest must not create target dir")
+	}
+	opts2 := validBlankOpts(t)
+	opts2.CLICommands = manifestDir
+	if _, err := New(opts2); err == nil || err.Code != 2 {
+		t.Fatalf("expected --cli-commands rejected for non-cli template, got %+v", err)
+	}
+}

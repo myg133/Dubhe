@@ -1,21 +1,23 @@
 package scaffold
 
 type Options struct {
-	Kind        string
-	Template    string
-	ID          string
-	System      string
-	Dept        string
-	Out         string
-	Module      string
-	Spec        string
-	BaseURL     string
-	Port        int
-	WithDesktop bool
-	Shadow      bool
-	Force       bool
-	DryRun      bool
-	JSON        bool
+	Kind         string
+	Template     string
+	ID           string
+	System       string
+	Dept         string
+	Out          string
+	Module       string
+	Spec         string
+	BaseURL      string
+	SQLTemplates string
+	CLICommands  string
+	Port         int
+	WithDesktop  bool
+	Shadow       bool
+	Force        bool
+	DryRun       bool
+	JSON         bool
 }
 
 type ExitError struct {

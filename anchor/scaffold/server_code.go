@@ -280,7 +280,23 @@ func loadToolDefs() ([]ToolDef, error) {
 }
 `
 
-const generatedBackendGo = `package anchor
+func generatedBackendGo(p *plan) string {
+	src := generatedBackendGoBase
+	var cases strings.Builder
+	if p.tmpl.ID == "sql" {
+		cases.WriteString("\tcase \"sql_template\":\n\t\treturn b.CallSQLTemplate(def, args)\n")
+	}
+	if p.tmpl.ID == "cli" {
+		cases.WriteString("\tcase \"cli_command\":\n\t\treturn b.CallCLICommand(def, args)\n")
+	}
+	if cases.Len() == 0 {
+		return src
+	}
+	marker := "\tdefault:\n\t\treturn nil, fmt.Errorf(\"unknown tool kind %q\", def.Kind)"
+	return strings.Replace(src, marker, cases.String()+marker, 1)
+}
+
+const generatedBackendGoBase = `package anchor
 
 import (
 	"bytes"

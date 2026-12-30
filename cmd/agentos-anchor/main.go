@@ -67,7 +67,7 @@ func run(args []string) int {
 
 func usage() {
 	fmt.Fprintln(os.Stderr, "usage:")
-	fmt.Fprintln(os.Stderr, "  anchor new --kind <os|middleware|business> --template <systemd|nonsystemd|redis|pgsql|openapi|sql|cli|blank> --id <id> --system <system> --dept <dept> --out <dir> [--module <go_module>] [--spec <file>] [--base-url <url>] [--port <n>] [--with-desktop] [--shadow] [--force] [--dry-run] [--json]")
+	fmt.Fprintln(os.Stderr, "  anchor new --kind <os|middleware|business> --template <systemd|nonsystemd|redis|pgsql|openapi|sql|cli|blank> --id <id> --system <system> --dept <dept> --out <dir> [--module <go_module>] [--spec <file>] [--base-url <url>] [--sql-templates <dir>] [--cli-commands <dir>] [--port <n>] [--with-desktop] [--shadow] [--force] [--dry-run] [--json]")
 	fmt.Fprintln(os.Stderr, "  anchor template list [--json]")
 	fmt.Fprintln(os.Stderr, "  anchor template show <template> [--json]")
 	fmt.Fprintln(os.Stderr, "  anchor skill lint <skill_dir> [--strict] [--json] [--with-desktop] [--anchor-config <file>] [--digest-store <dir>]")
@@ -95,6 +95,8 @@ func runNew(args []string) int {
 	fs.StringVar(&opts.Module, "module", "", "go module path")
 	fs.StringVar(&opts.Spec, "spec", "", "OpenAPI/Swagger spec file")
 	fs.StringVar(&opts.BaseURL, "base-url", "", "OpenAPI base URL")
+	fs.StringVar(&opts.SQLTemplates, "sql-templates", "", "controlled SQL template manifest file or directory")
+	fs.StringVar(&opts.CLICommands, "cli-commands", "", "controlled CLI command manifest file or directory")
 	fs.IntVar(&opts.Port, "port", 0, "MCP listen port (0 = auto)")
 	fs.BoolVar(&opts.WithDesktop, "with-desktop", false, "generate desktop capability placeholder")
 	fs.BoolVar(&opts.Shadow, "shadow", false, "enable shadow mode config")

@@ -51,10 +51,23 @@ func ValidateOptions(opts *Options) (TemplateSpec, *ExitError) {
 	if opts.Module != "" && !modulePattern.MatchString(opts.Module) {
 		return TemplateSpec{}, &ExitError{Code: 2, Message: "--module contains invalid characters"}
 	}
-	if tmpl.ID == "openapi" && strings.TrimSpace(opts.Spec) == "" {
-		return TemplateSpec{}, &ExitError{Code: 2, Message: "openapi template requires --spec <file>"}
+	if terr := validateTemplateOptions(opts, tmpl); terr != nil {
+		return TemplateSpec{}, terr
 	}
 	return tmpl, nil
+}
+
+func validateTemplateOptions(opts *Options, tmpl TemplateSpec) *ExitError {
+	if tmpl.ID == "openapi" && strings.TrimSpace(opts.Spec) == "" {
+		return &ExitError{Code: 2, Message: "openapi template requires --spec <file>"}
+	}
+	if strings.TrimSpace(opts.SQLTemplates) != "" && tmpl.ID != "sql" {
+		return &ExitError{Code: 2, Message: "--sql-templates only applies to the sql template"}
+	}
+	if strings.TrimSpace(opts.CLICommands) != "" && tmpl.ID != "cli" {
+		return &ExitError{Code: 2, Message: "--cli-commands only applies to the cli template"}
+	}
+	return nil
 }
 
 func portPairFree(port int) bool {
@@ -126,9 +139,19 @@ func buildFiles(p *plan) (map[string][]byte, *ExitError) {
 		"internal/anchor/tools_gen.go":      toolsGen,
 		"internal/anchor/tools.go":          generatedToolsGo,
 		"internal/anchor/policy.go":         generatedPolicyGo,
-		"internal/anchor/backend.go":        generatedBackendGo,
+		"internal/anchor/backend.go":        generatedBackendGo(p),
 		"internal/anchor/server.go":         generatedServerGo,
 		"internal/anchor/server_test.go":    generatedServerTestGo,
+	}
+	if p.tmpl.ID == "sql" {
+		goFiles["internal/anchor/sql_exec.go"] = restoreGeneratedSource(generatedSQLExecGo)
+		goFiles["internal/anchor/sql_exec_test.go"] = restoreGeneratedSource(generatedSQLExecTestGo)
+		goFiles["internal/anchor/sql_glue.go"] = sqlGlueTemplate
+	}
+	if p.tmpl.ID == "cli" {
+		goFiles["internal/anchor/cli_exec.go"] = restoreGeneratedSource(generatedCLIExecGo)
+		goFiles["internal/anchor/cli_exec_test.go"] = restoreGeneratedSource(generatedCLIExecTestGo)
+		goFiles["internal/anchor/cli_glue.go"] = cliGlueTemplate
 	}
 	for name, src := range goFiles {
 		formatted, ferr := format.Source([]byte(src))
@@ -140,6 +163,7 @@ func buildFiles(p *plan) (map[string][]byte, *ExitError) {
 	if err := addSkillFiles(files, p); err != nil {
 		return nil, &ExitError{Code: 4, Message: "generate skills: " + err.Error()}
 	}
+	addExecManifestFiles(files, p)
 	if err := addDeployFiles(files, p); err != nil {
 		return nil, &ExitError{Code: 4, Message: "generate deploy files: " + err.Error()}
 	}

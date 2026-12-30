@@ -104,6 +104,12 @@ func buildServiceFile(p *plan) string {
 	b.WriteString("CapabilityBoundingSet=\n")
 	b.WriteString("RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX\n")
 	b.WriteString("ReadWritePaths=/var/lib/agentos/" + p.opts.ID + "\n")
+	if p.tmpl.ID == "sql" {
+		b.WriteString("Environment=AGENTOS_ANCHOR_SQL_TEMPLATES_DIR=/etc/agentos/" + p.opts.ID + "/sql_templates\n")
+	}
+	if p.tmpl.ID == "cli" {
+		b.WriteString("Environment=AGENTOS_ANCHOR_CLI_COMMANDS_DIR=/etc/agentos/" + p.opts.ID + "/cli_commands\n")
+	}
 	b.WriteString("ExecStart=/opt/agentos/bin/" + p.opts.ID + "-mcp -addr 127.0.0.1:" + fmt.Sprintf("%d", p.port) + " -policy /etc/agentos/" + p.opts.ID + "/anchor-policy.json\n")
 	b.WriteString("Restart=always\n")
 	b.WriteString("RestartSec=2\n\n")
@@ -152,6 +158,26 @@ func buildReadme(p *plan) string {
 	if p.tmpl.ID == "openapi" {
 		b.WriteString("- OpenAPI 导入的主机白名单为 `" + strings.Join(p.allowedHosts, ", ") + "`，基址 `" + p.baseURL + "`；不接受任意 URL 代理与跨主机重定向。\n")
 		b.WriteString("- 已生成 " + fmt.Sprintf("%d", len(p.drafts)) + " 个 draft skill（`sensitivity_confirmed=false`）：请逐个核对业务后果、调整敏感度/权限/side_effects 并把 `sensitivity_confirmed` 改为 `true`，再运行 `anchor skill lint` 通过后才加入 `skills.current`。\n")
+	}
+	if p.tmpl.ID == "sql" {
+		b.WriteString("\n## SQL 模板路径\n\n")
+		b.WriteString("- 受控模板目录：`sql_templates/manifest.json`（部署到 `/etc/agentos/" + p.opts.ID + "/sql_templates/`）；可用环境变量 `AGENTOS_ANCHOR_SQL_TEMPLATES_DIR` 指定目录，默认 `sql_templates`。\n")
+		b.WriteString("- 锚侧只执行模板目录中声明且在 `deploy/anchor-policy.json` 的 `sql_templates` 白名单内的语句；不接受自由 SQL、多语句、注释与 DDL。\n")
+		b.WriteString("- 每条模板声明 mode/side_effect/sensitivity/row_limit/column_limit/statement_timeout_ms，写模板还必须声明 max_affected_rows、approval 与 confirm，并走既有敏感度与审批口径。\n")
+		b.WriteString("- 数据库连接串只经环境变量注入（见 `deploy/credentials.env.example` 中的 DB DSN 变量）；结果与证据不回传连接串与凭证。\n")
+		b.WriteString("- 执行器基于 `database/sql` 按清单 `driver` 字段打开连接；生成物保持纯 Go 标准库零依赖，部署时在锚模块引入并注册纯 Go 驱动（如 pgx v5，MIT 许可；modernc.org/sqlite，BSD-3-Clause 许可），无需 cgo。\n")
+		if p.sqlImport != nil {
+			b.WriteString("- 已生成 " + fmt.Sprintf("%d", len(p.drafts)) + " 个 draft skill（`sensitivity_confirmed=false`）：核对业务后果并把 `sensitivity_confirmed` 改为 `true`，再运行 `anchor skill lint` 通过后才加入 `skills.current`。\n")
+		}
+	}
+	if p.tmpl.ID == "cli" {
+		b.WriteString("\n## CLI 包装路径\n\n")
+		b.WriteString("- 受控命令目录：`cli_commands/manifest.json`（部署到 `/etc/agentos/" + p.opts.ID + "/cli_commands/`）；可用环境变量 `AGENTOS_ANCHOR_CLI_COMMANDS_DIR` 指定目录，默认 `cli_commands`。\n")
+		b.WriteString("- 锚侧只以子进程 exec 运行白名单内（`allowed_commands` 与 `allowed_paths`）且 SHA-256 哈希匹配的可执行文件，不经 shell，参数按模板绑定并校验 schema。\n")
+		b.WriteString("- 工作目录、环境变量白名单、超时与输出上限由锚侧强制；stdout/stderr 摘要、参数摘要与退出码作为证据，输出按 redact_patterns 脱敏。\n")
+		if p.cliImport != nil {
+			b.WriteString("- 已生成 " + fmt.Sprintf("%d", len(p.drafts)) + " 个 draft skill（`sensitivity_confirmed=false`）：核对业务后果并把 `sensitivity_confirmed` 改为 `true`，再运行 `anchor skill lint` 通过后才加入 `skills.current`。\n")
+		}
 	}
 	b.WriteString("\n## 默认只读 / 写需审批 / 领地外拒绝\n\n")
 	b.WriteString("- 出厂基线 skill `health/status/list` 均为只读 S1、无审批、无副作用。\n")

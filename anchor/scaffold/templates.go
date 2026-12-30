@@ -84,7 +84,10 @@ type plan struct {
 	drafts        []SkillDraft
 	policy        map[string]any
 	warnings      []string
+	importErr     *ExitError
 	openapi       *openAPIImport
+	sqlImport     *sqlImportPlan
+	cliImport     *cliImportPlan
 	baseURL       string
 	allowedHosts  []string
 	credentialEnv []string
@@ -218,8 +221,56 @@ func buildPlan(opts Options, tmpl TemplateSpec, port, healthPort int) (*plan, *E
 		p.warnings = append(p.warnings, imp.Warnings...)
 		p.warnings = append(p.warnings, fmt.Sprintf("openapi generated %d draft skill(s) with sensitivity_confirmed=false; they are blocked by LINT-10 until confirmed", len(imp.Drafts)))
 	}
+	if tmpl.ID == "sql" {
+		p.applySQLImport()
+	}
+	if tmpl.ID == "cli" {
+		p.applyCLIImport()
+	}
+	if p.importErr != nil {
+		return nil, p.importErr
+	}
 	p.policy = buildPolicyMap(tmpl, p)
 	return p, nil
+}
+
+func (p *plan) applySQLImport() {
+	if strings.TrimSpace(p.opts.SQLTemplates) == "" {
+		p.warnings = append(p.warnings, "no --sql-templates provided; generated sql anchor has no declared templates and baseline tools only")
+		return
+	}
+	imp, err := parseSQLImport(p.opts)
+	if err != nil {
+		p.importErr = &ExitError{Code: 2, Message: "sql templates: " + err.Error()}
+		return
+	}
+	p.sqlImport = imp
+	p.tools = append(p.tools, imp.Tools...)
+	for k, v := range imp.Contracts {
+		p.contracts[k] = v
+	}
+	p.drafts = append(p.drafts, imp.Drafts...)
+	p.warnings = append(p.warnings, imp.Warnings...)
+	p.credentialEnv = append(p.credentialEnv, imp.Manifest.DSNEnv)
+}
+
+func (p *plan) applyCLIImport() {
+	if strings.TrimSpace(p.opts.CLICommands) == "" {
+		p.warnings = append(p.warnings, "no --cli-commands provided; generated cli anchor has no declared commands and baseline tools only")
+		return
+	}
+	imp, err := parseCLIImport(p.opts)
+	if err != nil {
+		p.importErr = &ExitError{Code: 2, Message: "cli commands: " + err.Error()}
+		return
+	}
+	p.cliImport = imp
+	p.tools = append(p.tools, imp.Tools...)
+	for k, v := range imp.Contracts {
+		p.contracts[k] = v
+	}
+	p.drafts = append(p.drafts, imp.Drafts...)
+	p.warnings = append(p.warnings, imp.Warnings...)
 }
 
 func buildPolicyMap(tmpl TemplateSpec, p *plan) map[string]any {
@@ -238,6 +289,13 @@ func buildPolicyMap(tmpl TemplateSpec, p *plan) map[string]any {
 			list = append([]string(nil), p.allowedHosts...)
 		}
 		pol[k] = append([]string(nil), list...)
+	}
+	if p.sqlImport != nil {
+		pol["sql_templates"] = append([]string(nil), p.sqlImport.TemplateIDs...)
+	}
+	if p.cliImport != nil {
+		pol["allowed_commands"] = append([]string(nil), p.cliImport.CommandIDs...)
+		pol["allowed_paths"] = append([]string(nil), p.cliImport.ExecDirs...)
 	}
 	return pol
 }
