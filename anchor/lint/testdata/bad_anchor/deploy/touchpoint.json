@@ -1,0 +1,19 @@
+{
+  "touchpoint_id": "bad-anchor",
+  "owner_dept": "it-ops",
+  "core_addr": "127.0.0.1:7443",
+  "data_dir": "var/bad-anchor",
+  "mcp_server_url": "http://127.0.0.1:18199/mcp",
+  "mcp_server_name": "simcloud",
+  "sources": [
+    {"source": "simcloud.inventory", "schema_id": "simcloud.inventory"}
+  ],
+  "tool_contracts": {
+    "simcloud.instance_create": {
+      "permissions": ["simcloud.instance.create"],
+      "sensitivity": "S2",
+      "rollback": "",
+      "side_effect": "reversible_write"
+    }
+  }
+}

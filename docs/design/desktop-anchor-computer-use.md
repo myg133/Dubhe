@@ -24,7 +24,7 @@
 | 目标锚对照 | Arch OS 锚 = systemd OS 锚 + 桌面能力选装；Windows 10 锚 = 桌面能力 + 进程限定（需解决交互式桌面会话与服务会话 0 的部署张力）；ARM linuxdeploy 锚 = 非 systemd 轻量变种（proc/cron/ssh 日志/电池网络事件 + 断线缓冲实测点） |
 | 拍板状态 | 2026-12-30 用户授权按建议默认值通过：OPEN-01..15 已拍板（DEC-148..DEC-162），OPEN-16..25 已拍板（DEC-177..DEC-186）；原 OPEN-01..15（工具敏感度、打码/裁剪、多显示器、Wayland、Windows 运行方式、S3 本地确认、剪贴板、进程校验、模板栈、linter、生态）继续有效；DEC-147 新增 OPEN-16..25：交互闭环默认启用与影子阶段门槛、本地执行模型运行时、有界预算默认值、证据抽检率/熔断、证据包内容与留存、星核多模态图片通道、超时对齐、审批摘要输入文本脱敏、未知界面升级/人工接管、linter 新规则（§8） |
 | 与既有决定 | 与 D27（大脑就是大脑）、D28/D30（状态外置、治理是关口）、D31–D39（skill 触点侧版本化）、ws-58affd96ba（工具 MCP 化）、DEC-131（具体概念命名）、DEC-140（感知下沉、决策不下沉）、MS-05（mTLS/身份/pin）、首舱段 `agentos-tp` sudo 白名单一致；张力如实登记（§5） |
-| 实现排期 | 设计定稿，待用户拍板 §8 后按 §6.3 分阶段：Phase 1 模板/`anchor new`/linter；Phase 2 桌面只读工具 + 进程领地 + 审计；Phase 3 输入工具 + 有界授权/会话审批 + 本地急停；Phase 3.5 锚内交互闭环（DEC-147：本地执行模型模块、功能面 skill、证据协议、抽检/fallback、审批卡脱敏）；Phase 4 三目标锚落地与影子模式放开；本刀不改代码、不部署、VM 零变更 |
+| 实现排期 | 设计定稿，待用户拍板 §8 后按 §6.3 分阶段：Phase 1 模板/`anchor new`/linter；Phase 2 桌面只读工具 + 进程领地 + 审计；Phase 3 输入工具 + 有界授权/会话审批 + 本地急停；Phase 3.5 锚内交互闭环（DEC-147：本地执行模型模块、功能面 skill、证据协议、抽检/fallback、审批卡脱敏）；Phase 4 三目标锚落地与影子模式放开；**2026-12-30 实现进展：Phase 1 第一刀已实现（`cmd/agentos-anchor`：`anchor new` 8 模板 + `anchor skill lint` LINT-01..28 + OpenAPI/Swagger 导入），B 部分与 Phase 2+ 未实现**；未部署、VM 零变更 |
 
 ## 1. 现状对照、缺口与边界
 
@@ -947,6 +947,8 @@ LOOP_STEP:
 | Phase 3.5（DEC-147） | 锚内交互闭环：感知插件 `execution_loop` 模块（受限微动作提议）、锚循环执行器与 `loop_step` 协议、功能面 skill 封装（`execution_mode=bounded_loop`/原语内部化）、`BoundedExecutionGrant` 有界授权与审批卡范围/预算/脱敏展示、`EvidenceBundle` 哈希+签名上传/验签/审计重放、抽检核验与熔断、星核多模态图片输入通道（只增，fallback/审计）、超时对齐、linter LINT-21..28 | TR-31..TR-38；TH-13..TH-15 用例；假模型越界/未知界面/超预算/篡改证据/抽检不一致/熔断测试；审批卡无输入明文；超时配置不一致拒绝；provider 不支持图片 fail-closed；影子模式 verify_only→bounded_loop 晋升 |
 | Phase 4 | 三目标锚落地：Arch OS 锚（桌面选装）、Windows 10 锚（交互会话助手+进程限定）、ARM linuxdeploy 锚（非 systemd+断线缓冲实测矩阵）；影子模式生产试用 | 断线缓冲 5min/30min/2h/重启矩阵证据；三锚注册/审计/急停/升级/回滚验收 |
 
+实现状态（2026-12-30 第一刀）：Phase 1 的模板库 + `anchor new` + `anchor skill lint` + 出厂基线 skill `health/status/list` + OpenAPI/Swagger 导入已实现（`cmd/agentos-anchor`、`anchor/scaffold`、`anchor/lint`、`touchpoint/skill_lint_export.go`）；SQL/CLI 为骨架模板（命名白名单配置与基线工具，专属执行器留后续）；LINT-01..20 已实现，LINT-21..28 复用既有 `touchpoint/skill_loop.go` 校验器；Phase 2 起（桌面 B 部分、SQL/CLI 专属执行器与完整四条路径）留待下一刀。
+
 ## 7. 附录：配置与协议示例（占位）
 
 ### 7.1 `anchor new` 输出与基线 skill 示例
@@ -1062,3 +1064,4 @@ LOOP_STEP:
 - 未改任何产品代码、未改 `docs/architecture-v7.md` 正文、未部署、VM 与 hub-b/cabin1 零变更、无密钥/令牌/业务数据。
 - 并行核查：DEC-146 原始刀在 worktree `.worktrees/desktop-anchor-computer-use`；DEC-147 在独立 worktree `.worktrees/anchor-interaction-loop` 分支 `docs/anchor-interaction-loop`（基于 main `c21c80f`）；全量门禁 `GOMAXPROCS=2 go run ./scripts/check` 日志 `var/anchor-interaction-loop-evidence/check.log`；worktree 提交不 push。
 - 与 DEC-140 / DEC-131 / DEC-145 / 首舱段既有实现的对照见 §5/§4.4；张力见 §4.5/§5；待用户拍板见 §8（OPEN-01..15 + DEC-147 OPEN-16..25）。
+- 2026-12-30 实现刀（R-25 Phase 1 第一刀，分支 `feat/anchor-kit` / worktree `.worktrees/anchor-kit`）：新增 `cmd/agentos-anchor`（`new`/`template list|show`/`skill lint`）、`anchor/scaffold`（systemd/nonsystemd/redis/pgsql/blank/openapi/sql/cli 模板、生成物自检 `go build ./...` + `go test ./...` + `touchpoint.Load` + 基线 skill lint 全绿、失败回滚、退出码 0/2/3/4/5）、`anchor/lint`（LINT-01..20 逐条 pass/reject/warn + 包摘要/规则摘要/报告摘要，`--strict`/`--json`/`--with-desktop`/`--anchor-config`/`--digest-store`）、`touchpoint/skill_lint_export.go`（复用既有 `touchpoint/skill_loop.go` 规则 LINT-21..28）；OpenAPI/Swagger 导入生成 MCP 工具与 draft skill（`sensitivity_confirmed=false`，人工确认前 LINT-10 阻断发布）；旧 skill 包零误拒；未改既有星锚、协议字段与错误码；证据 `var/anchor-kit-evidence/`；未部署、未 push。

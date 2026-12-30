@@ -1,0 +1,201 @@
+package scaffold
+
+import (
+	"encoding/json"
+	"fmt"
+	"sort"
+	"strings"
+)
+
+func jsonIndent(v any) ([]byte, error) {
+	raw, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(raw, '\n'), nil
+}
+
+func buildTouchpointConfig(p *plan) map[string]any {
+	current := map[string]string{}
+	for _, d := range p.baseline {
+		current[d.SkillID] = d.Version
+	}
+	skills := map[string]any{
+		"source_dir":        "/opt/agentos/anchors/" + p.opts.ID + "/skills",
+		"store_dir":         "/var/lib/agentos/" + p.opts.ID + "/skills",
+		"current":           current,
+		"watch_interval_ms": 1000,
+	}
+	if p.opts.Shadow {
+		shadow := map[string]any{}
+		for id := range current {
+			shadow[id] = map[string]any{"stage": "shadow_read"}
+		}
+		skills["shadow"] = shadow
+	}
+	src := sourceForTemplate(p.tmpl, p.opts, p.system)
+	srcMap := map[string]any{
+		"source":              src.Source,
+		"kind":                src.Kind,
+		"schema_id":           src.SchemaID,
+		"schema_version":      src.SchemaVersion,
+		"priority_default":    src.Priority,
+		"sensitivity_default": src.Sensitivity,
+		"quota_per_min":       src.QuotaPerMin,
+	}
+	if src.IntervalMs > 0 {
+		srcMap["interval_ms"] = src.IntervalMs
+	}
+	if len(src.Units) > 0 {
+		srcMap["units"] = src.Units
+	}
+	return map[string]any{
+		"touchpoint_id":   p.opts.ID,
+		"owner_dept":      p.opts.Dept,
+		"scope":           "dept-private",
+		"core_addr":       "127.0.0.1:7443",
+		"data_dir":        "/var/lib/agentos/" + p.opts.ID,
+		"key_file":        "/var/lib/agentos/" + p.opts.ID + "/touchpoint.key",
+		"mcp_server_url":  fmt.Sprintf("http://127.0.0.1:%d/mcp", p.port),
+		"mcp_server_name": p.mcpServerName,
+		"mcp_timeout_ms":  5000,
+		"sources":         []any{srcMap},
+		"skills":          skills,
+		"tool_contracts":  contractMapToJSON(p.contracts),
+		"transport": map[string]any{
+			"mode": "mtls", "ca_file": "/etc/agentos/ca.crt",
+			"cert_file":    "/etc/agentos/" + p.opts.ID + ".crt",
+			"key_file":     "/etc/agentos/" + p.opts.ID + ".key",
+			"server_name":  "localhost",
+			"trust_domain": "agentos.local",
+		},
+		"health":      map[string]any{"enabled": true, "listen": fmt.Sprintf("127.0.0.1:%d", p.healthPort)},
+		"credentials": map[string]any{"provider": "env"},
+	}
+}
+
+func buildCoreSnippet(p *plan) map[string]any {
+	return map[string]any{
+		"expected_touchpoints": []any{
+			map[string]any{
+				"touchpoint_id": p.opts.ID,
+				"owner_dept":    p.opts.Dept,
+				"scope":         "dept-private",
+				"public_key":    "<BASE64_ED25519_PUBLIC_KEY>",
+			},
+		},
+	}
+}
+
+func buildServiceFile(p *plan) string {
+	var b strings.Builder
+	b.WriteString("[Unit]\n")
+	b.WriteString("Description=Agent OS anchor " + p.opts.ID + " MCP server\n")
+	b.WriteString("After=network-online.target\n")
+	b.WriteString("Wants=network-online.target\n\n")
+	b.WriteString("[Service]\n")
+	b.WriteString("Type=simple\n")
+	b.WriteString("User=agentos-tp\n")
+	b.WriteString("Group=agentos-tp\n")
+	b.WriteString("NoNewPrivileges=true\n")
+	b.WriteString("PrivateTmp=true\n")
+	b.WriteString("ProtectSystem=strict\n")
+	b.WriteString("ProtectHome=true\n")
+	b.WriteString("CapabilityBoundingSet=\n")
+	b.WriteString("RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX\n")
+	b.WriteString("ReadWritePaths=/var/lib/agentos/" + p.opts.ID + "\n")
+	b.WriteString("ExecStart=/opt/agentos/bin/" + p.opts.ID + "-mcp -addr 127.0.0.1:" + fmt.Sprintf("%d", p.port) + " -policy /etc/agentos/" + p.opts.ID + "/anchor-policy.json\n")
+	b.WriteString("Restart=always\n")
+	b.WriteString("RestartSec=2\n\n")
+	b.WriteString("[Install]\n")
+	b.WriteString("WantedBy=multi-user.target\n")
+	return b.String()
+}
+
+func buildRunSh(p *plan) string {
+	return "#!/bin/sh\nexec /opt/agentos/bin/" + p.opts.ID + "-mcp -addr 127.0.0.1:" + fmt.Sprintf("%d", p.port) +
+		" -policy \"${AGENTOS_ANCHOR_POLICY_FILE:-/etc/agentos/" + p.opts.ID + "/anchor-policy.json}\"\n"
+}
+
+func buildSupervisorConf(p *plan) string {
+	return "[program:" + p.opts.ID + "-mcp]\n" +
+		"command=/opt/agentos/bin/" + p.opts.ID + "-mcp -addr 127.0.0.1:" + fmt.Sprintf("%d", p.port) + " -policy /etc/agentos/" + p.opts.ID + "/anchor-policy.json\n" +
+		"user=agentos-tp\nautostart=true\nautorestart=true\nstdout_logfile=/var/lib/agentos/" + p.opts.ID + "/mcp.log\n"
+}
+
+func upperToken(s string) string {
+	return strings.ToUpper(strings.ReplaceAll(strings.ReplaceAll(s, "-", "_"), ".", "_"))
+}
+
+func buildCredentialsExample(p *plan) string {
+	var lines []string
+	prefix := "AGENTOS_SYS_" + upperToken(p.opts.Dept) + "__" + upperToken(p.system) + "__"
+	for _, env := range p.credentialEnv {
+		lines = append(lines, env+"=<inject-locally-or-vault>")
+	}
+	lines = append(lines, prefix+"BASE_URL=<inject-locally-or-vault>")
+	sort.Strings(lines)
+	return strings.Join(lines, "\n") + "\n"
+}
+
+func buildReadme(p *plan) string {
+	var b strings.Builder
+	b.WriteString("# 星锚 " + p.opts.ID + "（" + p.tmpl.ID + " 模板）\n\n")
+	b.WriteString("- 系统前缀：`" + p.system + ".*`\n- 归属部门：`" + p.opts.Dept + "`\n- MCP server：`" + p.opts.ID + "-mcp`，默认监听 `127.0.0.1:" + fmt.Sprintf("%d", p.port) + "`\n- 健康检查端口：`127.0.0.1:" + fmt.Sprintf("%d", p.healthPort) + "`\n\n")
+	b.WriteString("## 安装与运行\n\n")
+	b.WriteString("1. 构建：`go build ./...`\n2. 本地运行：`go run ./cmd/" + p.opts.ID + "-mcp -addr 127.0.0.1:" + fmt.Sprintf("%d", p.port) + " -policy deploy/anchor-policy.json`\n")
+	b.WriteString("3. MCP 端点：`POST /mcp`（`server/discover` 2026-07-28、`tools/list`、`tools/call`），健康端点：`GET /healthz`、`GET /readyz`。\n")
+	b.WriteString("4. 部署：把二进制装到 `/opt/agentos/bin/" + p.opts.ID + "-mcp`，配置装到 `/etc/agentos/" + p.opts.ID + "/`，skill 目录放到 `/opt/agentos/anchors/" + p.opts.ID + "/skills`；用非 root 账号 `agentos-tp` 运行，systemd 单元已带加固项（无 NewPrivileges/ProtectSystem/CapabilityBoundingSet 空）。\n\n")
+	b.WriteString("## 领地与白名单\n\n")
+	b.WriteString("- 编辑 `deploy/anchor-policy.json` 填写允许的服务/路径/目标/SQL 模板/命令白名单与主机白名单；空白名单 fail-closed，领地外一律拒绝。\n")
+	b.WriteString("- 所有工具在锚侧独立校验来源、参数与领地；星核不能远程改写本地策略。\n")
+	if p.tmpl.ID == "openapi" {
+		b.WriteString("- OpenAPI 导入的主机白名单为 `" + strings.Join(p.allowedHosts, ", ") + "`，基址 `" + p.baseURL + "`；不接受任意 URL 代理与跨主机重定向。\n")
+		b.WriteString("- 已生成 " + fmt.Sprintf("%d", len(p.drafts)) + " 个 draft skill（`sensitivity_confirmed=false`）：请逐个核对业务后果、调整敏感度/权限/side_effects 并把 `sensitivity_confirmed` 改为 `true`，再运行 `anchor skill lint` 通过后才加入 `skills.current`。\n")
+	}
+	b.WriteString("\n## 默认只读 / 写需审批 / 领地外拒绝\n\n")
+	b.WriteString("- 出厂基线 skill `health/status/list` 均为只读 S1、无审批、无副作用。\n")
+	b.WriteString("- 任何写操作必须在 `tool_contracts` 声明敏感度、回滚语义与幂等性，并经过星核审批；不可逆写需双人审批与强确认。\n")
+	b.WriteString("- 领地外、令牌/签名无效、通道失联、本地急停触发时一律拒绝并本地审计。\n\n")
+	b.WriteString("## 凭证\n\n")
+	b.WriteString("- 只使用 `deploy/credentials.env.example` 中的变量名占位，真实值由系统方在锚本地注入（0600 文件或保险库）；不要提交到 Git 或写入 skill/配置/日志。\n\n")
+	b.WriteString("## skill linter 与门禁\n\n")
+	b.WriteString("- 校验：`anchor skill lint skills`（或单个 skill 包目录）；`--strict` 把 warning 当 error，`--json` 输出机器可读报告；退出码 0 通过、1 拒绝。\n")
+	b.WriteString("- 基线 skill 已通过 lint；新增或修改 skill 后必须重跑，失败不得加入 `skills.current`。\n\n")
+	b.WriteString("## 影子模式与回滚\n\n")
+	b.WriteString("- 新锚先以只读基线在 `skills.shadow` 的 `shadow_read` 阶段跑审计对账，达标后人工批准再逐级放开写；不可逆写不自动放开。\n")
+	b.WriteString("- 回滚：保留上一版本目录并切回 `skills.current` 的版本 pin；配置与策略修改需本地管理员操作并审计。\n")
+	return b.String()
+}
+
+func buildGoMod(p *plan) string {
+	return "module " + p.module + "\n\ngo 1.24.0\n"
+}
+
+func addDeployFiles(files map[string][]byte, p *plan) error {
+	tpRaw, err := jsonIndent(buildTouchpointConfig(p))
+	if err != nil {
+		return err
+	}
+	files["deploy/touchpoint.json"] = tpRaw
+	coreRaw, err := jsonIndent(buildCoreSnippet(p))
+	if err != nil {
+		return err
+	}
+	files["deploy/core.json.snippet"] = coreRaw
+	polRaw, err := jsonIndent(p.policy)
+	if err != nil {
+		return err
+	}
+	files["deploy/anchor-policy.json"] = polRaw
+	files["testdata/sample_policy.json"] = polRaw
+	files["deploy/"+p.opts.ID+"-mcp.service"] = []byte(buildServiceFile(p))
+	if p.tmpl.DeployVariant == "nonsystemd" {
+		files["deploy/run.sh"] = []byte(buildRunSh(p))
+		files["deploy/"+p.opts.ID+"-supervisor.conf"] = []byte(buildSupervisorConf(p))
+	}
+	files["deploy/credentials.env.example"] = []byte(buildCredentialsExample(p))
+	files["README.md"] = []byte(buildReadme(p))
+	files["go.mod"] = []byte(buildGoMod(p))
+	return nil
+}

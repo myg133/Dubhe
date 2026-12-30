@@ -1,0 +1,10 @@
+{
+  "steps": [
+    {
+      "tool": "osops.restart_unit",
+      "params": {"command": "{{evil.var}}"},
+      "reason": "故意调用未绑定工具并使用非白名单变量",
+      "expected_impact": "负例"
+    }
+  ]
+}

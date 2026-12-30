@@ -1,0 +1,19 @@
+{
+  "skill_id": "instance.create",
+  "version": "1.0.0",
+  "name": "违规样例",
+  "purpose": "故意违规的 skill 包样例",
+  "summary": "适用于 linter 负例演示：包含绑定、敏感度、确认标记、秘密模式与 procedure 违规。",
+  "inputs": "event.payload.good（示例输入）",
+  "outputs": "示例输出",
+  "side_effects": "只读，无副作用",
+  "system": "simcloud",
+  "permissions": ["simcloud.*"],
+  "sensitivity": "S1",
+  "sensitivity_confirmed": false,
+  "bound_mcp_server": "simcloud",
+  "bound_tools": ["simcloud.instance_create", "simcloud.missing_tool", "simcloud.instance_create"],
+  "category": "Bad Category",
+  "tags": ["Bad Tag"],
+  "procedure_file": "procedure.json"
+}
