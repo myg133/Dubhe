@@ -332,7 +332,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	sw := &statusWriter{ResponseWriter: w, status: http.StatusOK}
 	slot := &requestIdentitySlot{}
 	r = r.WithContext(context.WithValue(r.Context(), requestIdentityKey{}, slot))
-	s.serveHTTP(sw, r)
+	if isBridgeGrantAdminPath(r.URL.Path) {
+		s.handleBridgeGrantAdmin(sw, r)
+	} else {
+		s.serveHTTP(sw, r)
+	}
 	status := sw.status
 	s.recordRESTAuthDenial(r, sw, status)
 	if slot.ok {

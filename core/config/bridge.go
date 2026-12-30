@@ -23,28 +23,39 @@ type BridgePeerConfig struct {
 	Enabled        *bool    `json:"enabled,omitempty"`
 }
 
+type BridgeFederationConfig struct {
+	Enabled              bool   `json:"enabled"`
+	DefaultMode          string `json:"default_mode,omitempty"`
+	CardTTLMs            int64  `json:"card_ttl_ms,omitempty"`
+	ManifestCacheTTLMs   int64  `json:"manifest_cache_ttl_ms,omitempty"`
+	DefaultMaxHops       int    `json:"default_max_hops,omitempty"`
+	AllowSubdelegation   bool   `json:"allow_subdelegation,omitempty"`
+	PendingApprovalTTLMs int64  `json:"pending_approval_ttl_ms,omitempty"`
+}
+
 type BridgeConfig struct {
-	Enabled                bool               `json:"enabled"`
-	BridgeID               string             `json:"bridge_id,omitempty"`
-	KeyFile                string             `json:"key_file,omitempty"`
-	TouchpointID           string             `json:"touchpoint_id,omitempty"`
-	OwnerDept              string             `json:"owner_dept,omitempty"`
-	Scope                  string             `json:"scope,omitempty"`
-	HeartbeatIntervalMs    int64              `json:"heartbeat_interval_ms,omitempty"`
-	ReconnectMinMs         int64              `json:"reconnect_min_ms,omitempty"`
-	ReconnectMaxMs         int64              `json:"reconnect_max_ms,omitempty"`
-	RequestTimeoutMs       int64              `json:"request_timeout_ms,omitempty"`
-	PollIntervalMs         int64              `json:"poll_interval_ms,omitempty"`
-	DelegationTimeoutMs    int64              `json:"delegation_timeout_ms,omitempty"`
-	CrossIntervalMs        int64              `json:"cross_interval_ms,omitempty"`
-	MaxSensitivity         string             `json:"max_sensitivity,omitempty"`
-	DelegateAllowedSkills  []string           `json:"delegate_allowed_skills,omitempty"`
-	DelegateDept           string             `json:"delegate_dept,omitempty"`
-	DelegateScope          []string           `json:"delegate_scope,omitempty"`
-	DelegateMaxSensitivity string             `json:"delegate_max_sensitivity,omitempty"`
-	DelegateModelTier      string             `json:"delegate_model_tier,omitempty"`
-	InviteTTLMs            int64              `json:"invite_ttl_ms,omitempty"`
-	Peers                  []BridgePeerConfig `json:"peers,omitempty"`
+	Enabled                bool                   `json:"enabled"`
+	BridgeID               string                 `json:"bridge_id,omitempty"`
+	KeyFile                string                 `json:"key_file,omitempty"`
+	TouchpointID           string                 `json:"touchpoint_id,omitempty"`
+	OwnerDept              string                 `json:"owner_dept,omitempty"`
+	Scope                  string                 `json:"scope,omitempty"`
+	HeartbeatIntervalMs    int64                  `json:"heartbeat_interval_ms,omitempty"`
+	ReconnectMinMs         int64                  `json:"reconnect_min_ms,omitempty"`
+	ReconnectMaxMs         int64                  `json:"reconnect_max_ms,omitempty"`
+	RequestTimeoutMs       int64                  `json:"request_timeout_ms,omitempty"`
+	PollIntervalMs         int64                  `json:"poll_interval_ms,omitempty"`
+	DelegationTimeoutMs    int64                  `json:"delegation_timeout_ms,omitempty"`
+	CrossIntervalMs        int64                  `json:"cross_interval_ms,omitempty"`
+	MaxSensitivity         string                 `json:"max_sensitivity,omitempty"`
+	DelegateAllowedSkills  []string               `json:"delegate_allowed_skills,omitempty"`
+	DelegateDept           string                 `json:"delegate_dept,omitempty"`
+	DelegateScope          []string               `json:"delegate_scope,omitempty"`
+	DelegateMaxSensitivity string                 `json:"delegate_max_sensitivity,omitempty"`
+	DelegateModelTier      string                 `json:"delegate_model_tier,omitempty"`
+	InviteTTLMs            int64                  `json:"invite_ttl_ms,omitempty"`
+	Peers                  []BridgePeerConfig     `json:"peers,omitempty"`
+	Federation             BridgeFederationConfig `json:"federation"`
 }
 
 func (p BridgePeerConfig) IsEnabled() bool {
@@ -123,6 +134,7 @@ func (c *Config) applyBridgeDefaults() {
 		}
 		p.MaxSensitivity = strings.ToUpper(strings.TrimSpace(p.MaxSensitivity))
 	}
+	c.applyBridgeFederationDefaults()
 }
 
 func (c *Config) validateBridge() error {
@@ -253,5 +265,5 @@ func (c *Config) validateBridge() error {
 			return fmt.Errorf("config: bridge.peers[%d].max_sensitivity %q is invalid", i, p.MaxSensitivity)
 		}
 	}
-	return nil
+	return c.validateBridgeFederation()
 }

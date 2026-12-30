@@ -15,17 +15,19 @@ const (
 )
 
 const (
-	ErrAuth             = "ERR_BRIDGE_AUTH"
-	ErrPeerUnknown      = "ERR_BRIDGE_PEER_UNKNOWN"
-	ErrQuarantined      = "ERR_BRIDGE_QUARANTINED"
-	ErrDelegationDenied = "ERR_BRIDGE_DELEGATION_DENIED"
-	ErrBadRequest       = "ERR_BRIDGE_BAD_REQUEST"
-	ErrConflict         = "ERR_BRIDGE_CONFLICT"
-	ErrInternal         = "ERR_BRIDGE_INTERNAL"
-	ErrInviteInvalid    = "ERR_BRIDGE_INVITE_INVALID"
-	ErrInviteExpired    = "ERR_BRIDGE_INVITE_EXPIRED"
-	ErrRateLimited      = "ERR_BRIDGE_RATE_LIMITED"
-	ErrJoinNotFound     = "ERR_BRIDGE_JOIN_NOT_FOUND"
+	ErrAuth               = "ERR_BRIDGE_AUTH"
+	ErrPeerUnknown        = "ERR_BRIDGE_PEER_UNKNOWN"
+	ErrQuarantined        = "ERR_BRIDGE_QUARANTINED"
+	ErrDelegationDenied   = "ERR_BRIDGE_DELEGATION_DENIED"
+	ErrBadRequest         = "ERR_BRIDGE_BAD_REQUEST"
+	ErrConflict           = "ERR_BRIDGE_CONFLICT"
+	ErrInternal           = "ERR_BRIDGE_INTERNAL"
+	ErrInviteInvalid      = "ERR_BRIDGE_INVITE_INVALID"
+	ErrInviteExpired      = "ERR_BRIDGE_INVITE_EXPIRED"
+	ErrRateLimited        = "ERR_BRIDGE_RATE_LIMITED"
+	ErrJoinNotFound       = "ERR_BRIDGE_JOIN_NOT_FOUND"
+	ErrCapabilityDenied   = "ERR_BRIDGE_CAPABILITY_DENIED"
+	ErrCapabilityRequired = "ERR_BRIDGE_CAPABILITY_REQUIRED"
 )
 
 const (

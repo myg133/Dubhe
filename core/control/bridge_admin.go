@@ -23,6 +23,16 @@ type BridgeAdminController interface {
 	RemovePeer(actor, peerID, reason string) (map[string]any, error)
 	SetPeerEnabled(actor, peerID string, enabled bool) (map[string]any, error)
 	PeerStatus(peerID string) (map[string]any, bool)
+	FederationEnabled() bool
+	ListCapabilityGrants(peerID, direction, state string) []bridge.CapabilityGrant
+	CreateCapabilityGrants(actor, peerID string, inputs []bridge.CapabilityGrantInput) ([]bridge.CapabilityGrant, error)
+	UpdateCapabilityGrant(actor, peerID, grantID string, patch bridge.CapabilityGrantPatch) (bridge.CapabilityGrant, error)
+	DecideCapabilityGrant(actor, peerID, grantID, decision, comment string) (bridge.CapabilityGrant, error)
+	SuspendCapabilityGrant(actor, peerID, grantID, reason string) (bridge.CapabilityGrant, error)
+	ResumeCapabilityGrant(actor, peerID, grantID string) (bridge.CapabilityGrant, error)
+	RevokeCapabilityGrant(actor, peerID, grantID, reason string) (bridge.CapabilityGrant, error)
+	ImportCapabilityGrants(actor, peerID string) (map[string]any, error)
+	SetPeerFederationMode(actor, peerID, mode string) (map[string]any, error)
 }
 
 type statusCoder interface {

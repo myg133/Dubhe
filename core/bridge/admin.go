@@ -543,6 +543,7 @@ func (b *Bridge) removePeerLocked(actor, peerID, reason string, extra map[string
 	b.mu.Unlock()
 	_ = b.kvDelete(quarantineKey(peerID))
 	_ = b.kvDelete("bridge:cursor:" + peerID)
+	b.purgePeerFederationState(actor, peerID)
 	b.removePeerSnapshotState(peerID)
 	_ = os.Remove(b.peerCAPath(peerID))
 	if reason != "" {
@@ -603,5 +604,6 @@ func (b *Bridge) AdminOverview() map[string]any {
 		"enabled": true, "identity": status["identity"], "peers": status["peers"],
 		"connected_peers": status["connected_peers"], "quarantined_peers": status["quarantined_peers"],
 		"invitations": b.AdminListInvitations(), "requests": b.AdminJoinRequests(), "joins": b.AdminJoinOut(),
+		"federation": map[string]any{"enabled": b.bc.Federation.Enabled, "default_mode": b.bc.Federation.DefaultMode},
 	}
 }

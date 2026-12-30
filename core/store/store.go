@@ -51,6 +51,7 @@ const (
 	BCallbackSubs   = "callback_subs"
 	BCallbackInbox  = "callback_inbox"
 	BCallbackChalls = "callback_challenges"
+	BBridgeGrants   = "bridge_capability_grants"
 )
 
 var allBuckets = []string{
@@ -60,6 +61,7 @@ var allBuckets = []string{
 	BSystems, BSitEntities, BSitEntityIDX, BSitAnomalies, BSitEdges, BSitEdgeRev,
 	BSitCaps, BSitCorrections, BSitMeta, BMemories, BMemoryUsage, BMemoryMeta,
 	BEvalCandidates, BAssets, BCallbackSubs, BCallbackInbox, BCallbackChalls,
+	BBridgeGrants,
 }
 
 type Store struct {
