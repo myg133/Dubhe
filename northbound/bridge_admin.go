@@ -25,6 +25,16 @@ type BridgeAdmin interface {
 	QuarantinePeer(peerID, actor, reason string) (int, int, error)
 	UnquarantinePeer(peerID, actor, reason string) (bool, error)
 	Status() map[string]any
+	FederationEnabled() bool
+	ListCapabilityGrants(peerID, direction, state string) []hub.CapabilityGrant
+	CreateCapabilityGrants(actor, peerID string, inputs []hub.CapabilityGrantInput) ([]hub.CapabilityGrant, error)
+	UpdateCapabilityGrant(actor, peerID, grantID string, patch hub.CapabilityGrantPatch) (hub.CapabilityGrant, error)
+	DecideCapabilityGrant(actor, peerID, grantID, decision, comment string) (hub.CapabilityGrant, error)
+	SuspendCapabilityGrant(actor, peerID, grantID, reason string) (hub.CapabilityGrant, error)
+	ResumeCapabilityGrant(actor, peerID, grantID string) (hub.CapabilityGrant, error)
+	RevokeCapabilityGrant(actor, peerID, grantID, reason string) (hub.CapabilityGrant, error)
+	ImportCapabilityGrants(actor, peerID string) (map[string]any, error)
+	SetPeerFederationMode(actor, peerID, mode string) (map[string]any, error)
 }
 
 type bridgeStatusCoder interface {

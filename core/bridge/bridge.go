@@ -79,6 +79,9 @@ type Bridge struct {
 	adminMu      sync.Mutex
 	rateMu       sync.Mutex
 	rateHits     map[string][]int64
+	grantsLoaded bool
+	grants       map[string]hub.CapabilityGrant
+	peerDeclared map[string][]hub.CapabilityGrant
 }
 
 func New(opts Options) (*Bridge, error) {

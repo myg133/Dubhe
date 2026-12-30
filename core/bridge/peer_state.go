@@ -191,6 +191,7 @@ func (b *Bridge) peerStatusItem(pr *peerRuntime) map[string]any {
 		"max_sensitivity": cfg.MaxSensitivity,
 		"note":            cfg.Note, "origin": snap.origin,
 		"added_at_ms": snap.addedAtMs, "updated_at_ms": snap.updatedAtMs,
+		"federation_enabled": b.bc.Federation.Enabled, "federation_mode": b.peerMode(cfg.PeerID),
 		"public_key_fingerprint": KeyFingerprint(snap.pub),
 		"events_sent":            st.EventsSent, "events_acked": st.EventsAcked, "events_duplicates": st.EventsDuplicates,
 		"events_blocked_sensitivity": st.EventsBlockedSens, "events_blocked_dept": st.EventsBlockedDept,
@@ -239,7 +240,7 @@ func (b *Bridge) Status() map[string]any {
 		"enabled": true, "bridge_id": b.bc.BridgeID, "core_id": b.cfg.CoreID,
 		"touchpoint_id": b.bc.TouchpointID, "connected_peers": connected,
 		"peers": peerList, "quarantined_peers": quarantined,
-		"identity": b.Identity(),
+		"identity": b.Identity(), "federation_enabled": b.bc.Federation.Enabled,
 	}
 }
 

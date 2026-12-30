@@ -28,7 +28,7 @@ func bridgeHTTPStatus(code string) int {
 	switch code {
 	case ErrAuth, ErrPeerUnknown:
 		return http.StatusUnauthorized
-	case ErrQuarantined, ErrDelegationDenied:
+	case ErrQuarantined, ErrDelegationDenied, ErrCapabilityDenied, ErrCapabilityRequired:
 		return http.StatusForbidden
 	case ErrBadRequest:
 		return http.StatusBadRequest
@@ -330,8 +330,8 @@ func (b *Bridge) handleDelegationCreate(w http.ResponseWriter, r *http.Request) 
 		b.auditPeer("bridge_delegation_rejected", pr.config().PeerID, "delegation_id="+req.DelegationID+" skill="+req.TargetSkill+" reason="+reason)
 		writeBridgeError(w, status, code, reason)
 	}
-	if !b.delegateSkillAllowed(req.TargetSkill) {
-		reject(http.StatusForbidden, ErrDelegationDenied, "target_skill not allowed for delegation")
+	if allowed, code, reason := b.delegateSkillAllowedForPeer(pr.config().PeerID, req.TargetSkill, req.TargetVersion, req.RequesterDept, req.MaxSensitivity); !allowed {
+		reject(http.StatusForbidden, code, reason)
 		return
 	}
 	if sensitivityRank(req.MaxSensitivity) > sensitivityRank(b.bc.DelegateMaxSensitivity) {
