@@ -1,0 +1,18 @@
+{
+  "skill_id": "service_list",
+  "version": "1.0.0",
+  "name": "systemd 服务清单查询",
+  "purpose": "只读列出 systemd 服务单元及其负载/活动/子状态的有界清单",
+  "summary": "适用于盘点宿主机服务：只读调用 osops.service_list 返回服务单元总数与有界列表（默认 100 条、上限 200 条），每条含 unit、load_state、active_state、sub_state、description；无审批、无副作用。",
+  "inputs": "limit（可选，返回条数，默认 100，上限 200）",
+  "outputs": "total、count、truncated、limit、units[]（unit、load_state、active_state、sub_state、description）",
+  "side_effects": "只读：osops.service_list（READ_ONLY，S1，无审批、无副作用）",
+  "system": "arch-os",
+  "permissions": ["osops.read"],
+  "sensitivity": "S1",
+  "bound_mcp_server": "osops",
+  "bound_tools": ["osops.service_list"],
+  "category": "os-operations",
+  "tags": ["os", "systemd", "service", "list", "read"],
+  "procedure_file": "procedure.json"
+}

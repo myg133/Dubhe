@@ -31,6 +31,8 @@ func eventSourceDescription(s SourceConfig) string {
 		return fmt.Sprintf("systemd failed/active guard poller (interval_ms=%d)", s.IntervalMs)
 	case SourceKindJournalUnit:
 		return fmt.Sprintf("journal unit state poller (interval_ms=%d, units=%s)", s.IntervalMs, strings.Join(s.Units, ","))
+	case SourceKindHostMemory:
+		return fmt.Sprintf("host memory watermark poller (interval_ms=%d, warn_pct=%d, critical_pct=%d)", s.IntervalMs, s.WarnPct, s.CriticalPct)
 	default:
 		return "alert-poll source (" + s.URL + ")"
 	}
@@ -42,6 +44,8 @@ func eventSourceLocalProcessing(s SourceConfig) string {
 		return "touchpoint-side systemd failed/active guard poller + normalization"
 	case SourceKindJournalUnit:
 		return "touchpoint-side journal unit state poller + normalization"
+	case SourceKindHostMemory:
+		return "touchpoint-side host memory watermark poller + normalization"
 	default:
 		return "touchpoint-side alert poller + normalization"
 	}
@@ -65,6 +69,8 @@ func (t *Touchpoint) runOSSourcePoller(ctx context.Context, src SourceConfig) {
 			t.pollSystemdFailedSource(ctx, src)
 		case SourceKindJournalUnit:
 			t.pollJournalUnitSource(ctx, src)
+		case SourceKindHostMemory:
+			t.pollHostMemorySource(ctx, src)
 		}
 		select {
 		case <-ctx.Done():

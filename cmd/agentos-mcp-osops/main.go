@@ -12,6 +12,7 @@ import (
 
 func main() {
 	addr := flag.String("addr", "127.0.0.1:18081", "listen address")
+	readOnly := flag.Bool("readonly", false, "expose read-only tools only (shadow phase)")
 	flag.Parse()
 	obs.Configure(obs.Config{
 		ServiceName:      "agentos-mcp-osops",
@@ -21,6 +22,9 @@ func main() {
 		TraceSampleRate:  1,
 	}, "mcp-server")
 	srv := mcpserver.New(nil)
+	if *readOnly {
+		srv = mcpserver.NewReadOnly(nil)
+	}
 	httpSrv := &http.Server{Addr: *addr, Handler: srv.Handler()}
 	log.Printf("[agentos-mcp-osops] listening on http://%s/mcp", *addr)
 	if err := httpSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {

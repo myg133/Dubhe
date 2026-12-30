@@ -1,0 +1,19 @@
+{
+  "skill_id": "service_status",
+  "version": "1.0.0",
+  "name": "systemd 服务状态查询",
+  "purpose": "只读查询单个 systemd 服务/单元的负载状态、活动状态、子状态、重启次数与主进程",
+  "summary": "适用于宿主机服务巡检与故障排查：给定 systemd 单元名（如 sshd.service），只读调用 osops.unit_status 返回 load_state/active_state/sub_state/unit_file_state/n_restarts/main_pid 与状态行；无审批、无副作用。",
+  "inputs": "unit（systemd 单元名，如 sshd.service；事件触发时取 event.entity_id）",
+  "outputs": "单元状态（unit、is_active、load_state、active_state、sub_state、unit_file_state、n_restarts、main_pid、active_enter_timestamp、inactive_enter_timestamp、status_line）",
+  "side_effects": "只读：osops.unit_status（READ_ONLY，S1，无审批、无副作用）",
+  "system": "arch-os",
+  "permissions": ["osops.read"],
+  "sensitivity": "S1",
+  "bound_mcp_server": "osops",
+  "bound_tools": ["osops.unit_status"],
+  "category": "os-operations",
+  "tags": ["os", "systemd", "service", "read"],
+  "triggers": ["os.unit.failed"],
+  "procedure_file": "procedure.json"
+}

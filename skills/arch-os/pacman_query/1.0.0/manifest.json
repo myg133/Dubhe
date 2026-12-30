@@ -1,0 +1,18 @@
+{
+  "skill_id": "pacman_query",
+  "version": "1.0.0",
+  "name": "pacman 本地包数据库只读查询",
+  "purpose": "只读查询 pacman 本地包数据库：已安装清单、单包详情、已安装包搜索与可升级列表",
+  "summary": "适用于宿主机软件包巡检：只读调用 osops.pacman_query，action=installed（pacman -Q）/info（pacman -Qi <package>）/search（pacman -Qs <query>）/upgradable（pacman -Qu）；仅本地只读查询、不联网、不修改数据库、不安装卸载；无审批、无副作用。",
+  "inputs": "action（installed/info/search/upgradable，必填）；package（info 必填）；query（search 必填）；limit（可选，默认 50，上限 200）",
+  "outputs": "installed/search：total、count、truncated、packages[]（name、version、description?）；info：found、info（白名单字段：Name/Version/Description/Architecture/Installed Size/Install Date/Install Reason/Packager 等）；upgradable：total、count、upgrades[]（name、current、available）",
+  "side_effects": "只读：osops.pacman_query（READ_ONLY，S1，无审批、无副作用）",
+  "system": "arch-os",
+  "permissions": ["osops.read"],
+  "sensitivity": "S1",
+  "bound_mcp_server": "osops",
+  "bound_tools": ["osops.pacman_query"],
+  "category": "os-operations",
+  "tags": ["os", "pacman", "package", "read"],
+  "procedure_file": "procedure.json"
+}

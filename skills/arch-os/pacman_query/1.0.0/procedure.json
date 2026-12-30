@@ -1,0 +1,10 @@
+{
+  "steps": [
+    {
+      "tool": "osops.pacman_query",
+      "params": {"action": "installed", "limit": 50},
+      "reason": "只读列出已安装软件包（pacman 本地数据库，不联网）",
+      "expected_impact": "只读，无副作用"
+    }
+  ]
+}

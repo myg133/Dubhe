@@ -1,0 +1,19 @@
+{
+  "skill_id": "disk_mem_status",
+  "version": "1.0.0",
+  "name": "磁盘与内存水位查询",
+  "purpose": "只读查询宿主机根分区磁盘、内存与 swap 水位，以及 RSS 占用最高的进程",
+  "summary": "适用于宿主机资源巡检与内存/磁盘水位观测：只读调用 osops.disk_mem_status，返回根分区 df、内存总量/可用/水位 used_pct 与 available_pct、swap 水位与 RSS Top 进程（默认 5 条、上限 10 条）；无审批、无副作用。",
+  "inputs": "top（可选，RSS Top 进程条数，默认 5，上限 10）",
+  "outputs": "disk（根分区 filesystem/size/used/avail/use_percent/mounted_on）、memory（total_kib/available_kib/used_pct/available_pct/swap_total_kib/swap_used_pct 等）、top_processes[]（pid、user、comm、rss_kib、mem_pct）",
+  "side_effects": "只读：osops.disk_mem_status（READ_ONLY，S1，无审批、无副作用）",
+  "system": "arch-os",
+  "permissions": ["osops.read"],
+  "sensitivity": "S1",
+  "bound_mcp_server": "osops",
+  "bound_tools": ["osops.disk_mem_status"],
+  "category": "os-operations",
+  "tags": ["os", "memory", "disk", "read"],
+  "triggers": ["os.memory.watermark", "os.memory.recovered"],
+  "procedure_file": "procedure.json"
+}

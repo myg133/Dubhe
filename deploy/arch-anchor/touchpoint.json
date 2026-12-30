@@ -1,0 +1,147 @@
+{
+  "touchpoint_id": "arch-host",
+  "owner_dept": "it-ops",
+  "scope": "dept-private",
+  "core_addr": "192.168.31.156:7443",
+  "data_dir": "/var/lib/agentos",
+  "key_file": "/var/lib/agentos/touchpoint.key",
+  "mcp_server_url": "http://127.0.0.1:18086/mcp",
+  "mcp_server_name": "osops",
+  "mcp_timeout_ms": 5000,
+  "heartbeat_interval_ms": 1000,
+  "poll_interval_ms": 300,
+  "reconnect_min_ms": 500,
+  "reconnect_max_ms": 3000,
+  "max_unacked_queue": 256,
+  "pep_policy_version": "pep.v1",
+  "event_log_max_events": 1000,
+  "command_seq_window": 16,
+  "sources": [
+    {
+      "source": "os-systemd",
+      "kind": "systemd-failed-poll",
+      "schema_id": "os.unit.failed",
+      "schema_version": "1",
+      "priority_default": "HIGH",
+      "sensitivity_default": "S1",
+      "quota_per_min": 30,
+      "interval_ms": 15000,
+      "units": ["sshd.service"]
+    },
+    {
+      "source": "os-journal",
+      "kind": "journal-unit-poll",
+      "schema_id": "os.service.abnormal_restart",
+      "schema_version": "1",
+      "priority_default": "NORMAL",
+      "sensitivity_default": "S1",
+      "quota_per_min": 60,
+      "interval_ms": 15000,
+      "units": ["sshd.service"]
+    },
+    {
+      "source": "os-mem",
+      "kind": "host-memory-poll",
+      "schema_id": "os.memory",
+      "schema_version": "1",
+      "priority_default": "NORMAL",
+      "sensitivity_default": "S1",
+      "quota_per_min": 20,
+      "interval_ms": 15000,
+      "warn_pct": 75,
+      "critical_pct": 90
+    }
+  ],
+  "skills": {
+    "source_dir": "/etc/agentos/skills",
+    "store_dir": "/var/lib/agentos/skills",
+    "current": {
+      "service_status": "1.0.0",
+      "service_list": "1.0.0",
+      "journal_query": "1.0.0",
+      "disk_mem_status": "1.0.0",
+      "pacman_query": "1.0.0"
+    },
+    "watch_interval_ms": 1000
+  },
+  "tool_contracts": {
+    "osops.unit_status": {
+      "permissions": ["osops.read"],
+      "sensitivity": "S1",
+      "rollback": "none（只读）",
+      "side_effect": "read_only",
+      "idempotent": true,
+      "tool_version": "1.0.0",
+      "tags": ["os", "systemd", "read"]
+    },
+    "osops.service_list": {
+      "permissions": ["osops.read"],
+      "sensitivity": "S1",
+      "rollback": "none（只读）",
+      "side_effect": "read_only",
+      "idempotent": true,
+      "tool_version": "1.0.0",
+      "tags": ["os", "systemd", "list", "read"]
+    },
+    "osops.query_journal": {
+      "permissions": ["osops.read"],
+      "sensitivity": "S1",
+      "rollback": "none（只读）",
+      "side_effect": "read_only",
+      "idempotent": true,
+      "tool_version": "1.0.0",
+      "tags": ["os", "journal", "read"]
+    },
+    "osops.disk_mem_status": {
+      "permissions": ["osops.read"],
+      "sensitivity": "S1",
+      "rollback": "none（只读）",
+      "side_effect": "read_only",
+      "idempotent": true,
+      "tool_version": "1.0.0",
+      "tags": ["os", "memory", "disk", "read"]
+    },
+    "osops.pacman_query": {
+      "permissions": ["osops.read"],
+      "sensitivity": "S1",
+      "rollback": "none（只读）",
+      "side_effect": "read_only",
+      "idempotent": true,
+      "tool_version": "1.0.0",
+      "tags": ["os", "pacman", "read"]
+    },
+    "osops.failed_units": {
+      "permissions": ["osops.read"],
+      "sensitivity": "S1",
+      "rollback": "none（只读）",
+      "side_effect": "read_only",
+      "idempotent": true,
+      "tool_version": "1.0.0",
+      "tags": ["os", "systemd", "read"]
+    },
+    "osops.host_status": {
+      "permissions": ["osops.read"],
+      "sensitivity": "S1",
+      "rollback": "none（只读）",
+      "side_effect": "read_only",
+      "idempotent": true,
+      "tool_version": "1.0.0",
+      "tags": ["os", "host", "read"]
+    }
+  },
+  "transport": {
+    "mode": "mtls",
+    "ca_file": "/etc/agentos/ca.crt",
+    "cert_file": "/etc/agentos/arch-host.crt",
+    "key_file": "/etc/agentos/arch-host.key",
+    "server_name": "192.168.31.156",
+    "trust_domain": "agentos.local"
+  },
+  "health": {
+    "enabled": true,
+    "listen": "127.0.0.1:18085"
+  },
+  "credentials": {
+    "provider": "env"
+  }
+}
