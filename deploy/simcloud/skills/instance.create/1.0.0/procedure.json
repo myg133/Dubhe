@@ -1,0 +1,16 @@
+{
+  "steps": [
+    {
+      "tool": "simcloud.instance_create",
+      "params": {
+        "cpu": "{{event.payload.cpu}}",
+        "memory_gb": "{{event.payload.memory_gb}}",
+        "purpose": "{{event.payload.purpose}}",
+        "environment": "{{event.payload.environment}}",
+        "actor": "{{requester.sub}}"
+      },
+      "reason": "按申请规格在 simcloud 模拟云中创建运行中的实例",
+      "expected_impact": "生成 simcloud-i-xxxx 模拟实例（可逆写，需要审批与幂等键；不触碰真实云资源）"
+    }
+  ]
+}

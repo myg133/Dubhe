@@ -1,0 +1,18 @@
+{
+  "skill_id": "instance.create",
+  "version": "1.0.0",
+  "name": "模拟云实例创建",
+  "purpose": "在 simcloud 模拟云中按 CPU、内存、用途与环境创建运行中的实例",
+  "summary": "适用于模拟 IT 云资源申请：按规格 cpu/memory_gb/purpose/environment 创建实例并返回 simcloud-i-xxxx 实例记录；创建为可逆写，必须经过人工审批与幂等键保护，后续可经 instance.terminate 终止。",
+  "inputs": "event.payload.cpu（CPU 核数，1-64）、event.payload.memory_gb（内存 GB，1-512）、event.payload.purpose（用途，1-128 字符）、event.payload.environment（dev/test/staging/prod）",
+  "outputs": "实例记录（id=simcloud-i-xxxx、规格、状态 running、created_at_ms）与 simulated 证据字段",
+  "side_effects": "可逆写：simcloud.instance_create（REVERSIBLE_WRITE，S1，需人工审批 + 幂等键）；仅写本地模拟状态文件/内存对象，不触碰真实云资源",
+  "system": "simcloud",
+  "permissions": ["simcloud.instance.create"],
+  "sensitivity": "S1",
+  "bound_mcp_server": "simcloud",
+  "bound_tools": ["simcloud.instance_create"],
+  "category": "cloud-operations",
+  "tags": ["simcloud", "instance", "create"],
+  "procedure_file": "procedure.json"
+}

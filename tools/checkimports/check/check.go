@@ -193,14 +193,21 @@ func depViolations(pkg, dep, module string) []Violation {
 func layerDepViolations(pkg, dep, module string) []Violation {
 	switch {
 	case under(pkg, module+"/core"):
-		if out := forbiddenLayerDep(pkg, dep, module, "core package must not depend on ", "touchpoint", "demo", "scripts", "cmd", "tools"); len(out) > 0 {
+		if out := forbiddenLayerDep(pkg, dep, module, "core package must not depend on ", "touchpoint", "demo", "simcloud", "scripts", "cmd", "tools"); len(out) > 0 {
 			return out
 		}
 		return inferenceDepViolations(pkg, dep, module)
 	case under(pkg, module+"/touchpoint"):
-		return forbiddenLayerDep(pkg, dep, module, "touchpoint package must not depend on ", "core", "demo", "scripts", "cmd", "tools")
+		return forbiddenLayerDep(pkg, dep, module, "touchpoint package must not depend on ", "core", "demo", "simcloud", "scripts", "cmd", "tools")
 	case under(pkg, module+"/demo"):
-		return forbiddenLayerDep(pkg, dep, module, "demo package must not depend on ", "core", "touchpoint", "scripts", "cmd", "tools")
+		return forbiddenLayerDep(pkg, dep, module, "demo package must not depend on ", "core", "touchpoint", "simcloud", "scripts", "cmd", "tools")
+	case under(pkg, module+"/simcloud"):
+		if out := forbiddenLayerDep(pkg, dep, module, "simcloud package must not depend on ", "core", "touchpoint", "demo", "northbound", "scripts", "cmd", "tools"); len(out) > 0 {
+			return out
+		}
+		if !under(dep, module+"/simcloud") && !under(dep, module+"/shared") {
+			return []Violation{{Kind: "dependency", Package: pkg, Detail: "simcloud package may only depend on shared and simcloud within module, found " + dep}}
+		}
 	case under(pkg, module+"/shared"):
 		if !under(dep, module+"/shared") && !isProtoPackage(dep, module) {
 			return []Violation{{Kind: "dependency", Package: pkg, Detail: "shared package may only depend on proto within module, found " + dep}}

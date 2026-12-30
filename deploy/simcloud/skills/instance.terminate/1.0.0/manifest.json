@@ -1,0 +1,18 @@
+{
+  "skill_id": "instance.terminate",
+  "version": "1.0.0",
+  "name": "模拟云实例终止",
+  "purpose": "在强确认后终止 simcloud 模拟云中的运行中实例",
+  "summary": "适用于释放模拟 IT 云资源：将指定实例从 running 变为 terminated；不可逆写（S2），必须经过双人审批、强确认 confirm=true 与幂等键保护，仅更新本地模拟状态，不触碰真实云资源。",
+  "inputs": "event.payload.instance_id（实例 ID，simcloud-i-xxxx）、event.payload.confirm（强确认，必须为 true）、event.payload.reason（终止原因，可选）",
+  "outputs": "已终止实例记录（状态 terminated、terminated_at_ms、terminated_by、terminate_reason）与 simulated 证据字段",
+  "side_effects": "不可逆写：simcloud.instance_terminate（IRREVERSIBLE_WRITE，S2，需双人审批 + 强确认 confirm=true + 幂等键）；仅更新本地模拟状态文件/内存对象",
+  "system": "simcloud",
+  "permissions": ["simcloud.instance.terminate"],
+  "sensitivity": "S2",
+  "bound_mcp_server": "simcloud",
+  "bound_tools": ["simcloud.instance_terminate"],
+  "category": "cloud-operations",
+  "tags": ["simcloud", "instance", "terminate"],
+  "procedure_file": "procedure.json"
+}

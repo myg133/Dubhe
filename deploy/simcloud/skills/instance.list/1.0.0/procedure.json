@@ -1,0 +1,10 @@
+{
+  "steps": [
+    {
+      "tool": "simcloud.instance_list",
+      "params": {},
+      "reason": "只读列出 simcloud 模拟云实例及当前状态",
+      "expected_impact": "只读，无副作用"
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "steps": [
+    {
+      "tool": "simcloud.instance_terminate",
+      "params": {
+        "instance_id": "{{event.payload.instance_id}}",
+        "confirm": "{{event.payload.confirm}}",
+        "reason": "{{event.payload.reason}}",
+        "actor": "{{requester.sub}}"
+      },
+      "reason": "仅在强确认 confirm=true 且双人审批通过后终止指定模拟云实例",
+      "expected_impact": "实例状态 running→terminated（不可逆写，需要双人审批 + 强确认 + 幂等键）"
+    }
+  ]
+}
