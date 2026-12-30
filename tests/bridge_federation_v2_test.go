@@ -401,6 +401,13 @@ func TestR24FederationV2DelegationAndCorrelationAudit(t *testing.T) {
 	if r24FindAudit(r23AnyToMaps(ctlAudit["records"]), "bridge_delegation_sent") == nil {
 		t.Fatalf("hub-a control audit correlation query missing bridge_delegation_sent")
 	}
+	if r24FindAudit(r23AnyToMaps(ctlAudit["records"]), "task_created") == nil {
+		t.Fatalf("hub-a control audit correlation query missing task-scoped task_created record")
+	}
+	ctlTasks := r23AnyToMaps(ctlAudit["tasks"])
+	if len(ctlTasks) != 1 || ctlTasks[0]["task_id"] != res.TaskID || ctlTasks[0]["correlation_id"] != corr {
+		t.Fatalf("hub-a control audit correlation tasks summary unexpected: %v", ctlAudit["tasks"])
+	}
 	queryB := r24QueryCorrelationAudit(t, env.baseB, opsB, corr)
 	if r24FindAudit(queryB, "bridge_delegation_accepted") == nil || r24FindAudit(queryB, "task_reconciled") == nil {
 		t.Fatalf("hub-b audit?correlation_id query missing records (%d)", len(queryB))

@@ -14,7 +14,7 @@ import (
 )
 
 func main() {
-	addr := flag.String("addr", "127.0.0.1:18082", "listen address")
+	addr := flag.String("addr", "127.0.0.1:18083", "listen address")
 	statePath := flag.String("state", "", "path to simcloud state JSON file (empty = in-memory)")
 	flag.Parse()
 	obs.Configure(obs.Config{
