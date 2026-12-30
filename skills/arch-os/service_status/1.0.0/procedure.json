@@ -1,0 +1,10 @@
+{
+  "steps": [
+    {
+      "tool": "osops.unit_status",
+      "params": {"unit": "{{event.entity_id}}"},
+      "reason": "只读查询目标 systemd 单元的负载状态、活动状态、子状态与重启次数",
+      "expected_impact": "只读，无副作用"
+    }
+  ]
+}

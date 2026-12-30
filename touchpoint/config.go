@@ -8,7 +8,6 @@ import (
 	"os"
 	"strings"
 
-	"agentos/osops"
 	"agentos/shared/obs"
 )
 
@@ -129,6 +128,8 @@ type SourceConfig struct {
 	QuotaPerMin     int      `json:"quota_per_min"`
 	IntervalMs      int64    `json:"interval_ms,omitempty"`
 	Units           []string `json:"units,omitempty"`
+	WarnPct         int      `json:"warn_pct,omitempty"`
+	CriticalPct     int      `json:"critical_pct,omitempty"`
 }
 
 type SkillConfig struct {
@@ -286,6 +287,7 @@ func (c *Config) ApplyDefaults() {
 		if (s.Kind == SourceKindSystemdFailed || s.Kind == SourceKindJournalUnit) && s.IntervalMs == 0 {
 			s.IntervalMs = DefaultOSPollIntervalMs
 		}
+		applyHostMemoryDefaults(s)
 	}
 }
 
@@ -313,21 +315,8 @@ func (c *Config) Validate() error {
 			return fmt.Errorf("touchpoint: tool_contracts.%s: %w", name, err)
 		}
 	}
-	for _, s := range c.Sources {
-		if s.Kind != SourceKindSystemdFailed && s.Kind != SourceKindJournalUnit {
-			continue
-		}
-		if s.IntervalMs <= 0 {
-			return fmt.Errorf("touchpoint: sources.%s interval_ms must be > 0", s.Source)
-		}
-		if s.Kind == SourceKindJournalUnit && len(s.Units) == 0 {
-			return fmt.Errorf("touchpoint: sources.%s units is required for %s", s.Source, s.Kind)
-		}
-		for _, u := range s.Units {
-			if !osops.ValidUnitName(u) {
-				return fmt.Errorf("touchpoint: sources.%s invalid unit %q", s.Source, u)
-			}
-		}
+	if err := validateSourceConfigs(c.Sources); err != nil {
+		return err
 	}
 	if c.CommandSeqWindow <= 0 {
 		return errors.New("touchpoint: command_seq_window must be > 0")

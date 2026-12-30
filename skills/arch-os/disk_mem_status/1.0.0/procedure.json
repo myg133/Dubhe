@@ -1,0 +1,10 @@
+{
+  "steps": [
+    {
+      "tool": "osops.disk_mem_status",
+      "params": {},
+      "reason": "只读查看根分区磁盘、内存与 swap 水位及 RSS 占用最高的进程",
+      "expected_impact": "只读，无副作用"
+    }
+  ]
+}

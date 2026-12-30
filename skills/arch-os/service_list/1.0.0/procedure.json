@@ -1,0 +1,10 @@
+{
+  "steps": [
+    {
+      "tool": "osops.service_list",
+      "params": {},
+      "reason": "只读列出 systemd 服务单元清单（默认上限 100 条，超出时 truncated=true）",
+      "expected_impact": "只读，无副作用"
+    }
+  ]
+}

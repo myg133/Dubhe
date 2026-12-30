@@ -1,0 +1,19 @@
+{
+  "skill_id": "journal_query",
+  "version": "1.0.0",
+  "name": "systemd journal 日志查询",
+  "purpose": "只读查询指定 systemd 单元在时间窗内的 journal 日志条目（有界条数、截断消息）",
+  "summary": "适用于服务故障诊断：按 systemd 单元名与时间窗（默认最近 15 分钟、窗口上限 24 小时、条数默认 50 上限 200）只读调用 osops.query_journal，返回 timestamp_ms/unit/identifier/priority/message（截断 512 字符）；无审批、无副作用。",
+  "inputs": "unit（systemd 单元名，必填）；since_ms/until_ms（可选，Unix 毫秒）；limit（可选，默认 50，上限 200）",
+  "outputs": "unit、since_ms、until_ms、limit、count、entries[]（timestamp_ms、unit、identifier、priority、message）",
+  "side_effects": "只读：osops.query_journal（READ_ONLY，S1，无审批、无副作用）",
+  "system": "arch-os",
+  "permissions": ["osops.read"],
+  "sensitivity": "S1",
+  "bound_mcp_server": "osops",
+  "bound_tools": ["osops.query_journal"],
+  "category": "os-operations",
+  "tags": ["os", "journal", "log", "read"],
+  "triggers": ["os.unit.failed", "os.service.abnormal_restart"],
+  "procedure_file": "procedure.json"
+}

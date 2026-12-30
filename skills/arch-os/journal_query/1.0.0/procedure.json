@@ -1,0 +1,10 @@
+{
+  "steps": [
+    {
+      "tool": "osops.query_journal",
+      "params": {"unit": "{{event.entity_id}}", "limit": 20},
+      "reason": "只读读取目标单元最近的 journal 条目，确认停止、失败或异常重启的原因",
+      "expected_impact": "只读，无副作用"
+    }
+  ]
+}

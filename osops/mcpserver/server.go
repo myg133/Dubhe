@@ -19,10 +19,11 @@ const ProtocolVersion = "2026-07-28"
 const ServerName = "agentos-mcp-osops"
 
 type Server struct {
-	runner osops.Runner
-	now    func() time.Time
-	idemMu sync.Mutex
-	idem   map[string]idemEntry
+	runner   osops.Runner
+	now      func() time.Time
+	idemMu   sync.Mutex
+	idem     map[string]idemEntry
+	readOnly bool
 }
 
 type idemEntry struct {
@@ -40,6 +41,12 @@ func New(runner osops.Runner) *Server {
 		now:    time.Now,
 		idem:   map[string]idemEntry{},
 	}
+}
+
+func NewReadOnly(runner osops.Runner) *Server {
+	s := New(runner)
+	s.readOnly = true
+	return s
 }
 
 type rpcRequest struct {
@@ -78,7 +85,7 @@ func objSchema(props map[string]any, required []string) map[string]any {
 
 func (s *Server) Tools() []Tool {
 	readOnlyAnnotations := map[string]any{"readOnlyHint": true, "destructiveHint": false, "idempotentHint": true}
-	return []Tool{
+	tools := []Tool{
 		{
 			Name:        "osops.query_journal",
 			Description: "只读查询 systemd journal 条目；按单元、时间窗（毫秒）与条数过滤，时间窗上限 24 小时、条数上限 200。只读（READ_ONLY，S1）。",
@@ -111,6 +118,33 @@ func (s *Server) Tools() []Tool {
 			Annotations: readOnlyAnnotations,
 		},
 		{
+			Name:        "osops.service_list",
+			Description: "只读列出 systemd 服务单元（systemctl list-units --type=service --all）；返回总数与有界单元列表（默认 100 条，上限 200）。只读（READ_ONLY，S1）。",
+			InputSchema: objSchema(map[string]any{
+				"limit": map[string]any{"type": "integer", "description": "返回条数，默认 100，上限 200"},
+			}, nil),
+			Annotations: readOnlyAnnotations,
+		},
+		{
+			Name:        "osops.disk_mem_status",
+			Description: "只读查询主机根分区磁盘（df -h /）、内存与 swap（free -k，含 used_pct/available_pct 水位）以及 RSS 占用最高的进程（默认 5 条，上限 10）。只读（READ_ONLY，S1）。",
+			InputSchema: objSchema(map[string]any{
+				"top": map[string]any{"type": "integer", "description": "返回的 RSS Top 进程数，默认 5，上限 10"},
+			}, nil),
+			Annotations: readOnlyAnnotations,
+		},
+		{
+			Name:        "osops.pacman_query",
+			Description: "只读查询 pacman 本地包数据库：installed（已安装清单，pacman -Q）、info（单包详情，pacman -Qi）、search（在已安装包中搜索，pacman -Qs）、upgradable（可升级，pacman -Qu）；仅本地只读查询，不联网、不改数据库。只读（READ_ONLY，S1）。",
+			InputSchema: objSchema(map[string]any{
+				"action":  map[string]any{"type": "string", "enum": []string{"installed", "info", "search", "upgradable"}, "description": "查询类型"},
+				"package": map[string]any{"type": "string", "description": "info 必填：包名"},
+				"query":   map[string]any{"type": "string", "description": "search 必填：已安装包搜索词"},
+				"limit":   map[string]any{"type": "integer", "description": "installed/search 返回条数，默认 50，上限 200"},
+			}, []string{"action"}),
+			Annotations: readOnlyAnnotations,
+		},
+		{
 			Name:        "osops.restart_unit",
 			Description: "受控重启 systemd 服务；仅接受硬编码白名单 cron.service 与 rsyslog.service，其他单元名一律拒绝（硬白名单不可配置）。可逆写（REVERSIBLE_WRITE，S1），幂等键重复调用返回重放结果，重复重启收敛到 active；必须经审批并提供幂等键。",
 			InputSchema: objSchema(map[string]any{
@@ -120,6 +154,16 @@ func (s *Server) Tools() []Tool {
 			Annotations: map[string]any{"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true},
 		},
 	}
+	if s.readOnly {
+		filtered := make([]Tool, 0, len(tools))
+		for _, tool := range tools {
+			if tool.Name != "osops.restart_unit" {
+				filtered = append(filtered, tool)
+			}
+		}
+		return filtered
+	}
+	return tools
 }
 
 func (s *Server) Handler() http.Handler {
@@ -241,7 +285,16 @@ func (s *Server) callTool(ctx context.Context, rawParams json.RawMessage) (*tool
 		data, err = s.failedUnits(ctx)
 	case "osops.host_status":
 		data, err = s.hostStatus(ctx)
+	case "osops.service_list":
+		data, err = s.serviceList(ctx, p.Arguments)
+	case "osops.disk_mem_status":
+		data, err = s.diskMemStatus(ctx, p.Arguments)
+	case "osops.pacman_query":
+		data, err = s.pacmanQuery(ctx, p.Arguments)
 	case "osops.restart_unit":
+		if s.readOnly {
+			return nil, &rpcError{Code: -32602, Message: "unknown tool: " + p.Name}
+		}
 		data, err = s.restartUnit(ctx, p.Arguments)
 	default:
 		return nil, &rpcError{Code: -32602, Message: "unknown tool: " + p.Name}
@@ -410,6 +463,144 @@ func (s *Server) hostStatus(ctx context.Context) (map[string]any, error) {
 		"disk":   osops.ParseDFRoot(dfRes.Stdout),
 		"memory": osops.ParseFreeOutput(freeRes.Stdout),
 	}, nil
+}
+
+func capLimit(args map[string]any, key string, def, max int) int {
+	limit := def
+	if n, ok := argInt64(args, key); ok && n > 0 {
+		limit = int(n)
+	}
+	if limit > max {
+		limit = max
+	}
+	return limit
+}
+
+func parseKiB(s string) int64 {
+	n, err := strconv.ParseInt(strings.TrimSpace(s), 10, 64)
+	if err != nil {
+		return 0
+	}
+	return n
+}
+
+func boundedPackages(packages []osops.PacmanPackage, limit int) ([]osops.PacmanPackage, int) {
+	total := len(packages)
+	if total > limit {
+		packages = packages[:limit]
+	}
+	return packages, total
+}
+
+func (s *Server) serviceList(ctx context.Context, args map[string]any) (map[string]any, error) {
+	limit := capLimit(args, "limit", osops.DefaultServiceListLimit, osops.MaxServiceListUnits)
+	res := s.runner(ctx, osops.PathSystemctl, "list-units", "--type=service", "--all", "--no-legend", "--plain", "--no-pager")
+	if res.Failed() && strings.TrimSpace(res.Stdout) == "" {
+		return nil, fmt.Errorf("systemctl list-units failed: %s", res.ErrorText())
+	}
+	units := osops.ParseServiceUnits(res.Stdout)
+	total := len(units)
+	if total > limit {
+		units = units[:limit]
+	}
+	return map[string]any{"total": total, "count": len(units), "truncated": total > len(units), "limit": limit, "units": units}, nil
+}
+
+func (s *Server) diskMemStatus(ctx context.Context, args map[string]any) (map[string]any, error) {
+	top := capLimit(args, "top", osops.DefaultTopProcesses, osops.MaxTopProcessLimit)
+	dfRes := s.runner(ctx, osops.PathDF, "-h", "/")
+	if dfRes.Failed() {
+		return nil, fmt.Errorf("df failed: %s", dfRes.ErrorText())
+	}
+	freeRes := s.runner(ctx, osops.PathFree, "-k")
+	if freeRes.Failed() {
+		return nil, fmt.Errorf("free failed: %s", freeRes.ErrorText())
+	}
+	psRes := s.runner(ctx, osops.PathPS, "-eo", "pid,user,rss,pmem,comm", "--sort=-rss", "--no-headers")
+	if psRes.Failed() {
+		return nil, fmt.Errorf("ps failed: %s", psRes.ErrorText())
+	}
+	raw := osops.ParseFreeOutput(freeRes.Stdout)
+	totalKiB := parseKiB(raw["total_kib"])
+	availKiB := parseKiB(raw["available_kib"])
+	swapTotalKiB := parseKiB(raw["swap_total_kib"])
+	swapUsedKiB := parseKiB(raw["swap_used_kib"])
+	memory := map[string]any{
+		"total_kib": totalKiB, "available_kib": availKiB, "used_kib": parseKiB(raw["used_kib"]),
+		"free_kib": parseKiB(raw["free_kib"]), "buff_cache_kib": parseKiB(raw["buff_cache_kib"]), "shared_kib": parseKiB(raw["shared_kib"]),
+		"used_pct": osops.UsedPct(totalKiB, availKiB), "available_pct": osops.PercentOf(availKiB, totalKiB),
+		"swap_total_kib": swapTotalKiB, "swap_used_kib": swapUsedKiB, "swap_free_kib": parseKiB(raw["swap_free_kib"]),
+		"swap_used_pct": osops.PercentOf(swapUsedKiB, swapTotalKiB),
+	}
+	return map[string]any{
+		"disk":          osops.ParseDFRoot(dfRes.Stdout),
+		"memory":        memory,
+		"top_processes": osops.ParseTopProcesses(psRes.Stdout, top),
+		"top_limit":     top,
+	}, nil
+}
+
+func (s *Server) pacmanQuery(ctx context.Context, args map[string]any) (map[string]any, error) {
+	action := argString(args, "action")
+	limit := capLimit(args, "limit", osops.DefaultPacmanLimit, osops.MaxPacmanLimit)
+	switch action {
+	case "installed":
+		return s.pacmanInstalled(ctx, limit)
+	case "info":
+		return s.pacmanInfo(ctx, argString(args, "package"))
+	case "search":
+		return s.pacmanSearch(ctx, argString(args, "query"), limit)
+	case "upgradable":
+		return s.pacmanUpgradable(ctx, limit)
+	default:
+		return nil, fmt.Errorf("action must be one of installed, info, search, upgradable")
+	}
+}
+
+func (s *Server) pacmanInstalled(ctx context.Context, limit int) (map[string]any, error) {
+	res := s.runner(ctx, osops.PathPacman, "-Q")
+	if res.Failed() {
+		return nil, fmt.Errorf("pacman -Q failed: %s", res.ErrorText())
+	}
+	packages, total := boundedPackages(osops.ParsePacmanInstalled(res.Stdout), limit)
+	return map[string]any{"action": "installed", "total": total, "count": len(packages), "truncated": total > len(packages), "limit": limit, "packages": packages}, nil
+}
+
+func (s *Server) pacmanInfo(ctx context.Context, pkg string) (map[string]any, error) {
+	if !osops.ValidPackageName(pkg) {
+		return nil, fmt.Errorf("package is required and must be a valid package name")
+	}
+	res := s.runner(ctx, osops.PathPacman, "-Qi", pkg)
+	if res.Failed() && res.ExitCode != 1 {
+		return nil, fmt.Errorf("pacman -Qi failed: %s", res.ErrorText())
+	}
+	info := osops.ParsePacmanInfo(res.Stdout)
+	return map[string]any{"action": "info", "package": pkg, "found": len(info) > 0, "info": info}, nil
+}
+
+func (s *Server) pacmanSearch(ctx context.Context, query string, limit int) (map[string]any, error) {
+	if !osops.ValidPackageQuery(query) {
+		return nil, fmt.Errorf("query is required and must be a valid package search term")
+	}
+	res := s.runner(ctx, osops.PathPacman, "-Qs", query)
+	if res.Failed() && res.ExitCode != 1 {
+		return nil, fmt.Errorf("pacman -Qs failed: %s", res.ErrorText())
+	}
+	packages, total := boundedPackages(osops.ParsePacmanSearch(res.Stdout), limit)
+	return map[string]any{"action": "search", "query": query, "total": total, "count": len(packages), "truncated": total > len(packages), "limit": limit, "packages": packages}, nil
+}
+
+func (s *Server) pacmanUpgradable(ctx context.Context, limit int) (map[string]any, error) {
+	res := s.runner(ctx, osops.PathPacman, "-Qu")
+	if res.Failed() && res.ExitCode != 1 {
+		return nil, fmt.Errorf("pacman -Qu failed: %s", res.ErrorText())
+	}
+	upgrades := osops.ParsePacmanUpgrades(res.Stdout)
+	total := len(upgrades)
+	if total > limit {
+		upgrades = upgrades[:limit]
+	}
+	return map[string]any{"action": "upgradable", "total": total, "count": len(upgrades), "truncated": total > len(upgrades), "limit": limit, "upgrades": upgrades}, nil
 }
 
 func cloneResult(in map[string]any) map[string]any {
