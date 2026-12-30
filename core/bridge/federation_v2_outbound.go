@@ -250,6 +250,9 @@ func (b *Bridge) buildV2DelegationRequest(cmd *pb.Command, args map[string]any, 
 	if reason != "" {
 		return nil, reason
 	}
+	if reason := b.peerCardBlockReason(outRec.PeerID); reason != "" {
+		return nil, reason
+	}
 	hop, hopReason := b.buildV2Hop(parentCtx, args, grant, outRec.PeerID)
 	if hopReason != "" {
 		return nil, hopReason

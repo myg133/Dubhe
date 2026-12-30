@@ -318,6 +318,17 @@ func buildFederationActChain(requester string, hop *federation.HopChain, directP
 	return chain
 }
 
+func (b *Bridge) manifestRefMismatch(capRef *federation.CapabilityRef, localGrant *hub.CapabilityGrant) bool {
+	if localGrant != nil && localGrant.ManifestDigest != "" && capRef.ManifestDigest != localGrant.ManifestDigest {
+		return true
+	}
+	if capRef.ManifestDigest == "" {
+		return false
+	}
+	live, ok := b.liveManifestDigest(capRef.SkillID, capRef.Version)
+	return !ok || live != capRef.ManifestDigest
+}
+
 func mapV2DecisionReason(reason string) string {
 	r := strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(reason), "local_"), "peer_")
 	if r == "" {
@@ -374,7 +385,7 @@ func (b *Bridge) handleDelegationCreateV2(w http.ResponseWriter, r *http.Request
 		b.rejectDelegationV2(w, pr, req, &v2Reject{Status: http.StatusForbidden, Code: ErrCapabilityDenied, Reason: "capability_not_exposed"})
 		return
 	}
-	if localGrant.ManifestDigest != "" && capRef.ManifestDigest != localGrant.ManifestDigest {
+	if b.manifestRefMismatch(capRef, localGrant) {
 		b.rejectDelegationV2(w, pr, req, &v2Reject{Status: http.StatusConflict, Code: ErrCapabilityMismatch, Reason: "manifest_mismatch"})
 		return
 	}

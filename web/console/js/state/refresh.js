@@ -1,4 +1,5 @@
 import { api } from "../api/client.js";
+import { readOnly } from "./session.js";
 import { state } from "./store.js";
 
 let running = false;
@@ -20,9 +21,18 @@ const REFRESH_PATHS = {
   topology: "/hub/v1/topology",
 };
 
+function refreshPaths() {
+  const paths = Object.assign({}, REFRESH_PATHS);
+  if (state.bridgeUi && state.bridgeUi.tab === "grants" && state.route && state.route.view === "manage" && state.route.param === "bridge" && !readOnly()) {
+    paths.bridgeGrants = "/hub/v1/bridge-admin/capability-grants";
+  }
+  return paths;
+}
+
 async function fetchSnapshot() {
-  const keys = Object.keys(REFRESH_PATHS);
-  const results = await Promise.allSettled(keys.map((k) => api(REFRESH_PATHS[k])));
+  const paths = refreshPaths();
+  const keys = Object.keys(paths);
+  const results = await Promise.allSettled(keys.map((k) => api(paths[k])));
   return { keys, results };
 }
 
@@ -37,6 +47,10 @@ function commitSnapshot(keys, results) {
       if (res.reason && res.reason.status === 401) return;
       if ((key === "bridgeOverview" || key === "topology") && res.reason && (res.reason.status === 404 || res.reason.code === "ERR_CN_NOT_FOUND")) {
         if (key === "topology") next.topology = { sessions: [], total: 0, available: false };
+        continue;
+      }
+      if (key === "bridgeGrants") {
+        next.bridgeGrants = { items: [], loaded: false, error: (res.reason && (res.reason.data && res.reason.data.message || res.reason.message)) || "无权限或加载失败" };
         continue;
       }
       failed.push(key + "(" + ((res.reason && (res.reason.code || res.reason.status)) || "ERR") + ")");
@@ -72,7 +86,10 @@ function commitSnapshot(keys, results) {
         quarantined_peers: data.quarantined_peers || [],
         can_ops: Boolean(data.can_ops),
         can_approve: Boolean(data.can_approve),
+        federation: data.federation || { enabled: false, default_mode: "legacy" },
       };
+    } else if (key === "bridgeGrants") {
+      next.bridgeGrants = { items: Array.isArray(data.grants) ? data.grants : [], loaded: true, error: "" };
     } else if (key === "topology") {
       next.topology = { sessions: Array.isArray(data.sessions) ? data.sessions : [], total: Number(data.total || 0), available: true };
     }

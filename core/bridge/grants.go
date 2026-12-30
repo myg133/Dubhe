@@ -1277,6 +1277,7 @@ func (b *Bridge) purgePeerFederationState(actor, peerID string) {
 	}
 	_ = b.kvDelete(peerModeKey(peerID))
 	delete(b.peerDeclared, peerID)
+	b.purgePeerManifestCache(peerID)
 }
 
 func grantMatches(g hub.CapabilityGrant, direction, version, requesterDept, maxSensitivity string, nowMs int64) (bool, string) {

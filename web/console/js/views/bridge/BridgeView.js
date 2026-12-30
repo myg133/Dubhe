@@ -4,6 +4,8 @@ import { bridgeCatalogText, bridgeInviteStatusText, bridgeJoinStatusText, bridge
 import { e } from "../../lib/html.js";
 import { bridgeAdminData, bridgeIdentityView, bridgePeerStateText, bridgePeersAdmin, bridgeStateTone } from "../../state/selectors.js";
 import { canOps, readOnly } from "../../state/session.js";
+import { state } from "../../state/store.js";
+import { renderCapabilityGrants } from "./CapabilityGrantsView.js";
 
 export function renderBridgePage(m) {
   const ba = bridgeAdminData();
@@ -16,6 +18,15 @@ export function renderBridgePage(m) {
   const connected = Number(ba.connected_peers !== undefined ? ba.connected_peers : peers.filter((p) => p.connected).length);
   const quarantined = (ba.quarantined_peers || []).length;
   const opsOk = canOps();
+  const fedOn = Boolean(ba.federation && ba.federation.enabled);
+  const tab = fedOn && state.bridgeUi && state.bridgeUi.tab === "grants" ? "grants" : "peers";
+  const tabBar = fedOn && !readOnly() ? e("div", { class: "bridge-tabs", id: "bridge-tabs" },
+    actionButton("对端总览", "bridge-tab", { tab: "peers" }, { cls: tab === "peers" ? "primary" : "", sm: true }),
+    actionButton("能力授权", "bridge-tab", { tab: "grants" }, { cls: tab === "grants" ? "primary" : "", sm: true })
+  ) : null;
+  if (tab === "grants") {
+    return e("div", { class: "stack" }, tabBar, renderCapabilityGrants(ba));
+  }
   const hero = e("div", { class: "bridge-hero" },
     e("div", { class: "bridge-id-block" },
       e("div", { class: "bridge-eyebrow" }, "本端桥身份"),
@@ -101,7 +112,7 @@ export function renderBridgePage(m) {
   const inviteCard = invitations.length ? card("邀请码", chip("一次性", "outline", "sm"),
     simpleTable(["邀请码 ID", "状态", "剩余有效期", "生成人", "对应对端"], inviteRows, "暂无邀请码", { compact: true })
   ) : null;
-  const main = [hero, peersCard, reqCard, joinCard, inviteCard].filter(Boolean);
+  const main = [tabBar, hero, peersCard, reqCard, joinCard, inviteCard].filter(Boolean);
   return e("div", { class: "stack" }, ...main);
 }
 

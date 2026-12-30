@@ -61,27 +61,30 @@ type Bridge struct {
 	wg       sync.WaitGroup
 	stopOnce sync.Once
 
-	mu           sync.Mutex
-	peers        map[string]*peerRuntime
-	replay       map[string]int64
-	manifest     *pb.CapabilityManifest
-	tool         *pb.ToolContract
-	skills       map[string]*skillDef
-	skillsByID   map[string]map[string]*skillDef
-	inflight     map[string]string
-	idemMu       sync.Mutex
-	evtMu        sync.Mutex
-	evtCursor    int64
-	connID       string
-	started      bool
-	stopped      bool
-	quarantineMu sync.Mutex
-	adminMu      sync.Mutex
-	rateMu       sync.Mutex
-	rateHits     map[string][]int64
-	grantsLoaded bool
-	grants       map[string]hub.CapabilityGrant
-	peerDeclared map[string][]hub.CapabilityGrant
+	mu            sync.Mutex
+	peers         map[string]*peerRuntime
+	replay        map[string]int64
+	manifest      *pb.CapabilityManifest
+	tool          *pb.ToolContract
+	skills        map[string]*skillDef
+	skillsByID    map[string]map[string]*skillDef
+	inflight      map[string]string
+	idemMu        sync.Mutex
+	evtMu         sync.Mutex
+	evtCursor     int64
+	connID        string
+	started       bool
+	stopped       bool
+	quarantineMu  sync.Mutex
+	adminMu       sync.Mutex
+	rateMu        sync.Mutex
+	rateHits      map[string][]int64
+	grantsLoaded  bool
+	grants        map[string]hub.CapabilityGrant
+	peerDeclared  map[string][]hub.CapabilityGrant
+	capMu         sync.Mutex
+	manifestCache map[string]*manifestCacheEntry
+	peerCards     map[string]*PeerCardState
 }
 
 func New(opts Options) (*Bridge, error) {
@@ -106,7 +109,7 @@ func New(opts Options) (*Bridge, error) {
 		submitIntent: opts.SubmitIntent, cancelTask: opts.CancelTask, nowFn: nowFn,
 		httpClient: &http.Client{Timeout: time.Duration(bc.RequestTimeoutMs) * time.Millisecond},
 		peers:      map[string]*peerRuntime{}, replay: map[string]int64{}, inflight: map[string]string{},
-		rateHits: map[string][]int64{},
+		rateHits: map[string][]int64{}, manifestCache: map[string]*manifestCacheEntry{}, peerCards: map[string]*PeerCardState{},
 	}
 	timeout := time.Duration(bc.RequestTimeoutMs) * time.Millisecond
 	records := b.initialPeerRecords()

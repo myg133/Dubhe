@@ -141,13 +141,6 @@
       "cognitive": 21
     },
     {
-      "file": "core/bridge/handler.go",
-      "package": "bridge",
-      "function": "(*Bridge).Handler",
-      "cyclomatic": 20,
-      "cognitive": 13
-    },
-    {
       "file": "core/bridge/join.go",
       "package": "bridge",
       "function": "(*Bridge).DecideJoinRequest",

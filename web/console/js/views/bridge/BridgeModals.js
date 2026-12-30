@@ -5,9 +5,11 @@ import { countdown, fmtWhen } from "../../lib/format.js";
 import { e } from "../../lib/html.js";
 import { bridgeIdentityView } from "../../state/selectors.js";
 import { state } from "../../state/store.js";
+import { renderGrantModal } from "./GrantModals.js";
 
 export function renderBridgeModal() {
   const m = state.modal || {};
+  if (String(m.type || "").startsWith("bridge-grant")) return renderGrantModal(m);
   const closeBtn = actionButton("×", "close-modal", null, { cls: "modal-close plain", title: "关闭" });
   if (m.type === "bridge-invite") {
     const u = state.bridgeUi;

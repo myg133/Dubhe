@@ -33,7 +33,7 @@ func bridgeHTTPStatus(code string) int {
 	switch code {
 	case ErrAuth, ErrPeerUnknown:
 		return http.StatusUnauthorized
-	case ErrQuarantined, ErrDelegationDenied, ErrCapabilityDenied, ErrCapabilityRequired, ErrHopLimit, ErrEnvelopeSignature:
+	case ErrQuarantined, ErrDelegationDenied, ErrCapabilityDenied, ErrCapabilityRequired, ErrHopLimit, ErrEnvelopeSignature, ErrCardInvalid:
 		return http.StatusForbidden
 	case ErrBadRequest:
 		return http.StatusBadRequest
@@ -117,29 +117,71 @@ func (b *Bridge) Handler() http.Handler {
 			return
 		}
 		sub := strings.TrimPrefix(path, "/hub/v1/bridge/")
-		switch {
-		case sub == "join/request" && r.Method == http.MethodPost:
-			b.handleJoinRequest(w, r)
-		case sub == "join/status" && r.Method == http.MethodPost:
-			b.handleJoinStatus(w, r)
-		case sub == "hello" && r.Method == http.MethodPost:
-			b.handleHello(w, r)
-		case sub == "heartbeat" && r.Method == http.MethodPost:
-			b.handleHeartbeat(w, r)
-		case sub == "catalog" && r.Method == http.MethodGet:
-			b.handleCatalog(w, r)
-		case sub == "delegations" && r.Method == http.MethodPost:
-			b.handleDelegationCreate(w, r)
-		case strings.HasPrefix(sub, "delegations/") && r.Method == http.MethodGet:
-			b.handleDelegationStatus(w, r, strings.TrimPrefix(sub, "delegations/"))
-		case sub == "events" && r.Method == http.MethodPost:
-			b.handleEvents(w, r)
-		case sub == "situation/summary" && r.Method == http.MethodGet:
-			b.handleSituationSummary(w, r)
-		default:
+		if !b.routeBridge(w, r, sub) {
 			writeBridgeError(w, http.StatusNotFound, ErrPeerUnknown, "route not found")
 		}
 	})
+}
+
+func (b *Bridge) routeBridge(w http.ResponseWriter, r *http.Request, sub string) bool {
+	if r.Method == http.MethodPost {
+		return b.routeBridgePost(w, r, sub)
+	}
+	if r.Method == http.MethodGet {
+		return b.routeBridgeGet(w, r, sub)
+	}
+	return false
+}
+
+func (b *Bridge) routeBridgePost(w http.ResponseWriter, r *http.Request, sub string) bool {
+	switch sub {
+	case "join/request":
+		b.handleJoinRequest(w, r)
+	case "join/status":
+		b.handleJoinStatus(w, r)
+	case "hello":
+		b.handleHello(w, r)
+	case "heartbeat":
+		b.handleHeartbeat(w, r)
+	case "delegations":
+		b.handleDelegationCreate(w, r)
+	case "events":
+		b.handleEvents(w, r)
+	default:
+		return false
+	}
+	return true
+}
+
+func (b *Bridge) routeBridgeGet(w http.ResponseWriter, r *http.Request, sub string) bool {
+	if strings.HasPrefix(sub, "delegations/") {
+		b.handleDelegationStatus(w, r, strings.TrimPrefix(sub, "delegations/"))
+		return true
+	}
+	switch sub {
+	case "catalog":
+		b.handleCatalog(w, r)
+	case "situation/summary":
+		b.handleSituationSummary(w, r)
+	default:
+		return b.routeBridgeCapability(w, r, sub)
+	}
+	return true
+}
+
+func (b *Bridge) routeBridgeCapability(w http.ResponseWriter, r *http.Request, sub string) bool {
+	if !b.bc.Federation.Enabled {
+		return false
+	}
+	if strings.HasPrefix(sub, "capabilities/") && strings.HasSuffix(sub, "/manifest") {
+		b.handleCapabilityManifest(w, r, sub)
+		return true
+	}
+	if sub == "capability-card" {
+		b.handleCapabilityCard(w, r)
+		return true
+	}
+	return false
 }
 
 func decodeBridgeBody(w http.ResponseWriter, r *http.Request, v any) bool {
@@ -194,12 +236,17 @@ func (b *Bridge) handleHello(w http.ResponseWriter, r *http.Request) {
 	pr.catalog = &cp
 	pr.catalogVersion = cp.CatalogVersion
 	pr.lastHeartbeatMs = b.nowMs()
+	pr.peerCapabilities = append([]string(nil), req.Capabilities...)
+	pr.peerCardVersion = req.CardVersion
+	pr.peerCardDigest = req.CardDigest
 	pr.mu.Unlock()
 	b.persistCatalog(pr.config().PeerID, &cp)
 	b.setPeerState(pr, PeerStateConnected, "")
+	cardVer, cardDig := b.cardRefForPeer(pr.config().PeerID)
 	writeBridgeJSON(w, http.StatusOK, HelloResponse{
 		Accepted: true, ProtocolVersion: ProtocolVersion, BridgeID: b.bc.BridgeID, CoreID: b.cfg.CoreID,
 		ServerTimeMs: b.nowMs(), Catalog: b.Catalog(),
+		Capabilities: b.bridgeCapabilities(), CardVersion: cardVer, CardDigest: cardDig,
 	})
 }
 
@@ -216,9 +263,11 @@ func (b *Bridge) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 	pr.lastHeartbeatMs = b.nowMs()
 	pr.mu.Unlock()
 	b.setPeerState(pr, PeerStateConnected, "")
-	writeBridgeJSON(w, http.StatusOK, HeartbeatResponse{
+	resp := HeartbeatResponse{
 		OK: true, ServerTimeMs: b.nowMs(), CatalogVersion: b.Catalog().CatalogVersion, Quarantined: false,
-	})
+	}
+	resp.CardVersion, resp.CardDigest = b.cardRefForPeer(pr.config().PeerID)
+	writeBridgeJSON(w, http.StatusOK, resp)
 }
 
 func (b *Bridge) handleCatalog(w http.ResponseWriter, r *http.Request) {

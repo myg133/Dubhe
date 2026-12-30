@@ -66,20 +66,26 @@ const (
 )
 
 type HelloRequest struct {
-	ProtocolVersion string  `json:"protocol_version"`
-	CoreID          string  `json:"core_id"`
-	BridgeID        string  `json:"bridge_id"`
-	Catalog         Catalog `json:"catalog"`
+	ProtocolVersion string   `json:"protocol_version"`
+	CoreID          string   `json:"core_id"`
+	BridgeID        string   `json:"bridge_id"`
+	Catalog         Catalog  `json:"catalog"`
+	Capabilities    []string `json:"capabilities,omitempty"`
+	CardVersion     int64    `json:"card_version,omitempty"`
+	CardDigest      string   `json:"card_digest,omitempty"`
 }
 
 type HelloResponse struct {
-	Accepted        bool    `json:"accepted"`
-	ProtocolVersion string  `json:"protocol_version"`
-	BridgeID        string  `json:"bridge_id"`
-	CoreID          string  `json:"core_id"`
-	ServerTimeMs    int64   `json:"server_time_ms"`
-	Catalog         Catalog `json:"catalog"`
-	RejectReason    string  `json:"reject_reason,omitempty"`
+	Accepted        bool     `json:"accepted"`
+	ProtocolVersion string   `json:"protocol_version"`
+	BridgeID        string   `json:"bridge_id"`
+	CoreID          string   `json:"core_id"`
+	ServerTimeMs    int64    `json:"server_time_ms"`
+	Catalog         Catalog  `json:"catalog"`
+	Capabilities    []string `json:"capabilities,omitempty"`
+	CardVersion     int64    `json:"card_version,omitempty"`
+	CardDigest      string   `json:"card_digest,omitempty"`
+	RejectReason    string   `json:"reject_reason,omitempty"`
 }
 
 type HeartbeatResponse struct {
@@ -87,6 +93,8 @@ type HeartbeatResponse struct {
 	ServerTimeMs   int64  `json:"server_time_ms"`
 	CatalogVersion string `json:"catalog_version"`
 	Quarantined    bool   `json:"quarantined"`
+	CardVersion    int64  `json:"card_version,omitempty"`
+	CardDigest     string `json:"card_digest,omitempty"`
 }
 
 type DelegationRequest struct {

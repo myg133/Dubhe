@@ -40,6 +40,9 @@ type peerRuntime struct {
 	lastError           string
 	catalog             *Catalog
 	catalogVersion      string
+	peerCapabilities    []string
+	peerCardVersion     int64
+	peerCardDigest      string
 	peerSituation       *SituationSummary
 	situationPulledAtMs int64
 	stats               crossStats
@@ -192,6 +195,8 @@ func (b *Bridge) peerStatusItem(pr *peerRuntime) map[string]any {
 		"note":            cfg.Note, "origin": snap.origin,
 		"added_at_ms": snap.addedAtMs, "updated_at_ms": snap.updatedAtMs,
 		"federation_enabled": b.bc.Federation.Enabled, "federation_mode": b.peerMode(cfg.PeerID),
+		"peer_capabilities": append([]string(nil), pr.peerCapabilities...),
+		"peer_card_version": pr.peerCardVersion, "peer_card_digest": pr.peerCardDigest,
 		"public_key_fingerprint": KeyFingerprint(snap.pub),
 		"events_sent":            st.EventsSent, "events_acked": st.EventsAcked, "events_duplicates": st.EventsDuplicates,
 		"events_blocked_sensitivity": st.EventsBlockedSens, "events_blocked_dept": st.EventsBlockedDept,
@@ -212,6 +217,7 @@ func (b *Bridge) peerStatusItem(pr *peerRuntime) map[string]any {
 		item["last_rejected_inbound_ms"] = st.LastRejectedInbound
 	}
 	pr.mu.Unlock()
+	item["capability_card"] = b.peerCardStateView(cfg.PeerID)
 	return item
 }
 

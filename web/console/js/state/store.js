@@ -70,9 +70,11 @@ const rawState = {
   tpTakeoverReason: {},
   tpError: {},
   estopForm: { scope: "global", target: "", reason: "", ack: false, phrase: "", error: "" },
-  bridgeAdmin: { enabled: false, identity: null, peers: [], invitations: [], requests: [], joins: [], can_ops: false, can_approve: false },
+  bridgeAdmin: { enabled: false, identity: null, peers: [], invitations: [], requests: [], joins: [], can_ops: false, can_approve: false, federation: { enabled: false, default_mode: "legacy" } },
+  bridgeGrants: { items: [], loaded: false, error: "" },
   bridgeUi: {
     error: "", busy: false, inviteAck: false, inviteResult: null,
+    tab: "peers", peerId: "",
     join: { endpoint: "", code: "", depts: "it-ops", sens: "S1", note: "", confirm: false },
     manual: { peerId: "", coreId: "", endpoint: "", pubkey: "", depts: "it-ops", sens: "S1", note: "", enabled: true, confirm: false, fp: "" },
     edit: { peerId: "", depts: "", sens: "S1", note: "", enabled: true, confirm: false },
@@ -80,6 +82,11 @@ const rawState = {
     del: { peerId: "", typed: "" },
     quarantine: { peerId: "", mode: "quarantine", reason: "", confirm: false },
     joinReason: {}, joinError: {}, joinBusy: {},
+    create: { peerId: "", direction: "outbound_expose", domain: "", skill: "", version: "=1.0.0", sens: "S1", reqDepts: "it-ops", localDept: "it-ops", manifestDigest: "", days: "", confirm: false },
+    decide: { peerId: "", grantId: "", action: "approve", comment: "", confirm: false },
+    grantState: { peerId: "", grantId: "", action: "suspend", reason: "", confirm: false },
+    importConfirm: { peerId: "", confirm: false },
+    grantError: "", grantBusy: false,
   },
   topology: { sessions: [], total: 0, available: true },
   mapView: { zoom: 1, panX: 0, panY: 0 },
@@ -224,9 +231,11 @@ export function resetDataState() {
   state.tpTakeoverReason = {};
   state.tpError = {};
   state.estopForm = { scope: "global", target: "", reason: "", ack: false, phrase: "", error: "" };
-  state.bridgeAdmin = { enabled: false, identity: null, peers: [], invitations: [], requests: [], joins: [], can_ops: false, can_approve: false };
+  state.bridgeAdmin = { enabled: false, identity: null, peers: [], invitations: [], requests: [], joins: [], can_ops: false, can_approve: false, federation: { enabled: false, default_mode: "legacy" } };
+  state.bridgeGrants = { items: [], loaded: false, error: "" };
   state.bridgeUi = {
     error: "", busy: false, inviteAck: false, inviteResult: null,
+    tab: "peers", peerId: "",
     join: { endpoint: "", code: "", depts: "it-ops", sens: "S1", note: "", confirm: false },
     manual: { peerId: "", coreId: "", endpoint: "", pubkey: "", depts: "it-ops", sens: "S1", note: "", enabled: true, confirm: false, fp: "" },
     edit: { peerId: "", depts: "", sens: "S1", note: "", enabled: true, confirm: false },
@@ -234,6 +243,11 @@ export function resetDataState() {
     del: { peerId: "", typed: "" },
     quarantine: { peerId: "", mode: "quarantine", reason: "", confirm: false },
     joinReason: {}, joinError: {}, joinBusy: {},
+    create: { peerId: "", direction: "outbound_expose", domain: "", skill: "", version: "=1.0.0", sens: "S1", reqDepts: "it-ops", localDept: "it-ops", manifestDigest: "", days: "", confirm: false },
+    decide: { peerId: "", grantId: "", action: "approve", comment: "", confirm: false },
+    grantState: { peerId: "", grantId: "", action: "suspend", reason: "", confirm: false },
+    importConfirm: { peerId: "", confirm: false },
+    grantError: "", grantBusy: false,
   };
   state.modal = null;
   state.lastActionMessage = "";

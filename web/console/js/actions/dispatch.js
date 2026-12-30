@@ -3,6 +3,7 @@ import { go, navigateRoute } from "../state/router.js";
 import { state } from "../state/store.js";
 import { showToast } from "../state/ui.js";
 import { bridgeDecideJoin, bridgeDeleteSubmit, bridgeEditSubmit, bridgeInviteCreate, bridgeJoinSubmit, bridgeManualSubmit, bridgeQuarantineSubmit, bridgeToggleSubmit, openBridgeModal } from "./bridge.js";
+import { bridgeGrantCreateSubmit, bridgeGrantDecisionSubmit, bridgeGrantImportSubmit, bridgeGrantSelectPeer, bridgeGrantStateSubmit, bridgeTabSelect, openGrantCreate, openGrantDecision, openGrantImport, openGrantState } from "./grants.js";
 import { engageEstop, estopTargetFor, openEstopModal, releaseEstop, scopeAllowed } from "./estop.js";
 import { cancelTask, decideApproval, engageTakeover, releaseTakeover, requestBreakGlass, resolveUnknownCombined, runReadonlyCheck } from "./tasks.js";
 import { openGateModal } from "./ui.js";
@@ -41,6 +42,46 @@ export function dispatchAction(act, ds, ev) {
   }
   if (act === "bridge-invite-open") {
     openBridgeModal("bridge-invite");
+    return;
+  }
+  if (act === "bridge-tab") {
+    bridgeTabSelect(d.tab || "peers");
+    return;
+  }
+  if (act === "bridge-grant-peer") {
+    bridgeGrantSelectPeer(d.peerId || "");
+    return;
+  }
+  if (act === "bridge-grant-create-open") {
+    openGrantCreate(d.peerId || "", d.direction || "outbound_expose");
+    return;
+  }
+  if (act === "bridge-grant-create-submit") {
+    bridgeGrantCreateSubmit();
+    return;
+  }
+  if (act === "bridge-grant-decision-open") {
+    openGrantDecision(d.peerId || "", d.grantId || "", d.decision || "approve");
+    return;
+  }
+  if (act === "bridge-grant-decision-submit") {
+    bridgeGrantDecisionSubmit();
+    return;
+  }
+  if (act === "bridge-grant-state-open") {
+    openGrantState(d.peerId || "", d.grantId || "", d.op || "suspend");
+    return;
+  }
+  if (act === "bridge-grant-state-submit") {
+    bridgeGrantStateSubmit();
+    return;
+  }
+  if (act === "bridge-grant-import-open") {
+    openGrantImport(d.peerId || "");
+    return;
+  }
+  if (act === "bridge-grant-import-submit") {
+    bridgeGrantImportSubmit();
     return;
   }
   if (act === "bridge-join-open") {

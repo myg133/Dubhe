@@ -1757,3 +1757,10 @@ select.map-replay-input { width: auto; min-width: 96px; font-family: var(--sans)
   .map-replay-field { flex-wrap: wrap; }
   .map-replay-progress { height: 22px; }
 }
+.bridge-tabs { display: flex; align-items: center; gap: var(--space-8); flex-wrap: wrap; }
+.bridge-grant-status { padding: var(--space-12) var(--space-16); display: flex; flex-direction: column; gap: var(--space-2); }
+.bridge-grant-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-16); align-items: start; }
+.bridge-grant-grid .card { min-width: 0; overflow-x: auto; }
+@media (max-width: 1100px) {
+  .bridge-grant-grid { grid-template-columns: minmax(0, 1fr); }
+}

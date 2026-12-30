@@ -12,6 +12,8 @@ func (b *Bridge) attemptHello(parent context.Context, pr *peerRuntime) error {
 	ctx, cancel := context.WithTimeout(parent, time.Duration(b.bc.RequestTimeoutMs)*time.Millisecond)
 	defer cancel()
 	req := HelloRequest{ProtocolVersion: ProtocolVersion, CoreID: b.cfg.CoreID, BridgeID: b.bc.BridgeID, Catalog: b.Catalog()}
+	req.Capabilities = b.bridgeCapabilities()
+	req.CardVersion, req.CardDigest = b.cardRefForPeer(pr.config().PeerID)
 	var resp HelloResponse
 	if err := b.doPeerJSON(ctx, pr, http.MethodPost, "/hub/v1/bridge/hello", req, &resp); err != nil {
 		return err
@@ -25,9 +27,23 @@ func (b *Bridge) attemptHello(parent context.Context, pr *peerRuntime) error {
 	pr.catalogVersion = cp.CatalogVersion
 	pr.lastHeartbeatMs = b.nowMs()
 	pr.lastAttemptAtMs = pr.lastHeartbeatMs
+	pr.peerCapabilities = append([]string(nil), resp.Capabilities...)
+	pr.peerCardVersion = resp.CardVersion
+	pr.peerCardDigest = resp.CardDigest
 	pr.mu.Unlock()
 	b.persistCatalog(pr.config().PeerID, &cp)
+	b.pullPeerCardIfSupported(pr, resp.Capabilities, resp.CardVersion)
 	return nil
+}
+
+func (b *Bridge) pullPeerCardIfSupported(pr *peerRuntime, caps []string, cardVersion int64) {
+	if !b.bc.Federation.Enabled {
+		return
+	}
+	if !containsString(caps, CapCardV1) && cardVersion <= 0 {
+		return
+	}
+	_, _ = b.FetchCapabilityCard(pr.config().PeerID)
 }
 
 func (b *Bridge) attemptHeartbeat(parent context.Context, pr *peerRuntime) error {
@@ -43,9 +59,18 @@ func (b *Bridge) attemptHeartbeat(parent context.Context, pr *peerRuntime) error
 	pr.mu.Lock()
 	pr.lastHeartbeatMs = b.nowMs()
 	cv := pr.catalogVersion
+	prevDigest := pr.peerCardDigest
+	prevVersion := pr.peerCardVersion
+	if resp.CardDigest != "" {
+		pr.peerCardDigest = resp.CardDigest
+		pr.peerCardVersion = resp.CardVersion
+	}
 	pr.mu.Unlock()
 	if resp.CatalogVersion != "" && resp.CatalogVersion != cv {
 		return b.attemptHello(parent, pr)
+	}
+	if b.bc.Federation.Enabled && resp.CardDigest != "" && (resp.CardDigest != prevDigest || resp.CardVersion != prevVersion || b.peerCardNeedsFetch(pr.config().PeerID)) {
+		_, _ = b.FetchCapabilityCard(pr.config().PeerID)
 	}
 	return nil
 }
