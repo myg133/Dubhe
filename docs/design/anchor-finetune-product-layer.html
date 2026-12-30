@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>天枢 · Dubhe 星锚侧训练微调商业服务产品层定位与边界</title>
+<style>
+:root{--bg:#f3f5f8;--panel:#fff;--ink:#1f2937;--ink-strong:#0f172a;--muted:#64748b;--line:#e2e8f0;--line-strong:#cfd8e3;--soft:#f8fafc;--accent:#1d4ed8;--accent-soft:#eff6ff;--th:#f1f5f9;--code-bg:#0f172a;--code-ink:#e2e8f0;--inline-bg:#eef2f7}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:18px}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC","Source Han Sans SC",sans-serif;font-size:15.5px;line-height:1.78;-webkit-font-smoothing:antialiased}
+a{color:var(--accent);text-decoration:none}
+a:hover{text-decoration:underline}
+.layout{display:grid;grid-template-columns:310px minmax(0,1fr);align-items:start;min-height:100vh}
+.sidebar{position:sticky;top:0;height:100vh;overflow-y:auto;background:var(--panel);border-right:1px solid var(--line);padding:20px 12px 46px}
+.sidebar::-webkit-scrollbar{width:8px}
+.sidebar::-webkit-scrollbar-thumb{background:#dbe2ea;border-radius:8px}
+.side-brand{padding:0 10px 12px;border-bottom:1px solid #eef2f7;margin-bottom:10px}
+.brand-title{display:block;font-size:15px;font-weight:700;color:var(--ink-strong);line-height:1.45}
+.brand-title:hover{text-decoration:none;color:var(--accent)}
+.brand-sub{font-size:12px;color:var(--muted);margin-top:4px}
+.pagenav{display:flex;gap:6px;padding:0 8px 10px;flex-wrap:wrap}
+.pagenav a{font-size:12.5px;padding:4px 10px;border:1px solid #dbe2ea;border-radius:999px;color:#475569;background:#fff}
+.pagenav a.active{background:#0f172a;color:#fff;border-color:#0f172a}
+.pagenav a:hover{text-decoration:none;border-color:#94a3b8}
+.toc{font-size:12.8px}
+.toc ul{list-style:none;margin:0;padding:0}
+.toc li{margin:0}
+.toc a{display:block;padding:4px 9px;color:#475569;border-left:2px solid transparent;border-radius:5px;line-height:1.5;word-break:break-word}
+.toc a:hover{background:#f1f5f9;color:var(--ink-strong);text-decoration:none}
+.toc .toc-h2 > a{font-weight:650;color:var(--ink-strong);font-size:13.1px;margin-top:6px}
+.toc .toc-h3 > a{padding-left:16px;font-size:12.4px}
+.toc a.active{background:var(--accent-soft);color:var(--accent);border-left-color:#2563eb;font-weight:600}
+.content-col{padding:24px 34px 80px;min-width:0}
+.topbar{max-width:1040px;margin:0 auto 14px;display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:12.5px;color:#475569;line-height:1.6}
+.chip{background:#fff;border:1px solid #dbe2ea;border-radius:999px;padding:3px 10px;white-space:nowrap}
+.chip.primary{background:#0f172a;color:#fff;border-color:#0f172a}
+.quick{margin-left:auto;color:var(--muted)}
+.page{max-width:1040px;margin:0 auto;background:var(--panel);border:1px solid var(--line);border-radius:14px;box-shadow:0 10px 32px rgba(15,23,42,.06);padding:44px 58px 56px}
+article{min-width:0}
+h1,h2,h3,h4{color:var(--ink-strong);line-height:1.42;font-weight:700}
+h1{font-size:29px;margin:0 0 16px;letter-spacing:.2px;padding-bottom:16px;border-bottom:1px solid var(--line)}
+h2{position:relative;font-size:22px;margin:40px 0 14px;padding-top:18px;border-top:2px solid var(--line);scroll-margin-top:14px}
+h3{position:relative;font-size:18px;margin:26px 0 10px;scroll-margin-top:14px}
+h4{position:relative;font-size:15.6px;margin:20px 0 8px;color:#172554;scroll-margin-top:14px}
+h2:first-of-type{margin-top:24px}
+.anchor{position:absolute;left:-1.05em;top:0;color:#94a3b8;font-weight:400;opacity:0;transition:opacity .15s;text-decoration:none}
+h2:hover .anchor,h3:hover .anchor,h4:hover .anchor{opacity:1}
+.anchor:hover{text-decoration:none;color:var(--accent)}
+p{margin:9px 0}
+strong{color:var(--ink-strong);font-weight:680}
+article ul,article ol{margin:8px 0 12px;padding-left:1.55em}
+article li{margin:5px 0}
+article li>ul,article li>ol{margin:4px 0 6px}
+article ul{list-style:disc}
+article ul ul{list-style:circle}
+article hr{border:0;border-top:1px solid var(--line);margin:32px 0}
+article blockquote{margin:14px 0 18px;padding:12px 18px;background:var(--soft);border-left:4px solid #64748b;border-radius:0 8px 8px 0;color:#334155}
+article blockquote p{margin:3px 0;font-size:14px;line-height:1.7}
+article blockquote:first-of-type{background:#f1f5f9;border-left-color:#334155}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono","Courier New",monospace;font-size:.88em;background:var(--inline-bg);color:#0f172a;padding:1px 5px;border-radius:4px;border:1px solid #e2e8f0;word-break:break-word}
+pre{margin:14px 0 18px;padding:15px 18px;background:var(--code-bg);color:var(--code-ink);border-radius:9px;overflow-x:auto;line-height:1.58;font-size:13px}
+pre code{background:transparent;border:none;color:inherit;padding:0;font-size:13px;white-space:pre}
+.table-wrap{margin:12px 0 18px;overflow-x:auto;border:1px solid var(--line-strong);border-radius:9px;background:#fff}
+table{border-collapse:collapse;width:100%;margin:0;font-size:13.2px;line-height:1.62}
+thead th{background:var(--th);color:var(--ink-strong);font-weight:700;text-align:left;padding:9px 11px;border-bottom:2px solid var(--line-strong);border-right:1px solid var(--line);vertical-align:top}
+thead th:last-child{border-right:none}
+tbody td{padding:8px 11px;border-top:1px solid var(--line);border-right:1px solid var(--line);vertical-align:top;word-break:break-word}
+tbody td:last-child{border-right:none}
+tbody tr:nth-child(even){background:#fafcfe}
+tbody tr:hover{background:#f5f9ff}
+tbody td:first-child{color:var(--ink-strong)}
+.diagram{margin:16px 0 20px;padding:12px;border:1px solid var(--line);border-radius:12px;background:linear-gradient(180deg,#fbfdff,#f8fafc)}
+.svg-wrap{overflow-x:auto}
+.diagram svg{display:block;width:100%;min-width:760px;height:auto;font-family:inherit}
+.diagram figcaption{font-size:12.5px;color:var(--muted);text-align:center;margin-top:8px}
+.footer-note{max-width:1040px;margin:16px auto 0;text-align:center;color:#7b8a9c;font-size:12px;line-height:1.7}
+.back-top{position:fixed;right:22px;bottom:22px;border:1px solid #cbd5e1;background:#0f172a;color:#fff;font-size:12.5px;padding:8px 12px;border-radius:999px;cursor:pointer;opacity:0;pointer-events:none;transition:opacity .2s;box-shadow:0 6px 18px rgba(15,23,42,.22)}
+.back-top.show{opacity:.92;pointer-events:auto}
+.back-top:hover{opacity:1}
+@media (max-width:1080px){
+  .layout{display:block}
+  .sidebar{position:static;height:auto;max-height:380px;border-right:none;border-bottom:1px solid var(--line);padding:16px 14px 18px}
+  .content-col{padding:18px 12px 64px}
+  .page{padding:26px 18px 36px;border-radius:10px}
+  .topbar{padding:0 4px}
+  .quick{margin-left:0;width:100%}
+  h1{font-size:24px}
+  h2{font-size:20px}
+  h3{font-size:16.8px}
+  .anchor{display:none}
+  table{font-size:12.6px}
+  thead th,tbody td{padding:7px 8px}
+}
+@media print{
+  @page{margin:14mm 12mm}
+  body{background:#fff;font-size:10.5pt;line-height:1.62;color:#000}
+  .layout{display:block}
+  .sidebar,.topbar,.back-top,.footer-note{display:none!important}
+  .content-col{padding:0}
+  .page{max-width:none;border:none;border-radius:0;box-shadow:none;padding:0;margin:0}
+  h1{font-size:20pt;border-bottom:1pt solid #999;padding-bottom:8pt}
+  h2{font-size:15pt;margin:20pt 0 8pt;padding-top:10pt;border-top:1pt solid #bbb}
+  h3{font-size:12.5pt;margin:14pt 0 6pt}
+  h4{font-size:11pt;margin:10pt 0 4pt}
+  h2,h3,h4{break-after:avoid;page-break-after:avoid}
+  .anchor{display:none!important}
+  a{color:#000;text-decoration:none}
+  code{background:#f2f2f2;border:.5pt solid #ccc}
+  pre{background:#f5f5f5;color:#000;border:.5pt solid #ccc;white-space:pre-wrap;word-break:break-word}
+  pre code{color:#000}
+  .table-wrap{overflow:visible;border:.75pt solid #666;border-radius:0}
+  table{font-size:8.8pt;line-height:1.45}
+  thead{display:table-header-group}
+  thead th{background:#eee!important;border-bottom:1pt solid #666;padding:4pt 5pt;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+  tbody td{padding:3.5pt 5pt;border-top:.5pt solid #999}
+  .diagram{break-inside:avoid;border:.5pt solid #999}
+}
+</style>
+</head>
+<body>
+<div class="layout">
+<aside class="sidebar">
+  <div class="side-brand">
+    <a class="brand-title" href="anchor-finetune-product-layer.html">天枢 · Dubhe 星锚侧训练微调商业服务</a>
+    <div class="brand-sub">产品层定位与边界 · DEC-188</div>
+  </div>
+  <nav class="pagenav"><a href="anchor-finetune-product-layer.html" class="active">星锚微调产品层</a></nav>
+  <nav class="toc" aria-label="目录"><ul>
+<li class="toc-h2"><a href="#h-1">1. 产品定位</a></li>
+<li class="toc-h2"><a href="#h-2">2. 角色与商业边界</a></li>
+<li class="toc-h2"><a href="#h-3">3. 产品层红线</a></li>
+<li class="toc-h2"><a href="#h-4">4. 与现行设计文档的关系</a></li>
+  </ul></nav>
+</aside>
+<div class="content-col">
+  <div class="topbar">
+    <span class="chip primary">离线阅读版</span>
+    <span class="chip">自包含 · 无外网资源</span>
+    <span class="chip">配套：系统设计 / 开发规范 / 路线图 / MS-11 决策门 / MS-13 评估</span>
+    <span class="quick"><a href="#top">返回顶部 ↑</a></span>
+  </div>
+  <div class="page" id="top">
+  <article>
+<h1>天枢 · Dubhe 星锚侧训练微调商业服务产品层定位与边界</h1>
+<blockquote><p>状态：产品层定位文档 · 2026-12-30（DEC-188；用户 2026-12-30 22:38 拍板）</p><p>依据：用户 2026-12-30 22:38 拍板——星锚侧训练微调商业服务另立产品层文档，不动 D1；技术默认按 <code>docs/design/touchpoint-perception-model.md</code> §6 已写清口径（系统方发起并拥有、本地训练、数据不出系统、星锚签名+平台可选联签）</p><p>关联：<code>docs/design/system-design.md</code> §10 DEC-188 / DEC-140；<code>docs/design/touchpoint-perception-model.md</code> §6（技术边界以该文为准，本文件不重复实现细节）；<code>docs/architecture-v7.md</code> D1 / D50（原文不变）</p><p>说明：本文只定义商业定位、角色边界与产品层纪律，不包含技术实现、协议、配置或代码计划；当前不落商业代码、不部署、不提供数据上传能力。</p></blockquote>
+<h2 id="h-1"><a class="anchor" href="#h-1">#</a>1. 产品定位</h2>
+<p>星锚侧训练微调商业服务是独立于现行企业 agent 中枢平台的<strong>产品层</strong>定位，不纳入 D1 例外、不改写 D1/D50 原文。</p>
+<ul><li><strong>平台卖大脑与治理</strong>：平台侧提供中枢大脑与治理产品，以及可选的训练器、配方、评测工具、模型格式/运行时兼容认证与可选联合签名/许可证等商业服务能力。</li><li><strong>生态卖定制感官</strong>：生态伙伴面向各业务系统交付定制感官模型/skill 包，满足具体系统的专有感知需求；数据与模型所有权仍归系统归属方。</li><li><strong>系统归属方拥有数据与模型</strong>：由系统归属方发起、批准并拥有定制模型与训练数据，决定发布与回滚。</li><li><strong>技术口径沿用既有设计</strong>：系统方发起并拥有、本地训练、数据不出系统、星锚签名+平台可选联签；具体技术边界以 <code>docs/design/touchpoint-perception-model.md</code> §6 为准。</li></ul>
+<h2 id="h-2"><a class="anchor" href="#h-2">#</a>2. 角色与商业边界</h2>
+<div class="table-wrap"><table><thead><tr><th>角色</th><th>产品层定位</th><th>商业边界</th></tr></thead><tbody><tr><td>系统归属方</td><td>定制感官服务的需求方、数据与模型所有者、发布批准者</td><td>决定是否采用商业训练/认证服务；数据与模型归系统方</td></tr><tr><td>平台商业服务</td><td>提供大脑与治理产品、可选训练器/配方/评测工具、兼容认证、可选联签/许可证</td><td>默认不接收原始训练数据与模型权重；仅可接收经所有者同意的最小状态/指标</td></tr><tr><td>生态伙伴</td><td>各系统定制感官模型/skill 包的交付方</td><td>按与系统方/平台的合同交付；数据仍归系统方</td></tr><tr><td>现行内部平台 / 星核运行时</td><td>既有企业 agent 中枢与运行时边界</td><td>不参与商业交易、不发起训练、不持有训练数据或模型权重；不因本定位改变现行实现与部署</td></tr></tbody></table></div>
+<h2 id="h-3"><a class="anchor" href="#h-3">#</a>3. 产品层红线</h2>
+<ol><li><strong>不动 D1/D50</strong>：D1「服务公司内部业务线、不嵌入对外产品、不做商业产品、不做开源标准」与 D50 相关定位保持原文不变；本文件不是 D1 的例外条款。</li><li><strong>只补商业定位层</strong>：不改变当前内部平台的实现、部署、权限与租户边界；不自动新增商业代码、计费、合同、SLA、交付承诺或数据上传通路。</li><li><strong>数据不出系统为默认红线</strong>：默认不提供将原始训练数据、特征、标签或模型权重上传到平台/星核的通路；若未来考虑托管训练等模式，须另行用户拍板数据驻留、隔离与合规方案。</li><li><strong>商业化另行立项</strong>：定价、合同、SLA、交付方式、认证与合规义务由后续独立产品/商务决定，不在本文件或技术设计中约定；不得因本定位自动进入当前研发排期。</li><li><strong>与 D1 冲突时的处理</strong>：若未来要将平台商业服务接入现行平台或对外交付，须另行产品决定并由用户拍板修订 D1/D50 或明确例外，不得以本文件直接推导。</li></ol>
+<h2 id="h-4"><a class="anchor" href="#h-4">#</a>4. 与现行设计文档的关系</h2>
+<ul><li><code>docs/design/touchpoint-perception-model.md</code> §6 定义微调服务的技术概念边界与数据流；本文件只承接其商业定位层，不重复技术接口、协议、配置或实现细节。</li><li><code>docs/design/system-design.md</code> §10 DEC-188 为本产品层定位的决定记录；DEC-140 为感知推理扩展的技术设计决定。</li><li>在用户另行拍板商业立项前，本文件仅作为产品层定位与边界备案，不触发实现、部署或对外发布。</li></ul>
+  </article>
+  </div>
+  <div class="footer-note">天枢 · Dubhe · docs/design/anchor-finetune-product-layer.html · 由 docs/design/anchor-finetune-product-layer.md 生成（文本一致；图为内联 SVG）</div>
+</div>
+</div>
+<button class="back-top" type="button" aria-label="返回顶部">↑ 顶部</button>
+<script>
+(function(){
+  var links = Array.prototype.slice.call(document.querySelectorAll('.toc a'));
+  var map = {};
+  links.forEach(function(a){ map[a.getAttribute('href').slice(1)] = a; });
+  var heads = Array.prototype.slice.call(document.querySelectorAll('h2[id],h3[id]'));
+  function setActive(id){
+    links.forEach(function(a){ a.classList.remove('active'); });
+    if (map[id]) map[id].classList.add('active');
+  }
+  if ('IntersectionObserver' in window) {
+    var obs = new IntersectionObserver(function(entries){
+      var vis = entries.filter(function(e){ return e.isIntersecting; });
+      if (vis.length) setActive(vis[0].target.id);
+    }, { rootMargin: '-10% 0px -75% 0px', threshold: 0 });
+    heads.forEach(function(h){ obs.observe(h); });
+    if (heads.length) setActive(heads[0].id);
+  }
+  var btn = document.querySelector('.back-top');
+  window.addEventListener('scroll', function(){
+    if (window.scrollY > 600) btn.classList.add('show'); else btn.classList.remove('show');
+  });
+  btn.addEventListener('click', function(){ window.scrollTo({ top: 0, behavior: 'smooth' }); });
+})();
+</script>
+</body>
+</html>
