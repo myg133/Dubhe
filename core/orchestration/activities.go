@@ -12,6 +12,7 @@ import (
 	"agentos/core/audit"
 	"agentos/core/config"
 	"agentos/core/contextasm"
+	"agentos/core/evidence"
 	"agentos/core/governance"
 	"agentos/core/inference"
 	"agentos/core/memory"
@@ -44,6 +45,7 @@ type Activities struct {
 	Memory              *memory.Service
 	Assembler           *contextasm.Assembler
 	Objects             objectstore.Store
+	Evidence            *evidence.Service
 	RuntimeModelProfile func() string
 	RuntimeModelTier    func() string
 	StreamDisplay       func(taskID, delta string)

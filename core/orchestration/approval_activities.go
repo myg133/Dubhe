@@ -139,6 +139,8 @@ func (a *Activities) CreateApproval(ctx context.Context, in CreateApprovalInput)
 		SideEffect: in.Requirement.SideEffect, RequiredApprovals: in.Requirement.RequiredApprovals,
 		Risk: in.Requirement.Risk, Summary: in.Requirement.Summary, Rollback: in.Requirement.Rollback,
 		CorrelationID: TaskCorrelation(task), OriginTaskRef: TaskOriginRef(task),
+		ExecutionMode: in.Requirement.ExecutionMode, BoundedSummary: in.Requirement.BoundedSummary,
+		SamplingRate: in.Requirement.SamplingRate, S3Excluded: in.Requirement.S3Excluded,
 	}
 	rec, err := a.Gov.CreateApproval(task.TaskID, task.RunID, step.StepID, step.TouchpointID, task.Requester, task.DeptID, task.PolicyVersion, task.TraceID, req)
 	if err != nil {

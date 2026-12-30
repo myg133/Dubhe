@@ -47,7 +47,11 @@ func (a *App) RunCleanup(ctx context.Context) (retention.Stats, error) {
 }
 
 func (a *App) RunCleanupMode(ctx context.Context, dryRun bool) (retention.Stats, error) {
-	return retention.CleanupWithOptions(a.Cfg, a.Store, a.Audit, time.Now().UnixMilli(), dryRun)
+	stats, err := retention.CleanupWithOptions(a.Cfg, a.Store, a.Audit, time.Now().UnixMilli(), dryRun)
+	if err == nil && !dryRun && a.Evidence != nil {
+		a.Evidence.CleanupExpired()
+	}
+	return stats, err
 }
 
 func (a *App) SignalBudget(ctx context.Context, taskID string, sig orchestration.BudgetSignal) error {

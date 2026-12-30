@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"agentos/core/config"
+	"agentos/shared/anchorloop"
 	"agentos/shared/obs"
 	"agentos/shared/sign"
 	pb "agentos/var/gen/proto/touchpoint/v1"
@@ -75,18 +76,48 @@ func (g *Governance) PrepareCompensation(in StepInput) (*StepPlan, error) {
 	return g.prepareStep(in, true, true)
 }
 
-func (g *Governance) prepareStep(in StepInput, skipApprovalRequirement bool, skipBudget bool) (*StepPlan, error) {
+func (g *Governance) checkStepBlocking(in StepInput) error {
 	if blocked, why := g.EstopBlocking(in.TouchpointID, in.TaskID); blocked {
-		return nil, &GateError{Code: "estop_active", Message: why}
+		return &GateError{Code: "estop_active", Message: why}
 	}
 	if blocked, why := g.EstopBlockingDept(in.DeptID); blocked {
-		return nil, &GateError{Code: "estop_active", Message: why}
+		return &GateError{Code: "estop_active", Message: why}
 	}
 	if blocked, why := g.TakeoverBlocking(in.TouchpointID, in.TaskID); blocked {
-		return nil, &GateError{Code: "takeover_active", Message: why}
+		return &GateError{Code: "takeover_active", Message: why}
 	}
 	if g.reg != nil && g.reg.IsQuarantined(in.TouchpointID) {
-		return nil, &GateError{Code: "touchpoint_quarantined", Message: "touchpoint quarantined: " + in.TouchpointID}
+		return &GateError{Code: "touchpoint_quarantined", Message: "touchpoint quarantined: " + in.TouchpointID}
+	}
+	return nil
+}
+
+func (g *Governance) buildApprovalRequirement(tool *pb.ToolContract, in StepInput, params []byte, argsDigest, idem string, need int) *ApprovalRequirement {
+	summary := approvalSummary(tool, in.Requester, params)
+	req := &ApprovalRequirement{
+		ToolName:          tool.Name,
+		ArgsDigest:        argsDigest,
+		IdempotencyKey:    idem,
+		SideEffect:        tool.SideEffect.String(),
+		RequiredApprovals: need,
+		Risk:              riskLabel(tool.SideEffect),
+		Summary:           summary,
+		Rollback:          tool.Rollback,
+	}
+	if ToolIsBoundedLoop(tool) {
+		bounded, rate := boundedToolSummary(tool, params)
+		req.ExecutionMode = anchorloop.ExecutionModeBoundedLoop
+		req.BoundedSummary = bounded
+		req.SamplingRate = rate
+		req.S3Excluded = true
+		req.Summary = summary + "；" + bounded
+	}
+	return req
+}
+
+func (g *Governance) prepareStep(in StepInput, skipApprovalRequirement bool, skipBudget bool) (*StepPlan, error) {
+	if err := g.checkStepBlocking(in); err != nil {
+		return nil, err
 	}
 	owner, tool, ok := g.reg.FindToolOn(in.TouchpointID, in.ToolName)
 	if !ok {
@@ -103,6 +134,10 @@ func (g *Governance) prepareStep(in StepInput, skipApprovalRequirement bool, ski
 	if g.forbiddenByPolicyFor(in.TriggerID, tool.Name) {
 		obs.Default().Counter("agentos.governance.denied", map[string]string{"reason": "policy_forbidden"}, 1)
 		return nil, &GateError{Code: "policy_forbidden", Message: "tool forbidden by trigger policy: " + tool.Name}
+	}
+	if err := g.validateBoundedTool(in, tool); err != nil {
+		obs.Default().Counter("agentos.governance.denied", map[string]string{"reason": "bounded_contract"}, 1)
+		return nil, err
 	}
 	if !PermissionSatisfied(in.RequesterScope, tool.Permissions) {
 		obs.Default().Counter("agentos.governance.denied", map[string]string{"reason": "permission_denied"}, 1)
@@ -141,16 +176,7 @@ func (g *Governance) prepareStep(in StepInput, skipApprovalRequirement bool, ski
 	}
 	if in.Approval == nil {
 		plan.NeedsApproval = true
-		plan.ApprovalRequirement = &ApprovalRequirement{
-			ToolName:          tool.Name,
-			ArgsDigest:        argsDigest,
-			IdempotencyKey:    idem,
-			SideEffect:        tool.SideEffect.String(),
-			RequiredApprovals: need,
-			Risk:              riskLabel(tool.SideEffect),
-			Summary:           approvalSummary(tool, in.Requester, params),
-			Rollback:          tool.Rollback,
-		}
+		plan.ApprovalRequirement = g.buildApprovalRequirement(tool, in, params, argsDigest, idem, need)
 		return plan, nil
 	}
 	if err := g.ValidateApprovalCredential(in.Approval, in.TaskID, in.RunID, in.StepID, tool.Name, argsDigest, idem, need); err != nil {
@@ -257,8 +283,8 @@ func riskLabel(se pb.ToolContract_SideEffect) string {
 }
 
 func approvalSummary(tool *pb.ToolContract, requester string, params []byte) string {
-	return fmt.Sprintf("请求人 %s 请求执行 %s（%s）；副作用类别 %s；回滚方式：%s；参数：%s",
-		requester, tool.Name, tool.Description, riskLabel(tool.SideEffect), tool.Rollback, string(params))
+	return fmt.Sprintf("请求人 %s 请求执行 %s（%s）；副作用类别 %s；回滚方式：%s；参数摘要（脱敏）：%s",
+		requester, tool.Name, tool.Description, riskLabel(tool.SideEffect), tool.Rollback, anchorloop.RedactParamsJSON(params))
 }
 
 type GateError struct {

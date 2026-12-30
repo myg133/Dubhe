@@ -50,6 +50,8 @@ func approvalToView(rec *governance.ApprovalRecord, sens string, nowMs int64) Ap
 		Actions: actions, CreatedAtMs: rec.CreatedAtMs, ExpiresAtMs: rec.ExpiresAtMs,
 		DecidedAtMs: rec.DecidedAtMs, PolicyVersion: rec.PolicyVersion, Sensitivity: sens, Impact: impact,
 		CorrelationID: rec.CorrelationID, OriginTaskRef: originTaskRef,
+		ExecutionMode: rec.ExecutionMode, BoundedSummary: rec.BoundedSummary,
+		SamplingRate: rec.SamplingRate, S3Excluded: rec.S3Excluded,
 	}
 }
 
@@ -577,4 +579,8 @@ type ApprovalView struct {
 	Trimmed           bool                      `json:"trimmed,omitempty"`
 	CorrelationID     string                    `json:"correlation_id,omitempty"`
 	OriginTaskRef     *federation.OriginTaskRef `json:"origin_task_ref,omitempty"`
+	ExecutionMode     string                    `json:"execution_mode,omitempty"`
+	BoundedSummary    string                    `json:"bounded_summary,omitempty"`
+	SamplingRate      float64                   `json:"sampling_rate,omitempty"`
+	S3Excluded        bool                      `json:"s3_excluded,omitempty"`
 }

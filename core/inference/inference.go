@@ -29,6 +29,27 @@ const (
 	ErrorDLPBlocked          = "dlp_blocked"
 )
 
+type EvidenceImageRef struct {
+	EvidenceID string `json:"evidence_id"`
+	FrameRef   string `json:"frame_ref"`
+	Digest     string `json:"digest"`
+	MediaType  string `json:"media_type,omitempty"`
+}
+
+type ImageInputProvider interface {
+	SupportsImageInput() bool
+}
+
+func SupportsImageInput(p Provider) bool {
+	if p == nil {
+		return false
+	}
+	if ip, ok := p.(ImageInputProvider); ok {
+		return ip.SupportsImageInput()
+	}
+	return false
+}
+
 type SkillContext struct {
 	TouchpointID  string
 	SkillID       string
@@ -76,6 +97,7 @@ type Request struct {
 	Budget             config.BudgetConfig
 	History            []StepSummary
 	UserInputs         []string
+	EvidenceImages     []EvidenceImageRef
 	ValidationFeedback string
 	StreamDisplay      func(delta string)
 	guarded            bool

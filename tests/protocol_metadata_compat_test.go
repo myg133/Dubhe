@@ -55,6 +55,7 @@ func TestR03FieldNumbersNoReuse(t *testing.T) {
 		{12, "compensation_tool", false, protoreflect.StringKind},
 		{13, "tool_version", false, protoreflect.StringKind},
 		{14, "tags", true, protoreflect.StringKind},
+		{15, "execution_policy", false, protoreflect.MessageKind},
 	}
 	if tool.Fields().Len() != len(toolFields) {
 		t.Fatalf("ToolContract field count=%d, want %d", tool.Fields().Len(), len(toolFields))
@@ -98,6 +99,8 @@ func TestR03FieldNumbersNoReuse(t *testing.T) {
 		{12, "category", false, protoreflect.StringKind},
 		{13, "tags", true, protoreflect.StringKind},
 		{14, "triggers", true, protoreflect.StringKind},
+		{15, "execution_mode", false, protoreflect.StringKind},
+		{16, "function_tools", true, protoreflect.MessageKind},
 	}
 	if skill.Fields().Len() != len(skillFields) {
 		t.Fatalf("SkillIndex field count=%d, want %d", skill.Fields().Len(), len(skillFields))
@@ -135,6 +138,9 @@ func TestR03FieldNumbersNoReuse(t *testing.T) {
 		{18, "category", false, protoreflect.StringKind},
 		{19, "tags", true, protoreflect.StringKind},
 		{20, "triggers", true, protoreflect.StringKind},
+		{21, "execution_mode", false, protoreflect.StringKind},
+		{22, "function_tools", true, protoreflect.MessageKind},
+		{23, "evidence_types", true, protoreflect.StringKind},
 	}
 	if summary.Fields().Len() != len(summaryFields) {
 		t.Fatalf("SkillSummary field count=%d, want %d", summary.Fields().Len(), len(summaryFields))
@@ -299,11 +305,11 @@ func TestR03OldNewPeerCompatibility(t *testing.T) {
 		var drop map[int32]bool
 		switch msg.GetName() {
 		case "ToolContract":
-			drop = map[int32]bool{13: true, 14: true}
+			drop = map[int32]bool{13: true, 14: true, 15: true}
 		case "SkillIndex":
-			drop = map[int32]bool{12: true, 13: true, 14: true}
+			drop = map[int32]bool{12: true, 13: true, 14: true, 15: true, 16: true}
 		case "SkillSummary":
-			drop = map[int32]bool{18: true, 19: true, 20: true}
+			drop = map[int32]bool{18: true, 19: true, 20: true, 21: true, 22: true, 23: true}
 		}
 		if drop == nil {
 			continue

@@ -106,7 +106,10 @@ func validateToolContractMetadata(t *pb.ToolContract) error {
 	if t.ToolVersion != "" && (len(t.ToolVersion) > 64 || !metaToolVersionPattern.MatchString(t.ToolVersion)) {
 		return fmt.Errorf("tool_version %q is not valid semver", t.ToolVersion)
 	}
-	return validateMetaList("tags", t.Tags)
+	if err := validateMetaList("tags", t.Tags); err != nil {
+		return err
+	}
+	return validateBoundedToolPolicy(t)
 }
 
 func validateSkillIndexMetadata(s *pb.SkillIndex) error {

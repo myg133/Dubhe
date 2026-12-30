@@ -16,6 +16,7 @@ type desktopTerritory interface {
 
 type desktopGate struct {
 	cfg          desktop.Config
+	svc          *desktop.Service
 	territory    desktopTerritory
 	limiter      *desktop.RateLimiter
 	audit        *desktop.AuditLog
@@ -39,7 +40,9 @@ func newDesktopGate(cfg *Config, now func() time.Time) (*desktopGate, error) {
 	if err != nil {
 		return nil, err
 	}
-	return newDesktopGateWithTerritory(dcfg, svc, cfg.TouchpointID, cfg.Skills.Shadow, now, desktop.NewAuditLog(dcfg.AuditFile)), nil
+	g := newDesktopGateWithTerritory(dcfg, svc, cfg.TouchpointID, cfg.Skills.Shadow, now, desktop.NewAuditLog(dcfg.AuditFile))
+	g.svc = svc
+	return g, nil
 }
 
 func newDesktopGateWithTerritory(dcfg desktop.Config, territory desktopTerritory, touchpointID string, shadow map[string]ShadowConfig, now func() time.Time, audit *desktop.AuditLog) *desktopGate {
@@ -50,6 +53,13 @@ func newDesktopGateWithTerritory(dcfg desktop.Config, territory desktopTerritory
 		cfg: dcfg, territory: territory, limiter: desktop.NewRateLimiter(dcfg.LocalRateLimit.PerMinute),
 		audit: audit, touchpointID: touchpointID, shadow: shadow, now: now,
 	}
+}
+
+func (g *desktopGate) service() *desktop.Service {
+	if g == nil {
+		return nil
+	}
+	return g.svc
 }
 
 func (g *desktopGate) Handles(toolName string) bool {

@@ -98,6 +98,96 @@ message ToolContract {
   string compensation_tool = 12;
   string tool_version = 13;
   repeated string tags = 14;
+  ExecutionPolicy execution_policy = 15;
+}
+
+message ExecutionBounds {
+  int32 max_steps = 1;
+  int32 max_actions = 2;
+  int32 max_chars = 3;
+  int32 max_retries = 4;
+  int64 time_budget_ms = 5;
+  int64 step_timeout_ms = 6;
+  int64 ttl_ms = 7;
+}
+
+message FunctionTool {
+  string name = 1;
+  string description = 2;
+  string params_schema = 3;
+  string result_schema = 4;
+  repeated string postconditions = 5;
+  repeated string evidence_types = 6;
+  repeated string allowed_actions = 7;
+  string model_ref = 8;
+  ExecutionBounds bounds_hint = 9;
+}
+
+message ExecutionPolicy {
+  string execution_mode = 1;
+  repeated string evidence_types = 2;
+  repeated string postconditions = 3;
+  repeated string allowed_actions = 4;
+  string model_ref = 5;
+  ExecutionBounds bounds = 6;
+  double sampling_rate = 7;
+  bool s3_excluded = 8;
+}
+
+message BoundedProcess {
+  string id = 1;
+  string exe_path = 2;
+  string sha256 = 3;
+  string session = 4;
+  string process_tree_root = 5;
+}
+
+message BoundedWindow {
+  string window_id = 1;
+  repeated int32 client_rect = 2;
+}
+
+message BoundedExecutionGrant {
+  string grant_id = 1;
+  string task_id = 2;
+  string run_id = 3;
+  string step_id = 4;
+  string approval_id = 5;
+  string skill_ref = 6;
+  string function_tool = 7;
+  string params_digest = 8;
+  string idempotency_key = 9;
+  repeated BoundedProcess allowed_processes = 10;
+  repeated BoundedWindow window_scope = 11;
+  repeated string allowed_actions = 12;
+  int32 max_steps = 13;
+  int32 max_actions = 14;
+  int32 max_chars = 15;
+  int32 max_retries = 16;
+  int64 time_budget_ms = 17;
+  int64 step_timeout_ms = 18;
+  int64 ttl_ms = 19;
+  int64 issued_at_ms = 20;
+  int64 expires_at_ms = 21;
+  string evidence_policy = 22;
+  double sampling_rate = 23;
+  string bounds_snapshot_digest = 24;
+  string nonce = 25;
+  string policy_version = 26;
+  string execution_mode = 27;
+  bytes signature = 28;
+}
+
+message LoopStats {
+  int32 steps_used = 1;
+  int32 actions_used = 2;
+  int32 chars_used = 3;
+  int32 retries_used = 4;
+  int64 elapsed_ms = 5;
+  string stop_reason = 6;
+  string model_id = 7;
+  string model_version = 8;
+  string model_digest = 9;
 }
 
 message SkillIndex {
@@ -115,6 +205,8 @@ message SkillIndex {
   string category = 12;
   repeated string tags = 13;
   repeated string triggers = 14;
+  string execution_mode = 15;
+  repeated FunctionTool function_tools = 16;
 }
 
 message EventSource {
@@ -213,6 +305,12 @@ message Receipt {
   string result_json = 22;
   string reconcile_status = 23;
   string tool_name = 24;
+  string evidence_id = 25;
+  string evidence_digest = 26;
+  bytes evidence_signature = 27;
+  string stop_reason = 28;
+  LoopStats loop_stats = 29;
+  string evidence_json = 30;
 }
 
 message Ack {
@@ -242,6 +340,9 @@ message SkillSummary {
   string category = 18;
   repeated string tags = 19;
   repeated string triggers = 20;
+  string execution_mode = 21;
+  repeated FunctionTool function_tools = 22;
+  repeated string evidence_types = 23;
 }
 
 message FileDigest {
@@ -276,6 +377,9 @@ message SkillDocument {
   bool found = 10;
   string error = 11;
   bool is_historical = 12;
+  string execution_mode = 13;
+  repeated FunctionTool function_tools = 14;
+  repeated string evidence_types = 15;
 }
 
 message ApprovalRequest {
@@ -337,6 +441,7 @@ message Command {
   int64 replay_from_cursor = 17;
   int64 replay_to_cursor = 18;
   string reason = 19;
+  BoundedExecutionGrant bounded_grant = 20;
 }
 
 message RequesterToken {

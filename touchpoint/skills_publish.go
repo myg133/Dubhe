@@ -3,7 +3,6 @@ package touchpoint
 import (
 	"context"
 	"crypto/ed25519"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -202,7 +201,7 @@ func toolDiffKey(x *pb.ToolContract) string {
 }
 
 func skillDiffKey(x *pb.SkillIndex) string {
-	return x.Version + "|" + x.Digest + "|" + x.Category + "|" + strings.Join(x.Tags, "\x1f") + "|" + strings.Join(x.Triggers, "\x1f")
+	return x.Version + "|" + x.Digest + "|" + x.Category + "|" + strings.Join(x.Tags, "\x1f") + "|" + strings.Join(x.Triggers, "\x1f") + "|" + x.ExecutionMode
 }
 
 func hasSkill(m *pb.CapabilityManifest, id string) bool {
@@ -232,9 +231,11 @@ func (t *Touchpoint) BuildManifest(ctx context.Context) error {
 		return errors.New("mcp server returned no tools")
 	}
 	contracts := map[string]*pb.ToolContract{}
+	manifests := t.skills.CurrentManifests()
 	sorted := append([]MCPTool(nil), mcpTools...)
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Name < sorted[j].Name })
-	toolList := make([]*pb.ToolContract, 0, len(sorted))
+	sorted = filterMCPTools(sorted, internalExcludedTools(manifests))
+	toolList := make([]*pb.ToolContract, 0, len(sorted)+len(manifests))
 	for _, mt := range sorted {
 		cc := t.cfg.ToolContracts[mt.Name]
 		se := sideEffectFromContract(cc.SideEffect, mt.Annotations)
@@ -256,21 +257,10 @@ func (t *Touchpoint) BuildManifest(ctx context.Context) error {
 		if err := validateToolMetadata(cc.ToolVersion, cc.Tags); err != nil {
 			return fmt.Errorf("tool %s: %w", mt.Name, err)
 		}
-		schema := "{}"
-		if len(mt.InputSchema) > 0 {
-			var compact json.RawMessage = mt.InputSchema
-			var tmp any
-			if json.Unmarshal(mt.InputSchema, &tmp) == nil {
-				if b, err := json.Marshal(tmp); err == nil {
-					compact = b
-				}
-			}
-			schema = string(compact)
-		}
 		c := &pb.ToolContract{
 			Name:             mt.Name,
 			Description:      mt.Description,
-			InputSchema:      schema,
+			InputSchema:      compactInputSchema(mt.InputSchema),
 			SideEffect:       se,
 			Permissions:      append([]string(nil), cc.Permissions...),
 			Sensitivity:      sens,
@@ -306,6 +296,10 @@ func (t *Touchpoint) BuildManifest(ctx context.Context) error {
 		toolList = append(toolList, c)
 		scriptTools[sp.ToolName] = sp
 	}
+	internalTools, err := appendLoopContracts(manifests, contracts, &toolList)
+	if err != nil {
+		return err
+	}
 	events := make([]*pb.EventSource, 0, len(t.cfg.Sources))
 	for _, s := range t.cfg.Sources {
 		events = append(events, &pb.EventSource{
@@ -339,8 +333,28 @@ func (t *Touchpoint) BuildManifest(ctx context.Context) error {
 	t.manifest = manifest
 	t.tools = contracts
 	t.scriptTools = scriptTools
+	t.internalTools = internalTools
 	t.manifestMu.Unlock()
 	return nil
+}
+
+func (t *Touchpoint) isInternalTool(name string) bool {
+	t.manifestMu.RLock()
+	defer t.manifestMu.RUnlock()
+	return t.internalTools[name]
+}
+
+func (t *Touchpoint) skillBindsPrimitive(skillRef, toolName string) bool {
+	mf, ok := t.skills.ManifestBySkillID(skillIDFromRef(skillRef))
+	if !ok || mf.ExecutionMode != "bounded_loop" {
+		return !t.isInternalTool(toolName)
+	}
+	for _, b := range effectiveBoundTools(mf) {
+		if b == toolName {
+			return true
+		}
+	}
+	return false
 }
 
 func (t *Touchpoint) scriptBinding(tool string) (ScriptPackage, bool) {

@@ -35,6 +35,8 @@ type WorkflowOpts struct {
 	ApprovalTimeoutMs    int64  `json:"approval_timeout_ms"`
 	BudgetMode           string `json:"budget_mode,omitempty"`
 	BudgetTimeoutMs      int64  `json:"budget_timeout_ms,omitempty"`
+	PlanTimeoutMs        int64  `json:"plan_timeout_ms,omitempty"`
+	LoopCommandTimeoutMs int64  `json:"loop_command_timeout_ms,omitempty"`
 }
 
 type BudgetSignal struct {
@@ -313,7 +315,7 @@ func TaskWorkflow(ctx workflow.Context, in TaskWorkflowInput) (TaskWorkflowResul
 	var plan PlanResult
 	for {
 		planCtx := workflow.WithActivityOptions(ctx, workflow.ActivityOptions{
-			StartToCloseTimeout: 25 * time.Second,
+			StartToCloseTimeout: planTimeoutDuration(in.Opts),
 			RetryPolicy: &temporal.RetryPolicy{
 				InitialInterval:    200 * time.Millisecond,
 				BackoffCoefficient: 2,
@@ -566,7 +568,7 @@ func TaskWorkflow(ctx workflow.Context, in TaskWorkflowInput) (TaskWorkflowResul
 			}
 
 			execCtx := workflow.WithActivityOptions(ctx, workflow.ActivityOptions{
-				StartToCloseTimeout: time.Duration(in.Opts.CommandTimeoutMs+8000) * time.Millisecond,
+				StartToCloseTimeout: execTimeoutDuration(in.Opts),
 				RetryPolicy: &temporal.RetryPolicy{
 					InitialInterval:    200 * time.Millisecond,
 					BackoffCoefficient: 2,
@@ -767,6 +769,21 @@ func TaskWorkflow(ctx workflow.Context, in TaskWorkflowInput) (TaskWorkflowResul
 	}
 	res.Status = TaskSucceeded
 	return res, nil
+}
+
+func planTimeoutDuration(opts WorkflowOpts) time.Duration {
+	if opts.PlanTimeoutMs > 0 {
+		return time.Duration(opts.PlanTimeoutMs) * time.Millisecond
+	}
+	return 30 * time.Second
+}
+
+func execTimeoutDuration(opts WorkflowOpts) time.Duration {
+	ms := opts.CommandTimeoutMs + 8000
+	if opts.LoopCommandTimeoutMs > ms {
+		ms = opts.LoopCommandTimeoutMs
+	}
+	return time.Duration(ms) * time.Millisecond
 }
 
 func splitCancelDetail(detail string) (reason, actor string) {

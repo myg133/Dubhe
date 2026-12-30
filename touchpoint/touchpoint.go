@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"agentos/desktop"
 	"agentos/osops"
 	"agentos/shared/obs"
 	"agentos/shared/sign"
@@ -78,10 +79,15 @@ type Touchpoint struct {
 	healthSrv  *http.Server
 	healthAddr string
 
-	manifestMu  sync.RWMutex
-	manifest    *pb.CapabilityManifest
-	tools       map[string]*pb.ToolContract
-	scriptTools map[string]ScriptPackage
+	manifestMu    sync.RWMutex
+	manifest      *pb.CapabilityManifest
+	tools         map[string]*pb.ToolContract
+	scriptTools   map[string]ScriptPackage
+	internalTools map[string]bool
+
+	loopMu    sync.Mutex
+	loopModel desktop.LoopModel
+	loopBusy  map[string]bool
 
 	keyMu   sync.RWMutex
 	corePub ed25519.PublicKey
@@ -153,6 +159,8 @@ func New(cfg *Config) (*Touchpoint, error) {
 		inflightIdem:    map[string]context.CancelFunc{},
 		inflightIdemCmd: map[string]string{},
 		pepDecisions:    map[string]*pb.ApprovalCredential{},
+		internalTools:   map[string]bool{},
+		loopBusy:        map[string]bool{},
 	}
 	t.ch.init()
 	if cfg.Desktop.Enabled {
@@ -171,6 +179,21 @@ func New(cfg *Config) (*Touchpoint, error) {
 }
 
 func (t *Touchpoint) SetClock(fn func() time.Time) { t.now = fn }
+
+func (t *Touchpoint) SetLoopModel(m desktop.LoopModel) {
+	t.loopMu.Lock()
+	t.loopModel = m
+	t.loopMu.Unlock()
+}
+
+func (t *Touchpoint) loopModelInstance() desktop.LoopModel {
+	t.loopMu.Lock()
+	defer t.loopMu.Unlock()
+	if t.loopModel != nil {
+		return t.loopModel
+	}
+	return desktop.UnavailableLoopModel{}
+}
 
 func (t *Touchpoint) SetCredentialProvider(p CredentialProvider) {
 	if p == nil {

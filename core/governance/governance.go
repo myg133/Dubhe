@@ -211,4 +211,8 @@ type ApprovalRequirement struct {
 	Rollback          string
 	CorrelationID     string                    `json:"-"`
 	OriginTaskRef     *federation.OriginTaskRef `json:"-"`
+	ExecutionMode     string                    `json:"execution_mode,omitempty"`
+	BoundedSummary    string                    `json:"bounded_summary,omitempty"`
+	SamplingRate      float64                   `json:"sampling_rate,omitempty"`
+	S3Excluded        bool                      `json:"s3_excluded,omitempty"`
 }

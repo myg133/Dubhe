@@ -42,6 +42,7 @@ type Config struct {
 	Resilience          ResilienceConfig              `json:"resilience"`
 	Credentials         CredentialConfig              `json:"credentials"`
 	Desktop             desktop.Config                `json:"desktop,omitempty"`
+	Perception          PerceptionConfig              `json:"perception,omitempty"`
 }
 
 type ShadowConfig struct {
@@ -184,6 +185,12 @@ func (c *Config) finalizeRuntimeConfig() error {
 		}
 		c.Desktop = norm
 	}
+	if c.Perception.ExecutionLoop.Enabled && !c.Desktop.Enabled {
+		return errors.New("touchpoint: perception.execution_loop requires desktop.enabled")
+	}
+	if err := c.Perception.ExecutionLoop.validate(); err != nil {
+		return err
+	}
 	return validateShadowConfig(c.Skills.Shadow)
 }
 
@@ -306,6 +313,7 @@ func (c *Config) ApplyDefaults() {
 	if c.Credentials.EnvFile == "" {
 		c.Credentials.EnvFile = DefaultCredentialEnvFile
 	}
+	c.Perception.ExecutionLoop.applyDefaults()
 	for i := range c.Sources {
 		s := &c.Sources[i]
 		if s.Kind == "" {
