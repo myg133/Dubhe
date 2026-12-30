@@ -1,6 +1,6 @@
 # 天枢 · Dubhe 星云跨核协作协议设计（Constellation Federation Protocol）
 
-> 状态：设计定稿 · 2026-12-30（本刀只设计，不改产品代码、不部署、VM 零变更；实现排期建议见 §7.3，启动前待用户拍板 §8 取舍项）
+> 状态：设计定稿 · 2026-12-30（本刀只设计，不改产品代码、不部署、VM 零变更；实现排期建议见 §7.3；2026-12-30 用户授权按建议默认值通过：§8 OPEN-01..08 → DEC-169..DEC-176）
 > 依据：用户 2026-12-30 09:29 认可设计口径——**分层披露 + 对称三道闸 + 显式委派不做透明路由**；口径账本 `ws-77a5aeab07`
 > 关联：`docs/design/system-design.md` §10 DEC-141；`docs/design/roadmap.md` §1.4 R-23；`docs/architecture-v7.md` §0.1 / §1.3 / §4.5 / §5.4 / §13 / 附录 E P-01..P-07（星云层增补建议见 §7.2，本刀不改 v7 正文）；`docs/design/star-bridge-design.md`（R-19/R-20 已实现基线）
 > 概念命名：遵循 DEC-131，正文用「星核 / 星门 / 星锚 / 星桥 / 星云 / 外部 agent」具体概念；机器层标识符保持 `bridge.v1`、`/hub/v1/bridge/*`、`bridge.peers[]`、`delegate_allowed_skills`、`act_chain` 等现行名称不改（D49/P-07）
@@ -57,7 +57,7 @@
 | 新增 **L2 细清单** 与 **L3 能力卡** 端点（`/hub/v1/bridge/capabilities/...`、`/hub/v1/bridge/capability-card`）；均桥令牌鉴权、按对端关系作用域 | 不新增端口/协议栈；不改南向 `tp.v1`；不改 A2A（`/.well-known/agent-card.json` 与 JSON-RPC 方法不变） |
 | 新增**能力级双向白名单**数据模型、审批流、生效/吊销语义；持久化复用 `runtime:*` bbolt KV 热加载模式（建议键 `runtime:bridge_capability_grants`） | 不把授权做成任务审批（沿用 R-20 配置动作口径）；不引入租户/多租户/跨体结算/全局目录；不实现控制台 UI（仅 §3.7 提案进积压） |
 | 在既有 `DelegationRequest` 上**只增可选字段**形成 v2 信封（`schema`、`correlation_id`、`federated_subject`、`origin_task_ref`、`capability_ref`、`budget`、`hop`）；旧字段/旧行为保持 | 不做透明路由/自动选核/自动 fallback/跨核工具调用透传；不做跨核 child-run 调度器；不做跨体配额/结算 |
-| 目标核 principal 正式化：保留机器 `Subject=bridge:<peer_id>`，联邦主体 `bridge-peer/<core_id>`，本地受限角色 `guest-requester`（待拍板），`act_chain` 扩展 | 不跨核透传用户 IdP 令牌或审批凭证；不改变 A 侧 `bridge.delegate` 审批与 B 侧本地审批语义；不做自审批豁免 |
+| 目标核 principal 正式化：保留机器 `Subject=bridge:<peer_id>`，联邦主体 `bridge-peer/<core_id>`，本地受限角色 `guest-requester`（已拍板 DEC-170），`act_chain` 扩展 | 不跨核透传用户 IdP 令牌或审批凭证；不改变 A 侧 `bridge.delegate` 审批与 B 侧本地审批语义；不做自审批豁免 |
 | `audit.Record` 只增可选 `correlation_id`（omitempty）；桥审计 detail 固定 schema 增加 `correlation_id`；回执/对账/状态查询同步携带 | 不改旧审计记录与哈希算法；不新建第二套审计链；不把原始载荷/凭证写入审计 |
 | 12 条 TR-xx 可测试规则；DEC-141 / R-23 登记；v7 星云层增补建议措辞（不改 v7 正文） | 本刀不改任何产品代码/配置/部署；不排期抢跑；不启用联邦生态 |
 
@@ -179,7 +179,7 @@ L3 星核级能力卡        │ 本核对该对端承诺/暴露的全部能力 
 
 - **字段来源与边界**：`purpose/system/sensitivity/version/bound_tools` 等从本核运行时注册与 skill 清单/包元数据派生；**不包含**工具实现代码、凭证、审批记录、其他对端授权、内部策略阈值。
 - **签名与校验**：`manifest_digest` = 去掉 `signature` 的规范 JSON 的 sha256；`signature` 为桥身份 ed25519 密钥对 digest 的签名；A 用 `bridge.peers[].public_key` 验签，失败/过期 fail-closed。实现落点复用 `shared/sign` 规范摘要与桥密钥签名能力（与桥令牌/回执签名同一套密钥与 canonical JSON 约定）。
-- **缓存**：A 按 `(peer_id, skill_id, version, manifest_digest)` 缓存；TTL = `min(expires_at_ms - now, bridge.federation.manifest_cache_ttl_ms)`（默认 5 分钟，待拍板 OPEN-06）；委派时把 `manifest_digest` 放进 `capability_ref`，B 校验不符返回 `ERR_BRIDGE_CAPABILITY_MISMATCH`（不自动降级到别的版本）。
+- **缓存**：A 按 `(peer_id, skill_id, version, manifest_digest)` 缓存；TTL = `min(expires_at_ms - now, bridge.federation.manifest_cache_ttl_ms)`（默认 5 分钟，已拍板 DEC-174）；委派时把 `manifest_digest` 放进 `capability_ref`，B 校验不符返回 `ERR_BRIDGE_CAPABILITY_MISMATCH`（不自动降级到别的版本）。
 - **未授权行为**：对未暴露/不存在/已隔离的 skill 统一返回 404/403 的通用拒绝（不区分「不存在」与「未授权」），并写桥审计（不含敏感细节）。
 
 ### 2.4 L3 星核级能力卡（版本化、签名、可审计）
@@ -227,7 +227,7 @@ L3 星核级能力卡        │ 本核对该对端承诺/暴露的全部能力 
 - **签发与保存**：卡由本核星桥按当前授权状态确定性生成并用桥身份密钥签名；版本快照持久化（建议 kv 前缀 `bridge:card:<peer_id>:<card_version>`）供审计重放；签发/更换写结构化审计（`bridge_capability_card_issued`，detail 含 card_version/card_digest/previous_digest，不含密钥）。
 - **对端验签与缓存**：A 拉取/收到卡后用 `bridge.peers[].public_key` 验签、检查 `core_id/bridge_id` 匹配、`expires_at_ms` 未过期、`card_digest` 与 `previous_digest` 连续；验签失败/过期/链断 fail-closed（该对端新委派拒绝 `ERR_BRIDGE_CARD_INVALID`，写审计，直到取到合法新卡）。
 - **能力卡与授权一致性**：卡内 `capabilities` 必须等于「本条对端关系下所有 active 出站暴露授权」的派生视图；`manifest_digest` 与 L2 当前 manifest 摘要一致；合约测试保证 L1 ∩ L2 ↔ L3 一致（TR-03）。
-- **过期与续签**：`card_ttl_ms` 建议默认 24h（待拍板 OPEN-06）；心跳/访问时可自动续签新版本（`previous_digest` 指向旧版）；过期后新委派拒绝，已受理在途任务按 §3.5 处理。
+- **过期与续签**：`card_ttl_ms` 建议默认 24h（已拍板 DEC-174）；心跳/访问时可自动续签新版本（`previous_digest` 指向旧版）；过期后新委派拒绝，已受理在途任务按 §3.5 处理。
 - **吊销**：出站授权吊销/暂停/删除 → 立即生成不含该能力的新卡版本 + 更新 L1 目录版本；A 在下次握手/心跳/拉取感知差异并失效缓存；B 侧实时授权检查已先一步拒绝新请求（不依赖 A 刷新）。
 
 ### 2.5 与 A2A Agent Card 的语义对照
@@ -378,7 +378,7 @@ allowed(A→B, X) =
                                                                                              active/suspended ──[到期]──► expired
 ```
 
-- **角色**：申请需 `ops`（或该域 `domain_owner`，待拍板 OPEN-01）；批准需非申请人的 `approver`（`ops` 与 `approver` 分离，双人控制）；暂停/恢复/吊销由 `ops` 或 `approver` 执行（强确认 + 理由）；只读角色 `403`。
+- **角色**：申请需 `ops`（或该域 `domain_owner`，已拍板 DEC-169）；批准需非申请人的 `approver`（`ops` 与 `approver` 分离，双人控制）；暂停/恢复/吊销由 `ops` 或 `approver` 执行（强确认 + 理由）；只读角色 `403`。
 - **强确认**：沿用 R-20 `confirm` 参数语义（删除/吊销需显式确认字段；缺失 400 `confirmation_required`）；所有变更写审计，detail 含 `grant_id/peer_id/direction/domain/skill_id/version_constraint/max_sensitivity/state/revision/approver`，不含密钥/令牌。
 - **跨核无分布式事务**：两侧各自审批自己的本地表；任一侧可先批准，此时状态为「本端已生效、对端未确认」（控制台按对端 L1/L3 展示对端能力卡是否已包含该能力与版本；不自动替对端审批）。调用只有在两侧都 `active` 时才通过闸 2（§3.6 兼容模式例外）。
 - **申请入口**：控制面 API（下面的提案端点）；控制台 UI 提案见 §3.7（进积压，不随协议先行实现）。
@@ -386,16 +386,16 @@ allowed(A→B, X) =
   - 控制面（回环 + 管理令牌 + ops/approver）：`GET/POST /api/admin/bridge/peers/{id}/capability-grants`；`PATCH /api/admin/bridge/peers/{id}/capability-grants/{grant_id}`；`POST .../{grant_id}/approve`、`.../reject`、`.../suspend`、`.../resume`、`.../revoke`；`GET /api/admin/bridge/capability-grants?state=pending_approval`（待审批队列）。
   - 北向镜像（IdP + `permissions.ops/approver`，只读身份 403）：`/hub/v1/bridge-admin/peers/{id}/capability-grants*` 同语义（与 CTR-N-19 同一模式）。
   - 桥协议（桥令牌）：`GET /hub/v1/bridge/capabilities`（L1 兼容视图，可选）、`GET /hub/v1/bridge/capabilities/{skill_id}/manifest`（L2）、`GET /hub/v1/bridge/capability-card`（L3）；`POST /hub/v1/bridge/delegations` 扩展 v2 信封（§4）。
-- **待拍板**：授权审批默认门槛（双人分离 vs ops+强确认）、是否要求 `domain_owner` 参与、待审批超时默认 7 天（OPEN-01）。
+- **已拍板（OPEN-01 → DEC-169）**：授权审批默认门槛（双人分离 vs ops+强确认）、是否要求 `domain_owner` 参与、待审批超时默认 7 天。
 
 ### 3.5 生效、吊销、过期与在途任务语义
 
-| 事件 | 对 grant 的影响 | 对能力卡/目录的影响 | 对新委派 | 对在途任务（建议默认，OPEN-04） |
+| 事件 | 对 grant 的影响 | 对能力卡/目录的影响 | 对新委派 | 对在途任务（已拍板 OPEN-04 → DEC-172） |
 | --- | --- | --- | --- | --- |
 | 批准（active） | 立即生效（`effective_at_ms`） | L3 新版本 + L1 目录版本更新 | 允许（满足 AND） | 不适用 |
 | 暂停（suspended） | 立即停用 | 新卡不含该能力 | 立即拒绝 `ERR_BRIDGE_CAPABILITY_DENIED`（reason=capability_suspended） | 在 B：绑定该 `(peer, skill)` 且未终态的本地任务取消、待决审批置 canceled；已终态/执行中写步骤按对账收敛，不回滚、不自动重试 |
 | 吊销（revoked，终态） | 立即失效，不可恢复（重新授权需新建 grant） | 新卡不含该能力 | 立即拒绝 `ERR_BRIDGE_CAPABILITY_DENIED`（reason=capability_revoked） | 同上；不自动重试写、不自动二次委派；A 侧对账据实呈现 failed/unknown，不自动 fallback 到其他核 |
-| 过期（expired） | 到 `expires_at_ms` 自动失效 | 新卡不含该能力；续期需重新审批或按策略自动（OPEN-06） | 拒绝（reason=capability_expired） | 同暂停 |
+| 过期（expired） | 到 `expires_at_ms` 自动失效 | 新卡不含该能力；续期需重新审批或按策略自动（OPEN-06 → DEC-174） | 拒绝（reason=capability_expired） | 同暂停 |
 | 对端能力卡过期/验签失败 | 不改变本地 grant | 对端卡失效 | 拒绝 `ERR_BRIDGE_CARD_INVALID` | 已受理任务按 B 本地治理继续/取消，A 对账不静默重路由 |
 | 撤销/暂停在 A 的入站策略 | A 本地立即停用 | A 侧缓存清理 | A 在发出前即拒绝（不发网络请求，无副作用） | 已发出/已受理的按 B 侧规则与 A 对账处理；不自动取消已批准写步骤（避免不明副作用） |
 
@@ -465,7 +465,7 @@ A 核大脑判断「这个任务需要 B 核的能力 X」
 | `federated_subject` | string | v2 是 | 直接调用方联邦主体 `bridge-peer/<origin_core_id>`；必须与 `origin_core_id` 一致（由网关按声明校验） |
 | `origin_task_ref` | object | v2 是 | `{core_id, task_id, run_id, step_id, idempotency_key}`：指向本次跨核委派在发起核的原始任务/步骤（用于 A 对账与审计拼接，不携带业务正文） |
 | `capability_ref` | object | v2 是 | `{domain, skill_id, version, manifest_digest, card_digest, card_version}`：引用已审核的 L2/L3；`skill_id/version` 必须与既有 `target_skill/target_version` 一致 |
-| `budget` | object | 否 | `{owner: "target_core"（默认）或 "origin_core", max_steps?}`；预算归属建议默认 `target_core`（B 的本地预算/限额生效，A 的 `max_steps` 仅为提示上限），不做跨体结算（OPEN-03） |
+| `budget` | object | 否 | `{owner: "target_core"（默认）或 "origin_core", max_steps?}`；预算归属建议默认 `target_core`（B 的本地预算/限额生效，A 的 `max_steps` 仅为提示上限），不做跨体结算（OPEN-03 → DEC-171） |
 | `hop` | object | 否 | `{hop_index, max_hops, allow_subdelegation, path: [{core_id, bridge_id, delegation_id?, received_at_ms?}]}`；缺省等价 `hop_index=1,max_hops=1,allow_subdelegation=false` |
 | `origin_signature` | object | 否 | `{alg:"ed25519", key_id, value}`：发起核对信封规范 JSON 的签名，供下游审计证据；只有当下游已配置根核为对端时才验签（`signature_verified=true/false`），**不作为 C 的授权依据**（C 的授权依据是直接对端 B 与 C 的本地闸） |
 | `requester_subject` / `requester_dept` | string | 保持必填 | 既有字段；在 B 作为不可信来源元数据，仅用于展示、追溯与 `origin_requester` 记录，不用于授权 |
@@ -542,7 +542,7 @@ A 核大脑判断「这个任务需要 B 核的能力 X」
 
 - **状态查询**：既有 `GET /hub/v1/bridge/delegations/{delegation_id}`（仅创建该委托的同一 peer 可查）；返回 `delegation_id, task_id, status, terminal, outcome(succeeded|failed|unknown), reason, summary, approvals[], receipts[]`；可选新增 `correlation_id`、`hop_index`、`root_core_id`、`capability_ref.manifest_digest`。不返回业务原始载荷全文，只给摘要/引用。
 - **A 侧回执与对账**：A 轮询到终态后构造桥签名 `Receipt`（`Kind=command, ToolName=bridge.delegate`，含 `ArgsDigest/IdempotencyKey/TaskId/RunId/StepId/ResultJson/ResultDigest/TraceId`）；`ResultJson` 只增可选 `correlation_id`、`capability_ref`、`hop_count`、`remote_principal` 摘要；A Gateway 既有验签/绑定/`receipt`/`reconcile matched` 流程不变。
-- **三类结果严格区分（拒绝语义，OPEN-04 建议默认）**：
+- **三类结果严格区分（拒绝语义，已拍板 OPEN-04 → DEC-172）**：
 
 | 类别 | 触发 | 协议表现 | B 侧副作用 | A 侧行为 |
 | --- | --- | --- | --- | --- |
@@ -555,7 +555,7 @@ A 核大脑判断「这个任务需要 B 核的能力 X」
 
 ### 4.5 多跳委派（A→B→C）
 
-默认关闭：`max_hops=1`、`allow_subdelegation=false`（OPEN-05 建议默认）。开启需同时满足：
+默认关闭：`max_hops=1`、`allow_subdelegation=false`（已拍板 OPEN-05 → DEC-173）。开启需同时满足：
 
 1. A 的入站策略对应 grant 显式允许 `allow_subdelegation=true` 且 `max_hops ≥ 2`；A 在 v2 信封中声明；
 2. B 本地配置 `bridge.federation.allow_subdelegation=true`（默认 false）且 B 对该委派有本地决定权；
@@ -634,7 +634,7 @@ C 任务（受限主体 bridge:<B>，C 本地审批/执行/回执）◄───
 
 | 编号 | 既有决定/口径 | 对照结果 | 张力与处理建议 |
 | --- | --- | --- | --- |
-| C-01 | **ws-c0f3d9610b / R-20 DEC-135**：星云组网纯界面 + 协议 + 审批，禁止脚本；「不重新部署、不只靠两边各自配——在一个星核里配置，通过协议和审批完成双向配置」；配置动作不走任务审批、进不了 `eval.Gate` | **一致**：能力级授权、暂停、吊销、导入均走控制台/控制面 API + 角色 + 强确认 + 审批人分离 + 审计，不提供脚本入口；跨核侧仍靠协议（能力卡/清单交换、委派）完成，不靠改配置重启；本地审批 = 配置动作审批（不走任务审批） | 需在实现时把「从白名单导入」也放控制台操作而非脚本；控制台 UI 是积压项，但 API/协议先行不能成为绕过 UI 的部署脚本理由；OPEN-01/07 待拍板 |
+| C-01 | **ws-c0f3d9610b / R-20 DEC-135**：星云组网纯界面 + 协议 + 审批，禁止脚本；「不重新部署、不只靠两边各自配——在一个星核里配置，通过协议和审批完成双向配置」；配置动作不走任务审批、进不了 `eval.Gate` | **一致**：能力级授权、暂停、吊销、导入均走控制台/控制面 API + 角色 + 强确认 + 审批人分离 + 审计，不提供脚本入口；跨核侧仍靠协议（能力卡/清单交换、委派）完成，不靠改配置重启；本地审批 = 配置动作审批（不走任务审批） | 需在实现时把「从白名单导入」也放控制台操作而非脚本；控制台 UI 是积压项，但 API/协议先行不能成为绕过 UI 的部署脚本理由；OPEN-01/07 已拍板（DEC-169/DEC-175） |
 | C-02 | **互为客户端模型**（星桥设计 §1.1/§2.1）：A/B 对等，任一核可同时作为发起核与目标核，无主从/无中央控制器 | **一致**：每核同时维护出站暴露表与入站使用表；双向 AND；多跳中 B 既是 A 的被叫核又是 C 的调用核（B 自己审批）；无中心目录/控制器 | 无实质冲突；实现时确保控制面 API/UI 同时支持两方向，不把某一方向做成默认主导 |
 | C-03 | **D52 / star-bridge-design §1.2**：星桥不承担编排；发起核编排器唯一持有整体任务状态，目标核把委托作为本地任务执行；不建跨体 child-run 编排 | **一致**：跨核委派只是 A 任务中的一个显式步骤（`bridge.delegate`），B 只执行本地任务；多跳由 B 自己的任务/大脑决定，不做跨核 child-run 调度器或自动路由 | 需明确「多跳 ≠ 跨核编排服务」：B 的子委派是 B 本地任务的一个步骤，A 不直接控制 C；OPEN-05 默认关闭多跳 |
 | C-04 | **D2 / D50 / v7 §1.3/§13**：「星云联邦生态仍概念保留」；不启用多星体目录、跨体 child run 编排、跨体配额/结算、多租户、统一控制面；C1–C3 回归条件 | **存在口径张力（需用户拍板）**：本次正式化跨核协作协议（分层披露 + 双向授权 + 显式多跳委派）是「星云层」的协议落地，虽不建联邦生态（无全局目录/结算/多租户/统一控制面），但比 R-19 的点对点星桥更接近联邦协作语义 | 如实列出、不擅自推翻：本文与 v7 建议措辞坚持「**星云联邦生态仍概念保留、不启用**」；把本次定位为「点对点/显式多跳的跨核协作协议（R-23 设计定稿）」，能力卡/清单是关系作用域运行时视图而非持久权威目录；是否把 v7 星云行从「概念保留」改为「协作协议设计定稿（联邦生态仍概念保留）」、是否新增 D53/VC-16，列入 OPEN-08 待用户拍板 |
@@ -644,7 +644,7 @@ C 任务（受限主体 bridge:<B>，C 本地审批/执行/回执）◄───
 | C-08 | **DEC-131 概念命名 / D49 / P-07**：界面与文档用具体概念（星核/星桥/星云/星锚/星门），机器标识符不改名（`bridge.v1`、`/hub/v1/bridge/*`、`delegate_allowed_skills`、`act_chain`、`touchpoint_id` 等） | **一致**：新增机器字段 `capability_ref`/`correlation_id`/`federated_subject`/`hop` 等保持英文机器名；文档/界面用「能力授权/出站暴露/入站使用/星核级能力卡/跨核委派/跨核访客主体」等具体概念 | 控制台展示命名建议见下表；不把内部枚举（`pending_approval` 等）直出界面；ID 不改名 |
 | C-09 | **2026-12-26 授权自行决定、待用户复核；用户 2026-12-30 09:29 设计口径（口径账本 ws-77a5aeab07）** | **一致**：本刀只设计不改代码；DEC-141 按授权自行决定待复核；所有待取舍项集中 §8 OPEN 上抛，不擅自定默认 | 拍板前不实现；实现排期建议见 §7.3 |
 | C-10 | **D1/D18 内部平台定位**：企业 agent 中枢服务公司内部业务线，不嵌入对外产品、不做商业产品、不做租户/对外多租户 | **一致**：不引入跨组织/跨租户/跨体结算/商业化；跨核协作为内部多星核部署服务；不改变 D1/D18 定位 | 无实质冲突；v7 措辞保持内部平台口径 |
-| C-11 | **既有审批与治理规则**：写操作默认审批、不可逆双人、无自审批豁免、拒绝必填理由、审批不由模型/agent 代签；跨核双审批不降级 | **一致**：闸 3 明确 B 本地审批独立、A 审批不跨核、`guest-requester` 无审批资格；授权审批配置动作也要求申请人与审批人分离（建议默认，OPEN-01） | 实现时确保 B 的审批人/TTL/急停/接管配置完全本地；不得因请求来自联邦主体而跳过 `PrepareStep`/`AuthorizeCommand` |
+| C-11 | **既有审批与治理规则**：写操作默认审批、不可逆双人、无自审批豁免、拒绝必填理由、审批不由模型/agent 代签；跨核双审批不降级 | **一致**：闸 3 明确 B 本地审批独立、A 审批不跨核、`guest-requester` 无审批资格；授权审批配置动作也要求申请人与审批人分离（已拍板，OPEN-01 → DEC-169） | 实现时确保 B 的审批人/TTL/急停/接管配置完全本地；不得因请求来自联邦主体而跳过 `PrepareStep`/`AuthorizeCommand` |
 | C-12 | **数据边界与敏感度**：S0–S3 唯一分级、缺省 S3、部门隔离/裁剪（R-19 事件/态势已有）；D25/D26 北向兼容 | **一致**：TR-06 敏感度取最小；L2/L3 关系作用域最小披露；回执只给摘要/引用；不新建租户/数据驻留维度 | 注意 L2 的 `inputs_schema` 可能暴露字段名但不应含默认敏感值/样本；实现时由 skill 元数据白名单派生 |
 
 **DEC-131 将来控制台展示命名建议**：
@@ -718,20 +718,20 @@ C 任务（受限主体 bridge:<B>，C 本地审批/执行/回执）◄───
 - **状态**：设计完成（2026-12-30，DEC-141，**待用户拍板 §8；未实现、未改代码、未部署**）；实现顺序建议能力级授权管理先行、跨核委派协议随后；控制台 UI 提案进积压。
 - **验收建议**：`GOMAXPROCS=2 go run ./scripts/check` 全量 PASS（含 `-race -skip-demo`）；既有 `bridge_*` 测试全部回归通过；新增单测/E2E 覆盖 §5.2；双机实测沿用 R-19/R-20（邀请-审批建桥 → 导入 grants → 能力卡/清单 → v2 委派双审批 → 吊销/在途取消 → 多跳默认拒绝/开启通过 → 双链 `valid`）。
 
-> 2026-12-30：OPEN-01..08 已按建议默认经用户确认（账本 `ws-958251c7ec`）。OPEN-02（`guest-requester` + `bridge-peer/<core>` + `act_chain` 扩展）、OPEN-03（预算 owner 默认 `target_core` 不跨体结算）、OPEN-04（三类拒绝语义、撤销/暂停立即拒新并取消在途、不自动重试/fallback）、OPEN-05（默认 `max_hops=1`/`allow_subdelegation=false`，显式开启 + 硬上限 3 + 环路拒绝）已随阶段 2 实现落地（DEC-143，见 §9）；OPEN-01 随阶段 1 落地（DEC-142）；OPEN-06 的 L2/L3 端点、OPEN-07 控制台 UI 与 OPEN-08 的 v7 措辞仍待后续。
+> 2026-12-30：OPEN-01..08 已按建议默认经用户确认（账本 `ws-958251c7ec`；21:00 用户授权按建议默认值通过，正式登记 DEC-169..DEC-176）。OPEN-02（`guest-requester` + `bridge-peer/<core>` + `act_chain` 扩展）、OPEN-03（预算 owner 默认 `target_core` 不跨体结算）、OPEN-04（三类拒绝语义、撤销/暂停立即拒新并取消在途、不自动重试/fallback）、OPEN-05（默认 `max_hops=1`/`allow_subdelegation=false`，显式开启 + 硬上限 3 + 环路拒绝）已随阶段 2 实现落地（DEC-143，见 §9）；OPEN-01 随阶段 1 落地（DEC-142）；OPEN-06 的 L2/L3 端点、OPEN-07 控制台 UI 与 OPEN-08 的 v7 措辞仍待后续。
 
-## 8. 待用户拍板项
+## 8. 拍板项（OPEN-01..08：2026-12-30 用户授权按建议默认值通过 → DEC-169..DEC-176）
 
 | 编号 | 取舍点 | 选项/影响 | 建议 |
 | --- | --- | --- | --- |
-| OPEN-01 | 能力级授权默认粒度与审批门槛 | A. 逐 `(peer, domain, skill, version_constraint)` 精确授权，无通配；创建/变更需 ops/domain_owner 申请 + 非申请人 approver 批准（双人分离）+ 强确认；暂停/吊销即时（强确认+理由）。B. 单 ops + 强确认即可（更快但内控弱）。C. 允许域级/通配批量（方便但放大暴露面） | 建议 A：无默认通配，批量=一条申请显式多选逐条生成；创建/扩权双人分离，吊销即时；配置动作不走任务审批（沿用 R-20） |
-| OPEN-02 | 联邦主体角色与命名 | A. 联邦主体 `bridge-peer/<core_id>`；本地 `Subject=bridge:<peer_id>` 保留；本地受限角色 `guest-requester`（替代/兼容 `requester`）；`act_chain` 按 §4.6 扩展。B. 保留 `requester` 不变，仅加 `federated_subject` 字段。C. 用其他角色名（如 `federation-guest`） | 建议 A：`guest-requester` 语义清晰且最小权限；旧 `requester` 记录/别名保留兼容；界面称「跨核访客」；机器 Subject 不改名 |
-| OPEN-03 | 预算归属规则 | A. 默认 `target_core`：B 的本地任务预算/配额/限流生效，A 的 `budget.max_steps` 仅作提示上限；A 自身 `bridge.delegate` 步骤消耗 A 预算；不做跨体结算。B. 默认 `origin_core`：由 A 承担并下发配额（需跨核配额/计费，超出本设计边界） | 建议 A：不引入跨体结算；B 预算不足可在受理前/执行中按 B 规则拒绝或失败；A 预算独立计 |
-| OPEN-04 | 拒绝/失败语义与撤销后在途任务处理 | A. 三类严格区分（pre-acceptance 4xx 无副作用 / terminal failed 本地治理拒绝 / unknown 人工判定）；吊销/暂停/过期立即拒新请求，并取消绑定该 `(peer, skill)` 的未终态任务与待决审批，不回滚已发生副作用、不自动重试/不自动 fallback。B. 撤销只拒新请求，在途任务全部跑完（副作用面更大）。C. 撤销时也取消已审批未执行步骤并尝试回滚（引入跨核补偿，本设计不做） | 建议 A：与 R-19 隔离语义一致、可测试；拒绝返回固定 reason 枚举不泄漏 B 内部细节；审批拒绝必填理由 |
-| OPEN-05 | 多跳默认上限与子委派许可 | A. 默认 `max_hops=1`、`allow_subdelegation=false`；开启需 A 入站策略显式允许 + B 本地配置显式允许 + 每跳独立授权/审批；硬上限可配置（建议默认最大 3）；拒绝环路。B. 默认允许 2 跳。C. 不支持多跳（永远 1 跳） | 建议 A：默认关闭、按需显式开启；多跳只在「B 自己大脑决定 + 本地审批 + 每跳双方授权」下成立；不做透明路由/自动寻径 |
-| OPEN-06 | 能力卡/清单版本、过期与吊销策略 | A. 能力卡 `card_version` 每对端单调递增、`card_digest/previous_digest` 链、TTL 默认 24h 自动续签；过期后新委派 fail-closed、在途按本地治理；manifest 缓存 TTL 默认 5min；旧卡快照保留供审计重放；吊销/暂停立即生成新卡版本。B. 能力卡不过期（长期有效，仅吊销时变）。C. 卡 TTL 很短（如 1h，刷新频繁） | 建议 A：24h TTL + 心跳/访问续签，兼顾安全与负载；旧版本保留（至少覆盖审计重放窗口，参考 D39 口径按容量/保留策略拍板）；过期即拒绝新委派 |
-| OPEN-07 | 控制台 UI 入口与批量操作方式 | A. 「星桥」页 → 对端详情新增「能力授权」页签：左出站暴露 / 右入站使用双栏矩阵，按域分组逐 skill 展示状态/差异；申请/审批/暂停/吊销/强确认；批量=一条申请多选 skill 逐条生成；待审批进「待我处理」；仅 `federation.enabled=true` 可见。B. 独立全局「跨核授权」页。C. 不做 UI，仅控制面 API | 建议 A；作为积压项排后续批，不随阶段 1/2 强制实现；UI 只调 `/hub/v1/bridge-admin/*` 镜像；不展示密钥/原始载荷；沿用 §6 DEC-131 命名表 |
-| OPEN-08 | 兼容模式、L2/L3 默认开关与 v7 措辞确认 | A. `bridge.federation.enabled=false` 默认（完全现状）；逐对端 `legacy/grants`；`grants` 模式要求双方协商 `deleg.envelope.v2`，否则拒绝启用；从 `delegate_allowed_skills` 控制台导入；v7 建议：星云行注「协作协议设计定稿，联邦生态仍概念保留」，新增 D53/VC-16 + P-01 更新，不改变 D2/D50 边界与不做联邦生态。B. 默认开启新协议（影响既有对端兼容）。C. v7 仅加注不新增 D53/VC-16 | 建议 A：默认关闭、显式启用、旧对端 legacy 不被冒充为三道闸；若同意，后续文档刀按 §7.2 措辞更新 v7（含星云行/D53/VC-16/P-01），本刀不改 v7 正文 |
+| OPEN-01（已拍板 DEC-169） | 能力级授权默认粒度与审批门槛 | A. 逐 `(peer, domain, skill, version_constraint)` 精确授权，无通配；创建/变更需 ops/domain_owner 申请 + 非申请人 approver 批准（双人分离）+ 强确认；暂停/吊销即时（强确认+理由）。B. 单 ops + 强确认即可（更快但内控弱）。C. 允许域级/通配批量（方便但放大暴露面） | 建议 A：无默认通配，批量=一条申请显式多选逐条生成；创建/扩权双人分离，吊销即时；配置动作不走任务审批（沿用 R-20） |
+| OPEN-02（已拍板 DEC-170） | 联邦主体角色与命名 | A. 联邦主体 `bridge-peer/<core_id>`；本地 `Subject=bridge:<peer_id>` 保留；本地受限角色 `guest-requester`（替代/兼容 `requester`）；`act_chain` 按 §4.6 扩展。B. 保留 `requester` 不变，仅加 `federated_subject` 字段。C. 用其他角色名（如 `federation-guest`） | 建议 A：`guest-requester` 语义清晰且最小权限；旧 `requester` 记录/别名保留兼容；界面称「跨核访客」；机器 Subject 不改名 |
+| OPEN-03（已拍板 DEC-171） | 预算归属规则 | A. 默认 `target_core`：B 的本地任务预算/配额/限流生效，A 的 `budget.max_steps` 仅作提示上限；A 自身 `bridge.delegate` 步骤消耗 A 预算；不做跨体结算。B. 默认 `origin_core`：由 A 承担并下发配额（需跨核配额/计费，超出本设计边界） | 建议 A：不引入跨体结算；B 预算不足可在受理前/执行中按 B 规则拒绝或失败；A 预算独立计 |
+| OPEN-04（已拍板 DEC-172） | 拒绝/失败语义与撤销后在途任务处理 | A. 三类严格区分（pre-acceptance 4xx 无副作用 / terminal failed 本地治理拒绝 / unknown 人工判定）；吊销/暂停/过期立即拒新请求，并取消绑定该 `(peer, skill)` 的未终态任务与待决审批，不回滚已发生副作用、不自动重试/不自动 fallback。B. 撤销只拒新请求，在途任务全部跑完（副作用面更大）。C. 撤销时也取消已审批未执行步骤并尝试回滚（引入跨核补偿，本设计不做） | 建议 A：与 R-19 隔离语义一致、可测试；拒绝返回固定 reason 枚举不泄漏 B 内部细节；审批拒绝必填理由 |
+| OPEN-05（已拍板 DEC-173） | 多跳默认上限与子委派许可 | A. 默认 `max_hops=1`、`allow_subdelegation=false`；开启需 A 入站策略显式允许 + B 本地配置显式允许 + 每跳独立授权/审批；硬上限可配置（建议默认最大 3）；拒绝环路。B. 默认允许 2 跳。C. 不支持多跳（永远 1 跳） | 建议 A：默认关闭、按需显式开启；多跳只在「B 自己大脑决定 + 本地审批 + 每跳双方授权」下成立；不做透明路由/自动寻径 |
+| OPEN-06（已拍板 DEC-174） | 能力卡/清单版本、过期与吊销策略 | A. 能力卡 `card_version` 每对端单调递增、`card_digest/previous_digest` 链、TTL 默认 24h 自动续签；过期后新委派 fail-closed、在途按本地治理；manifest 缓存 TTL 默认 5min；旧卡快照保留供审计重放；吊销/暂停立即生成新卡版本。B. 能力卡不过期（长期有效，仅吊销时变）。C. 卡 TTL 很短（如 1h，刷新频繁） | 建议 A：24h TTL + 心跳/访问续签，兼顾安全与负载；旧版本保留（至少覆盖审计重放窗口，参考 D39 口径按容量/保留策略拍板）；过期即拒绝新委派 |
+| OPEN-07（已拍板 DEC-175） | 控制台 UI 入口与批量操作方式 | A. 「星桥」页 → 对端详情新增「能力授权」页签：左出站暴露 / 右入站使用双栏矩阵，按域分组逐 skill 展示状态/差异；申请/审批/暂停/吊销/强确认；批量=一条申请多选 skill 逐条生成；待审批进「待我处理」；仅 `federation.enabled=true` 可见。B. 独立全局「跨核授权」页。C. 不做 UI，仅控制面 API | 建议 A；作为积压项排后续批，不随阶段 1/2 强制实现；UI 只调 `/hub/v1/bridge-admin/*` 镜像；不展示密钥/原始载荷；沿用 §6 DEC-131 命名表 |
+| OPEN-08（已拍板 DEC-176） | 兼容模式、L2/L3 默认开关与 v7 措辞确认 | A. `bridge.federation.enabled=false` 默认（完全现状）；逐对端 `legacy/grants`；`grants` 模式要求双方协商 `deleg.envelope.v2`，否则拒绝启用；从 `delegate_allowed_skills` 控制台导入；v7 建议：星云行注「协作协议设计定稿，联邦生态仍概念保留」，新增 D53/VC-16 + P-01 更新，不改变 D2/D50 边界与不做联邦生态。B. 默认开启新协议（影响既有对端兼容）。C. v7 仅加注不新增 D53/VC-16 | 建议 A：默认关闭、显式启用、旧对端 legacy 不被冒充为三道闸；若同意，后续文档刀按 §7.2 措辞更新 v7（含星云行/D53/VC-16/P-01），本刀不改 v7 正文 |
 
 ## 9. 本刀记录（变更/验证/并行核查）
 
