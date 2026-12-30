@@ -1,0 +1,12 @@
+{
+    "steps":  [
+                  {
+                      "tool":  "armops.host_status",
+                      "params":  {
+
+                                 },
+                      "reason":  "只读查询 ARM linuxdeploy chroot 主机的负载、运行时长、CPU 数、进程总数与内存水位",
+                      "expected_impact":  "只读，无副作用"
+                  }
+              ]
+}

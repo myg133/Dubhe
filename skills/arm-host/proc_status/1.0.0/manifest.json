@@ -1,0 +1,27 @@
+{
+    "skill_id":  "proc_status",
+    "version":  "1.0.0",
+    "name":  "进程清单查询",
+    "purpose":  "只读枚举 ARM chroot 主机的 /proc 进程清单（pid/ppid/comm/state/rss），不含命令行参数",
+    "summary":  "适用于 ARM chroot 星锚的进程巡检：只读调用 armops.proc_list，按 rss 或 pid 排序返回有界进程列表（默认 50 条、上限 200 条）；只暴露 comm 与 RSS，不暴露命令行参数以免泄露凭证；hidepid=2 下非 root 只能看到本 uid 可见进程；无审批、无副作用。",
+    "inputs":  "limit（可选，默认 50，上限 200）、sort（可选，rss 或 pid，默认 rss）",
+    "outputs":  "total、count、truncated、limit、sort、processes[]（pid/ppid/comm/state/rss_kib）",
+    "side_effects":  "只读：armops.proc_list（READ_ONLY，S1，无审批、无副作用）",
+    "system":  "arm-host",
+    "permissions":  [
+                        "armops.read"
+                    ],
+    "sensitivity":  "S1",
+    "bound_mcp_server":  "armops",
+    "bound_tools":  [
+                        "armops.proc_list"
+                    ],
+    "category":  "os-operations",
+    "tags":  [
+                 "arm",
+                 "chroot",
+                 "read",
+                 "proc-status"
+             ],
+    "procedure_file":  "procedure.json"
+}

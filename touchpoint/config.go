@@ -328,6 +328,7 @@ func (c *Config) ApplyDefaults() {
 		}
 		applyHostMemoryDefaults(s)
 		applyDesktopSourceDefaults(s)
+		applyArmSourceDefaults(s)
 	}
 }
 

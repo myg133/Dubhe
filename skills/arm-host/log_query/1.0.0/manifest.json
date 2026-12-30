@@ -1,0 +1,27 @@
+{
+    "skill_id":  "log_query",
+    "version":  "1.0.0",
+    "name":  "白名单日志尾部查询",
+    "purpose":  "只读读取白名单日志文件尾部有界内容并逐行脱敏",
+    "summary":  "适用于 ARM chroot 星锚的日志巡检（journal 不可用）：只读调用 armops.log_tail，从白名单日志（syslog、auth、daemon、charge、ddns、aria2）尾部读取有界行（默认 50、上限 200、64KiB 字节上限），逐行脱敏 token/password/authorization/JWT/sk- 等模式，拒绝白名单外路径与符号链接；无审批、无副作用。",
+    "inputs":  "name（必填，白名单日志名：syslog/auth/daemon/charge/ddns/aria2）、lines（可选，默认 50，上限 200）",
+    "outputs":  "name、path、size_bytes、count、total_lines、truncated、redacted_lines、lines[]（已脱敏）",
+    "side_effects":  "只读：armops.log_tail（READ_ONLY，S1，无审批、无副作用）",
+    "system":  "arm-host",
+    "permissions":  [
+                        "armops.read"
+                    ],
+    "sensitivity":  "S1",
+    "bound_mcp_server":  "armops",
+    "bound_tools":  [
+                        "armops.log_tail"
+                    ],
+    "category":  "os-operations",
+    "tags":  [
+                 "arm",
+                 "chroot",
+                 "read",
+                 "log-query"
+             ],
+    "procedure_file":  "procedure.json"
+}

@@ -54,6 +54,8 @@ func validateSourceConfig(s SourceConfig) error {
 		return validateMemorySource(s)
 	case SourceKindDesktopPresence:
 		return validateDesktopSource(s)
+	case SourceKindArmPowerNet, SourceKindArmCron:
+		return validateArmSource(s)
 	default:
 		return nil
 	}

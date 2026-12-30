@@ -1,0 +1,12 @@
+{
+    "steps":  [
+                  {
+                      "tool":  "armops.proc_list",
+                      "params":  {
+
+                                 },
+                      "reason":  "只读枚举 ARM chroot 主机的 /proc 进程清单（pid/ppid/comm/state/rss），不含命令行参数",
+                      "expected_impact":  "只读，无副作用"
+                  }
+              ]
+}

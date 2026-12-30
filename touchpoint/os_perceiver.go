@@ -73,6 +73,10 @@ func (t *Touchpoint) runOSSourcePoller(ctx context.Context, src SourceConfig) {
 			t.pollHostMemorySource(ctx, src)
 		case SourceKindDesktopPresence:
 			t.pollDesktopPresenceSource(ctx, src)
+		case SourceKindArmPowerNet:
+			t.pollArmPowerNetSource(ctx, src)
+		case SourceKindArmCron:
+			t.pollArmCronSource(ctx, src)
 		}
 		select {
 		case <-ctx.Done():

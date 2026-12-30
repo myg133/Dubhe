@@ -1,0 +1,27 @@
+{
+    "skill_id":  "service_status",
+    "version":  "1.0.0",
+    "name":  "白名单服务状态查询",
+    "purpose":  "只读查询白名单服务在 chroot 环境中的运行状态（可见 /proc comm、/etc/init.d 与 pid 文件提示），不启停服务",
+    "summary":  "适用于无 systemd 的 chroot 环境服务巡检：只读调用 armops.service_status，按白名单（cron、ssh、rsyslog、easytier-core、xray）匹配 /proc 进程 comm 与 /etc/init.d 脚本存在性，返回可见匹配进程、state、PID 列表与数量、pid 文件提示（hidepid=2 下非 root 看不到 root 进程）；不启停任何服务；无审批、无副作用。",
+    "inputs":  "name（可选，白名单服务名：cron/ssh/rsyslog/easytier-core/xray；省略返回全部）",
+    "outputs":  "count、source、units[]（name/running/count/pids/init_script/init_script_present）",
+    "side_effects":  "只读：armops.service_status（READ_ONLY，S1，无审批、无副作用）",
+    "system":  "arm-host",
+    "permissions":  [
+                        "armops.read"
+                    ],
+    "sensitivity":  "S1",
+    "bound_mcp_server":  "armops",
+    "bound_tools":  [
+                        "armops.service_status"
+                    ],
+    "category":  "os-operations",
+    "tags":  [
+                 "arm",
+                 "chroot",
+                 "read",
+                 "service-status"
+             ],
+    "procedure_file":  "procedure.json"
+}

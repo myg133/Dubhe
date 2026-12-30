@@ -1,0 +1,12 @@
+{
+    "steps":  [
+                  {
+                      "tool":  "armops.service_status",
+                      "params":  {
+
+                                 },
+                      "reason":  "只读查询白名单服务在 chroot 环境中的运行状态（按 /proc comm 与 /etc/init.d 判断），不启停服务",
+                      "expected_impact":  "只读，无副作用"
+                  }
+              ]
+}

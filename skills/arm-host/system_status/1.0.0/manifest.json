@@ -1,0 +1,27 @@
+{
+    "skill_id":  "system_status",
+    "version":  "1.0.0",
+    "name":  "ARM chroot 主机状态查询",
+    "purpose":  "只读查询 ARM linuxdeploy chroot 主机的负载、运行时长、CPU 数、进程总数与内存水位",
+    "summary":  "适用于 ARM chroot 星锚（无 systemd/journal）的主机巡检：只读调用 armops.host_status，返回 /proc/loadavg 负载、/proc/uptime 运行时长、CPU 数、/proc 进程总数与 /proc/meminfo 内存水位（总量/可用/已用/swap）；无审批、无副作用。",
+    "inputs":  "无",
+    "outputs":  "load（load1/load5/load15/running/total_tasks）、uptime_sec、cpu_count、proc_count、memory（total_kib/free_kib/available_kib/used_kib/used_pct/available_pct/swap_total_kib/swap_free_kib/swap_used_pct）",
+    "side_effects":  "只读：armops.host_status（READ_ONLY，S1，无审批、无副作用）",
+    "system":  "arm-host",
+    "permissions":  [
+                        "armops.read"
+                    ],
+    "sensitivity":  "S1",
+    "bound_mcp_server":  "armops",
+    "bound_tools":  [
+                        "armops.host_status"
+                    ],
+    "category":  "os-operations",
+    "tags":  [
+                 "arm",
+                 "chroot",
+                 "read",
+                 "system-status"
+             ],
+    "procedure_file":  "procedure.json"
+}
