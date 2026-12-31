@@ -133,13 +133,21 @@ func (c *MCPClient) ListTools(ctx context.Context) ([]MCPTool, error) {
 }
 
 func (c *MCPClient) CallTool(ctx context.Context, name string, args map[string]any) (*MCPToolResult, error) {
+	return c.CallToolWithMeta(ctx, name, args, nil)
+}
+
+func (c *MCPClient) CallToolWithMeta(ctx context.Context, name string, args map[string]any, meta map[string]any) (*MCPToolResult, error) {
 	if args == nil {
 		args = map[string]any{}
 	}
 	start := time.Now()
 	ctx, span := obs.StartSpan(ctx, "mcp.call", "touchpoint.mcp", map[string]string{"tool": name})
 	var out MCPToolResult
-	err := c.rpc(ctx, "tools/call", map[string]any{"name": name, "arguments": args}, &out)
+	params := map[string]any{"name": name, "arguments": args}
+	if len(meta) > 0 {
+		params["_meta"] = map[string]any{"agentos": meta}
+	}
+	err := c.rpc(ctx, "tools/call", params, &out)
 	outcome := "ok"
 	status := "ok"
 	if err != nil {

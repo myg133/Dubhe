@@ -166,6 +166,8 @@ func buildFiles(p *plan) (map[string][]byte, *ExitError) {
 		"internal/anchor/backend.go":        backendSrc,
 		"internal/anchor/server.go":         generatedServerGo,
 		"internal/anchor/server_test.go":    generatedServerTestGo,
+		"internal/anchor/audit.go":          restoreGeneratedSource(generatedAuditGo),
+		"internal/anchor/audit_test.go":     restoreGeneratedSource(generatedAuditTestGo),
 	}
 	if p.opts.ResponseWhitelist {
 		goFiles["internal/anchor/response_whitelist_test.go"] = generatedResponseWhitelistTestGo
@@ -179,6 +181,9 @@ func buildFiles(p *plan) (map[string][]byte, *ExitError) {
 		goFiles["internal/anchor/cli_exec.go"] = restoreGeneratedSource(generatedCLIExecGo)
 		goFiles["internal/anchor/cli_exec_test.go"] = restoreGeneratedSource(generatedCLIExecTestGo)
 		goFiles["internal/anchor/cli_glue.go"] = cliGlueTemplate
+		goFiles["internal/anchor/cli_proc_windows.go"] = restoreGeneratedSource(generatedCLIProcWindowsGo)
+		goFiles["internal/anchor/cli_proc_linux.go"] = restoreGeneratedSource(generatedCLIProcLinuxGo)
+		goFiles["internal/anchor/cli_proc_darwin.go"] = restoreGeneratedSource(generatedCLIProcDarwinGo)
 	}
 	if p.tmpl.ID == "ui" {
 		for name, src := range uiDesktopFileTemplates() {

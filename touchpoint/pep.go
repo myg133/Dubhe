@@ -457,7 +457,7 @@ func (t *Touchpoint) pepExecute(ctx context.Context, cmd *pb.Command) *pb.Receip
 		r.Reason = "circuit_open: " + cmd.ToolName
 	} else {
 		defer permit.release()
-		res, callErr := t.mcp.CallTool(callCtx, cmd.ToolName, args)
+		res, callErr := t.mcp.CallToolWithMeta(callCtx, cmd.ToolName, args, toolCallMeta(cmd))
 		if callErr != nil {
 			permit.failure()
 			r.Outcome = "failed"
@@ -504,6 +504,17 @@ func (t *Touchpoint) pepExecute(ctx context.Context, cmd *pb.Command) *pb.Receip
 		}
 	}
 	return r
+}
+
+func toolCallMeta(cmd *pb.Command) map[string]any {
+	meta := map[string]any{}
+	if cmd.CommandId != "" {
+		meta["command_ref"] = cmd.CommandId
+	}
+	if cmd.Approval != nil && cmd.Approval.ApprovalId != "" {
+		meta["approval_ref"] = cmd.Approval.ApprovalId
+	}
+	return meta
 }
 
 func applyLoopResult(r *pb.Receipt, res loopRunResult, t *Touchpoint) {

@@ -20,6 +20,13 @@ type cliImportParam struct {
 	Description string   `json:"description,omitempty"`
 }
 
+type cliImportSudo struct {
+	Enabled bool       `json:"enabled"`
+	Binary  string     `json:"binary,omitempty"`
+	User    string     `json:"user,omitempty"`
+	Rules   [][]string `json:"rules,omitempty"`
+}
+
 type cliImportCommand struct {
 	ID                 string                    `json:"id"`
 	SkillID            string                    `json:"skill_id,omitempty"`
@@ -43,6 +50,8 @@ type cliImportCommand struct {
 	Idempotent         *bool                     `json:"idempotent,omitempty"`
 	Rollback           string                    `json:"rollback,omitempty"`
 	StdinMode          string                    `json:"stdin_mode,omitempty"`
+	Sudo               *cliImportSudo            `json:"sudo,omitempty"`
+	Capabilities       []string                  `json:"capabilities,omitempty"`
 }
 
 type cliImportManifest struct {
@@ -61,12 +70,13 @@ type cliImportPlan struct {
 }
 
 var (
-	cliImpIDPattern     = regexp.MustCompile(`^[a-z][a-z0-9_-]{1,63}$`)
-	cliImpSkillPattern  = regexp.MustCompile(`^[a-z][a-z0-9._-]{0,63}$`)
-	cliImpSHA256Pattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	cliImpParamPattern  = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
-	cliImpEnvPattern    = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,63}$`)
-	cliImpSubPattern    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`)
+	cliImpIDPattern       = regexp.MustCompile(`^[a-z][a-z0-9_-]{1,63}$`)
+	cliImpSkillPattern    = regexp.MustCompile(`^[a-z][a-z0-9._-]{0,63}$`)
+	cliImpSHA256Pattern   = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	cliImpParamPattern    = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
+	cliImpEnvPattern      = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,63}$`)
+	cliImpSubPattern      = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`)
+	cliImpSudoUserPattern = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)
 )
 
 func parseCLIImport(opts Options) (*cliImportPlan, error) {
@@ -336,7 +346,237 @@ func cliImportValidateCommand(c *cliImportCommand) error {
 	if err := cliImportValidateArgs(c); err != nil {
 		return err
 	}
+	if err := cliImportValidateCapabilities(c); err != nil {
+		return err
+	}
+	if err := cliImportValidateSudo(c); err != nil {
+		return err
+	}
 	return cliImportValidatePolicy(c)
+}
+
+func cliImportValidateCapabilities(c *cliImportCommand) error {
+	if len(c.Capabilities) > 16 {
+		return errors.New("too many capabilities")
+	}
+	seen := map[string]bool{}
+	for _, name := range c.Capabilities {
+		if !cliKnownCapability(name) {
+			return errors.New("unknown capability " + name)
+		}
+		if seen[name] {
+			return errors.New("duplicate capability " + name)
+		}
+		seen[name] = true
+	}
+	if c.Sudo != nil && c.Sudo.Enabled && len(c.Capabilities) > 0 {
+		return errors.New("command must not combine sudo and capabilities")
+	}
+	return nil
+}
+
+func cliImportValidateSudo(c *cliImportCommand) error {
+	if c.Sudo == nil || !c.Sudo.Enabled {
+		return cliImportValidateSudoDisabled(c.Sudo)
+	}
+	if err := cliImportValidateSudoHeader(c); err != nil {
+		return err
+	}
+	if len(c.Sudo.Rules) == 0 || len(c.Sudo.Rules) > 16 {
+		return errors.New("sudo requires 1..16 exact rules")
+	}
+	for _, rule := range c.Sudo.Rules {
+		if err := cliImportValidateSudoRule(c, rule); err != nil {
+			return err
+		}
+	}
+	return cliImportValidateSudoExpansion(c)
+}
+
+func cliImportValidateSudoDisabled(s *cliImportSudo) error {
+	if s != nil && (s.Binary != "" || s.User != "" || len(s.Rules) > 0) {
+		return errors.New("disabled sudo must not declare binary, user or rules")
+	}
+	return nil
+}
+
+func cliImportValidateSudoHeader(c *cliImportCommand) error {
+	if err := cliImportValidateSudoBinary(c.Sudo); err != nil {
+		return err
+	}
+	if c.Sudo.User != "" && !cliImpSudoUserPattern.MatchString(c.Sudo.User) {
+		return errors.New("invalid sudo user")
+	}
+	return nil
+}
+
+func cliImportValidateSudoExpansion(c *cliImportCommand) error {
+	expanded, err := cliImportExpandSudoRules(c)
+	if err != nil {
+		return err
+	}
+	if len(expanded) == 0 || len(expanded) > 128 {
+		return errors.New("sudo rules exceed expansion limit")
+	}
+	return nil
+}
+
+func cliImportValidateSudoBinary(s *cliImportSudo) error {
+	bin := s.Binary
+	if bin == "" {
+		bin = "/usr/bin/sudo"
+	}
+	if len(bin) > 1024 || strings.ContainsRune(bin, 0) || strings.ContainsAny(bin, "\r\n*?") || !isAbsManifestPath(bin) || strings.Contains(bin, "..") {
+		return errors.New("invalid sudo binary path")
+	}
+	return nil
+}
+
+func cliImportValidateSudoRule(c *cliImportCommand, rule []string) error {
+	if len(rule) == 0 || len(rule) > 33 {
+		return errors.New("sudo rule must have 1..33 tokens")
+	}
+	if rule[0] != c.Executable {
+		return errors.New("sudo rule must start with the exact executable")
+	}
+	if cliImportForbiddenSudoExe(strings.ToLower(cliImportBase(rule[0]))) {
+		return errors.New("sudo rule forbids shell or interpreter executable")
+	}
+	for _, tok := range rule {
+		if err := cliImportValidateSudoToken(c, tok); err != nil {
+			return err
+		}
+	}
+	if len(rule) == 1 && len(c.ArgTemplate) > 0 {
+		return errors.New("sudo rule omits required arguments")
+	}
+	return nil
+}
+
+func cliImportBase(p string) string {
+	idx := strings.LastIndexAny(p, `/\`)
+	if idx < 0 {
+		return p
+	}
+	return p[idx+1:]
+}
+
+func cliImportValidateSudoToken(c *cliImportCommand, tok string) error {
+	if tok == "" || len(tok) > 256 || strings.ContainsRune(tok, 0) || strings.ContainsAny(tok, "\r\n\t *?[]") {
+		return errors.New("invalid sudo rule token")
+	}
+	if strings.EqualFold(tok, "ALL") {
+		return errors.New("sudo rule must not contain ALL")
+	}
+	if strings.HasPrefix(tok, "{") || strings.HasSuffix(tok, "}") {
+		if !strings.HasPrefix(tok, "{") || !strings.HasSuffix(tok, "}") || len(tok) < 3 {
+			return errors.New("malformed sudo placeholder")
+		}
+		name := tok[1 : len(tok)-1]
+		p, ok := c.Params[name]
+		if !ok || len(p.Enum) == 0 {
+			return errors.New("sudo placeholder requires enum param")
+		}
+	}
+	return nil
+}
+
+func cliImportForbiddenSudoExe(base string) bool {
+	switch base {
+	case "sh", "bash", "zsh", "dash", "ksh", "fish", "csh", "tcsh", "env", "sudo", "su", "doas",
+		"python", "python3", "perl", "ruby", "php", "node", "cmd", "cmd.exe", "powershell", "powershell.exe", "pwsh", "pwsh.exe":
+		return true
+	}
+	return false
+}
+
+func cliImportExpandSudoRules(c *cliImportCommand) ([][]string, error) {
+	out := [][]string{}
+	for _, rule := range c.Sudo.Rules {
+		expanded, err := cliImportExpandOneSudoRule(c, rule)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, expanded...)
+		if len(out) > 128 {
+			return nil, errors.New("sudo rules exceed expansion limit")
+		}
+	}
+	return out, nil
+}
+
+func cliImportExpandOneSudoRule(c *cliImportCommand, rule []string) ([][]string, error) {
+	acc := [][]string{{}}
+	for _, tok := range rule {
+		values := []string{tok}
+		if strings.HasPrefix(tok, "{") && strings.HasSuffix(tok, "}") {
+			name := tok[1 : len(tok)-1]
+			p, ok := c.Params[name]
+			if !ok || len(p.Enum) == 0 {
+				return nil, errors.New("sudo placeholder requires enum param")
+			}
+			values = p.Enum
+		}
+		next := make([][]string, 0, len(acc)*len(values))
+		for _, prefix := range acc {
+			for _, v := range values {
+				row := append([]string(nil), prefix...)
+				row = append(row, v)
+				next = append(next, row)
+			}
+		}
+		acc = next
+	}
+	return acc, nil
+}
+
+func cliImportSudoersContent(p *plan) string {
+	if p.cliImport == nil {
+		return ""
+	}
+	lines := []string{}
+	seen := map[string]bool{}
+	for _, c := range p.cliImport.Manifest.CLICommands {
+		if c.Sudo == nil || !c.Sudo.Enabled {
+			continue
+		}
+		expanded, err := cliImportExpandSudoRules(&c)
+		if err != nil {
+			continue
+		}
+		runas := c.Sudo.User
+		if runas == "" {
+			runas = "root"
+		}
+		for _, rule := range expanded {
+			line := "agentos-tp ALL=(" + runas + ") NOPASSWD: " + strings.Join(rule, " ")
+			if !seen[line] {
+				seen[line] = true
+				lines = append(lines, line)
+			}
+		}
+	}
+	sort.Strings(lines)
+	if len(lines) == 0 {
+		return ""
+	}
+	return strings.Join(lines, "\n") + "\n"
+}
+
+func cliKnownCapability(name string) bool {
+	switch name {
+	case "CAP_CHOWN", "CAP_DAC_OVERRIDE", "CAP_DAC_READ_SEARCH", "CAP_FOWNER", "CAP_FSETID",
+		"CAP_KILL", "CAP_SETGID", "CAP_SETUID", "CAP_SETPCAP", "CAP_LINUX_IMMUTABLE",
+		"CAP_NET_BIND_SERVICE", "CAP_NET_BROADCAST", "CAP_NET_ADMIN", "CAP_NET_RAW",
+		"CAP_IPC_LOCK", "CAP_IPC_OWNER", "CAP_SYS_MODULE", "CAP_SYS_RAWIO", "CAP_SYS_CHROOT",
+		"CAP_SYS_PTRACE", "CAP_SYS_PACCT", "CAP_SYS_ADMIN", "CAP_SYS_BOOT", "CAP_SYS_NICE",
+		"CAP_SYS_RESOURCE", "CAP_SYS_TIME", "CAP_SYS_TTY_CONFIG", "CAP_MKNOD", "CAP_LEASE",
+		"CAP_AUDIT_WRITE", "CAP_AUDIT_CONTROL", "CAP_SETFCAP", "CAP_MAC_OVERRIDE", "CAP_MAC_ADMIN",
+		"CAP_SYSLOG", "CAP_WAKE_ALARM", "CAP_BLOCK_SUSPEND", "CAP_AUDIT_READ", "CAP_PERFMON",
+		"CAP_BPF", "CAP_CHECKPOINT_RESTORE":
+		return true
+	}
+	return false
 }
 
 func cliImportValidatePath(c *cliImportCommand) error {

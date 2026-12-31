@@ -284,15 +284,18 @@ func (p *plan) applyCLIImport() {
 
 func buildPolicyMap(tmpl TemplateSpec, p *plan) map[string]any {
 	estopFile := "var/" + p.opts.ID + "-estop.latch"
+	auditFile := "var/" + p.opts.ID + "-audit.jsonl"
 	if p.tmpl.ID == "ui" {
 		estopFile = uiInstallRoot(p) + `\anchor-estop.latch`
+		auditFile = uiInstallRoot(p) + `\anchor-audit.jsonl`
 	}
 	pol := map[string]any{
 		"estop_file":      estopFile,
+		"audit_file":      auditFile,
 		"rate_per_minute": 60,
 		"base_url":        p.baseURL,
 	}
-	keys := []string{"allowed_services", "allowed_paths", "allowed_commands", "allowed_targets", "sql_templates", "allowed_hosts"}
+	keys := []string{"allowed_services", "allowed_paths", "allowed_commands", "allowed_targets", "sql_templates", "allowed_hosts", "allowed_capabilities"}
 	for _, k := range keys {
 		list := tmpl.PolicyLists[k]
 		if list == nil {

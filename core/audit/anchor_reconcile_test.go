@@ -1,0 +1,126 @@
+package audit
+
+import (
+	"encoding/json"
+	"testing"
+
+	"agentos/shared/sign"
+)
+
+func buildAnchorRecords(t *testing.T, specs []AnchorAuditRecord) []AnchorAuditRecord {
+	t.Helper()
+	prev := "genesis"
+	out := make([]AnchorAuditRecord, 0, len(specs))
+	for i, rec := range specs {
+		rec.Component = "anchor-mcp"
+		rec.AnchorID = "erp-anchor"
+		rec.System = "erp"
+		rec.Seq = uint64(i + 1)
+		rec.AuditID = "aud-" + string(rune('0'+i+1))
+		rec.PrevHash = prev
+		h, err := AnchorAuditRecordHash(prev, rec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec.RecordHash = h
+		prev = h
+		out = append(out, rec)
+	}
+	return out
+}
+
+func TestAnchorAuditChainAndReconcile(t *testing.T) {
+	args := map[string]any{"order_id": "A-1"}
+	argsDigest, err := sign.DigestValue(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := map[string]any{"rows": 1, "status": "ok"}
+	resultDigest, err := sign.DigestValue(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deniedArgs, _ := sign.DigestValue(map[string]any{"id": "bad"})
+	recs := buildAnchorRecords(t, []AnchorAuditRecord{
+		{TimestampMs: 1000, EventType: "anchor_init", Tool: "anchor.init", Decision: "allowed", Outcome: "started"},
+		{TimestampMs: 1100, EventType: "tool_call", Tool: "erp.order_lookup", Decision: "allowed", Outcome: "succeeded", ArgsDigest: argsDigest, ResultDigest: resultDigest},
+		{TimestampMs: 1200, EventType: "tool_call", Tool: "erp.order_update", Decision: "denied", Outcome: "denied", Reason: "out_of_territory", ArgsDigest: deniedArgs},
+	})
+	export, err := AnchorExportFromRecords(recs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	core := []Record{
+		{EventType: TypeReceipt, TouchpointID: "erp-anchor", ReceiptID: "rcpt-1", Decision: "allowed", ArgsDigest: argsDigest, ResultDigest: resultDigest, Detail: "outcome=succeeded side_effect=true idempotent_replay=false reason=", TimestampMs: 1150},
+		{EventType: TypeReceipt, TouchpointID: "erp-anchor", ReceiptID: "rcpt-2", Decision: "allowed", ArgsDigest: deniedArgs, Detail: "outcome=failed side_effect=false idempotent_replay=false reason=tool_error: out_of_territory", TimestampMs: 1250},
+		{EventType: TypeReceipt, TouchpointID: "erp-anchor", ReceiptID: "rcpt-pep", Decision: "denied", ArgsDigest: argsDigest, Detail: "outcome=denied side_effect=false idempotent_replay=false reason=permission_denied", TimestampMs: 1300},
+		{EventType: TypeCommand, TouchpointID: "erp-anchor", Decision: "dispatched", ArgsDigest: argsDigest, Detail: "tool=erp.order_lookup", TimestampMs: 1050},
+	}
+	report := ReconcileAnchorAudit(core, export, AnchorReconcileOptions{MaxSkewMs: 60000})
+	if !report.OK || !report.ChainValid || report.Matched != 2 || report.LocalCount != 2 || report.CoreReceiptCount != 2 {
+		t.Fatalf("unexpected reconcile report: %+v", report)
+	}
+	if len(report.LocalOnlySeqs) != 0 || len(report.CoreOnlyReceiptID) != 0 {
+		t.Fatalf("unexpected unmatched entries: %+v", report)
+	}
+}
+
+func TestAnchorAuditReconcileDetectsTamperMissingAndExtra(t *testing.T) {
+	args := map[string]any{"x": 1}
+	argsDigest, _ := sign.DigestValue(args)
+	resultDigest, _ := sign.DigestValue(map[string]any{"ok": true})
+	recs := buildAnchorRecords(t, []AnchorAuditRecord{
+		{TimestampMs: 2000, EventType: "tool_call", Tool: "sys.read", Decision: "allowed", Outcome: "succeeded", ArgsDigest: argsDigest, ResultDigest: resultDigest},
+	})
+	export, err := AnchorExportFromRecords(recs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	core := []Record{{EventType: TypeReceipt, TouchpointID: "erp-anchor", ReceiptID: "rcpt-ok", Decision: "allowed", ArgsDigest: argsDigest, ResultDigest: resultDigest, Detail: "outcome=succeeded reason=", TimestampMs: 2100}}
+	report := ReconcileAnchorAudit(core, export, AnchorReconcileOptions{})
+	if !report.OK {
+		t.Fatalf("expected clean match: %+v", report)
+	}
+	missing := ReconcileAnchorAudit(nil, export, AnchorReconcileOptions{})
+	if missing.OK || len(missing.LocalOnlySeqs) != 1 || missing.LocalOnlySeqs[0] != 1 {
+		t.Fatalf("missing core receipts must be reported: %+v", missing)
+	}
+	extraDigest, _ := sign.DigestValue(map[string]any{"x": 2})
+	extra := append(append([]Record{}, core...), Record{EventType: TypeReceipt, TouchpointID: "erp-anchor", ReceiptID: "rcpt-extra", Decision: "allowed", ArgsDigest: extraDigest, ResultDigest: resultDigest, Detail: "outcome=succeeded reason=", TimestampMs: 2100})
+	reportExtra := ReconcileAnchorAudit(extra, export, AnchorReconcileOptions{})
+	if reportExtra.OK || len(reportExtra.CoreOnlyReceiptID) != 1 || reportExtra.CoreOnlyReceiptID[0] != "rcpt-extra" {
+		t.Fatalf("extra core receipt must be reported: %+v", reportExtra)
+	}
+	tampered := append([]AnchorAuditRecord{}, recs...)
+	tampered[0].Decision = "denied"
+	tamperedExport := export
+	tamperedExport.Records = tampered
+	reportTamper := ReconcileAnchorAudit(core, tamperedExport, AnchorReconcileOptions{})
+	if reportTamper.OK || reportTamper.ChainValid {
+		t.Fatalf("tampered local audit must fail chain validation: %+v", reportTamper)
+	}
+	raw, _ := json.Marshal(export)
+	parsed, err := ParseAnchorAuditExport(raw)
+	if err != nil || !parsed.OK || parsed.Count != 1 {
+		t.Fatalf("parse export failed: %+v %v", parsed, err)
+	}
+}
+
+func TestAnchorAuditJSONLParse(t *testing.T) {
+	recs := buildAnchorRecords(t, []AnchorAuditRecord{
+		{TimestampMs: 3000, EventType: "anchor_init", Tool: "anchor.init", Decision: "allowed", Outcome: "started"},
+	})
+	raw := []byte{}
+	for _, rec := range recs {
+		line, err := json.Marshal(rec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw = append(raw, line...)
+		raw = append(raw, '\n')
+	}
+	parsed, err := ParseAnchorAuditJSONL(raw)
+	if err != nil || len(parsed) != 1 || parsed[0].Seq != 1 {
+		t.Fatalf("parse jsonl failed: %+v %v", parsed, err)
+	}
+}

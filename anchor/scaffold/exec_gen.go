@@ -62,6 +62,9 @@ func addExecManifestFiles(files map[string][]byte, p *plan) {
 			raw = p.cliImport.Raw
 		}
 		files["cli_commands/manifest.json"] = raw
+		if sudoers := cliImportSudoersContent(p); sudoers != "" {
+			files["deploy/"+p.opts.ID+".sudoers.example"] = []byte(sudoers)
+		}
 	}
 }
 
@@ -99,7 +102,7 @@ func (b *Backend) CallCLICommand(def ToolDef, args map[string]any) (map[string]a
 	if dir == "" {
 		dir = "cli_commands"
 	}
-	exec, err := NewCLIExecutor(dir, b.Policy.AllowedCommands, b.Policy.AllowedPaths)
+	exec, err := NewCLIExecutor(dir, b.Policy.AllowedCommands, b.Policy.AllowedPaths, b.Policy.AllowedCapabilities)
 	if err != nil {
 		return nil, err
 	}

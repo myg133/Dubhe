@@ -87,15 +87,17 @@ import (
 )
 
 type Policy struct {
-	AllowedServices []string ` + "`json:\"allowed_services\"`" + `
-	AllowedPaths    []string ` + "`json:\"allowed_paths\"`" + `
-	AllowedCommands []string ` + "`json:\"allowed_commands\"`" + `
-	AllowedTargets  []string ` + "`json:\"allowed_targets\"`" + `
-	SQLTemplates    []string ` + "`json:\"sql_templates\"`" + `
-	AllowedHosts    []string ` + "`json:\"allowed_hosts\"`" + `
-	BaseURL         string   ` + "`json:\"base_url\"`" + `
-	EstopFile       string   ` + "`json:\"estop_file\"`" + `
-	RatePerMinute   int      ` + "`json:\"rate_per_minute\"`" + `
+	AllowedServices     []string ` + "`json:\"allowed_services\"`" + `
+	AllowedPaths        []string ` + "`json:\"allowed_paths\"`" + `
+	AllowedCommands     []string ` + "`json:\"allowed_commands\"`" + `
+	AllowedTargets      []string ` + "`json:\"allowed_targets\"`" + `
+	SQLTemplates        []string ` + "`json:\"sql_templates\"`" + `
+	AllowedHosts        []string ` + "`json:\"allowed_hosts\"`" + `
+	AllowedCapabilities []string ` + "`json:\"allowed_capabilities\"`" + `
+	BaseURL             string   ` + "`json:\"base_url\"`" + `
+	EstopFile           string   ` + "`json:\"estop_file\"`" + `
+	AuditFile           string   ` + "`json:\"audit_file\"`" + `
+	RatePerMinute       int      ` + "`json:\"rate_per_minute\"`" + `
 }
 
 func LoadPolicy(path string) (Policy, bool, error) {
@@ -116,6 +118,12 @@ func LoadPolicy(path string) (Policy, bool, error) {
 	var pol Policy
 	if err := json.Unmarshal(raw, &pol); err != nil {
 		return Policy{}, false, err
+	}
+	if strings.TrimSpace(pol.AuditFile) == "" {
+		pol.AuditFile = "var/" + AnchorID + "-audit.jsonl"
+	}
+	if env := strings.TrimSpace(os.Getenv("AGENTOS_ANCHOR_AUDIT_FILE")); env != "" {
+		pol.AuditFile = env
 	}
 	return pol, true, nil
 }
@@ -162,18 +170,19 @@ func (p Policy) EstopActive() bool {
 
 func (p Policy) Territory() map[string]any {
 	return map[string]any{
-		"allowed_services": append([]string(nil), p.AllowedServices...),
-		"allowed_paths":    append([]string(nil), p.AllowedPaths...),
-		"allowed_commands": append([]string(nil), p.AllowedCommands...),
-		"allowed_targets":  append([]string(nil), p.AllowedTargets...),
-		"sql_templates":    append([]string(nil), p.SQLTemplates...),
-		"allowed_hosts":    append([]string(nil), p.AllowedHosts...),
+		"allowed_services":     append([]string(nil), p.AllowedServices...),
+		"allowed_paths":        append([]string(nil), p.AllowedPaths...),
+		"allowed_commands":     append([]string(nil), p.AllowedCommands...),
+		"allowed_targets":      append([]string(nil), p.AllowedTargets...),
+		"sql_templates":        append([]string(nil), p.SQLTemplates...),
+		"allowed_hosts":        append([]string(nil), p.AllowedHosts...),
+		"allowed_capabilities": append([]string(nil), p.AllowedCapabilities...),
 	}
 }
 
 func (p Policy) TerritoryCount() int {
 	seen := map[string]bool{}
-	for _, list := range [][]string{p.AllowedServices, p.AllowedPaths, p.AllowedCommands, p.AllowedTargets, p.SQLTemplates, p.AllowedHosts} {
+	for _, list := range [][]string{p.AllowedServices, p.AllowedPaths, p.AllowedCommands, p.AllowedTargets, p.SQLTemplates, p.AllowedHosts, p.AllowedCapabilities} {
 		for _, item := range list {
 			if strings.TrimSpace(item) != "" {
 				seen[item] = true
@@ -185,7 +194,7 @@ func (p Policy) TerritoryCount() int {
 
 func (p Policy) TerritoryNames() []string {
 	seen := map[string]bool{}
-	for _, list := range [][]string{p.AllowedServices, p.AllowedTargets, p.AllowedCommands, p.SQLTemplates, p.AllowedPaths} {
+	for _, list := range [][]string{p.AllowedServices, p.AllowedTargets, p.AllowedCommands, p.SQLTemplates, p.AllowedPaths, p.AllowedCapabilities} {
 		for _, item := range list {
 			if strings.TrimSpace(item) != "" {
 				seen[item] = true
@@ -323,6 +332,7 @@ type Backend struct {
 	limiter      *rateLimiter
 	client       *http.Client
 	started      time.Time
+	audit        *AuditLog
 }
 
 func NewBackend(policyPath string) (*Backend, error) {
@@ -330,7 +340,11 @@ func NewBackend(policyPath string) (*Backend, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Backend{
+	auditLog, err := NewAuditLog(pol.AuditFile)
+	if err != nil {
+		return nil, errors.New("local_audit_failed")
+	}
+	b := &Backend{
 		Policy: pol, PolicyLoaded: loaded, limiter: newRateLimiter(),
 		client: &http.Client{
 			Timeout: 10 * time.Second,
@@ -338,8 +352,15 @@ func NewBackend(policyPath string) (*Backend, error) {
 				return http.ErrUseLastResponse
 			},
 		},
-		started: time.Now(),
-	}, nil
+		started: time.Now(), audit: auditLog,
+	}
+	if _, aerr := b.audit.Append(AuditRecord{
+		EventType: "anchor_init", Tool: "anchor.init", Decision: "allowed", Outcome: "started",
+		ArgsDigest: auditDigestValue(map[string]any{"policy_loaded": loaded}),
+	}); aerr != nil {
+		return nil, errors.New("local_audit_failed")
+	}
+	return b, nil
 }
 
 func (b *Backend) Ready() error {
@@ -347,6 +368,18 @@ func (b *Backend) Ready() error {
 }
 
 func (b *Backend) Invoke(def ToolDef, args map[string]any) (map[string]any, error) {
+	return b.InvokeWithMeta(def, args, AuditMeta{})
+}
+
+func (b *Backend) InvokeWithMeta(def ToolDef, args map[string]any, meta AuditMeta) (map[string]any, error) {
+	res, callErr := b.invokeTool(def, args)
+	if aerr := b.recordAudit(def, args, res, callErr, meta); aerr != nil {
+		return nil, errors.New("local_audit_failed")
+	}
+	return res, callErr
+}
+
+func (b *Backend) invokeTool(def ToolDef, args map[string]any) (map[string]any, error) {
 	if b.Policy.EstopActive() {
 		return nil, errors.New("local_estop")
 	}
@@ -365,6 +398,43 @@ func (b *Backend) Invoke(def ToolDef, args map[string]any) (map[string]any, erro
 	default:
 		return nil, fmt.Errorf("unknown tool kind %q", def.Kind)
 	}
+}
+
+func (b *Backend) recordAudit(def ToolDef, args map[string]any, res map[string]any, callErr error, meta AuditMeta) error {
+	if b.audit == nil {
+		return nil
+	}
+	rec := AuditRecord{
+		EventType: "tool_call", Tool: def.Name, ToolKind: def.Kind,
+		ArgsDigest: auditDigestValue(args), CommandRef: meta.CommandRef,
+		ApprovalRef: meta.ApprovalRef, SessionRef: meta.SessionRef,
+	}
+	if callErr != nil {
+		reason := callErr.Error()
+		if len(reason) > 300 {
+			reason = reason[:300]
+		}
+		rec.Reason = reason
+		rec.Decision = "allowed"
+		rec.Outcome = "failed"
+		if auditIsDenial(reason) {
+			rec.Decision = "denied"
+			rec.Outcome = "denied"
+		}
+	} else {
+		rec.Decision = "allowed"
+		rec.Outcome = "succeeded"
+		rec.ResultDigest = auditDigestValue(res)
+	}
+	_, err := b.audit.Append(rec)
+	return err
+}
+
+func (b *Backend) AuditExport(afterSeq uint64, limit int) (AuditExport, error) {
+	if b.audit == nil {
+		return AuditExport{OK: true, AnchorID: AnchorID, System: System, Records: []AuditRecord{}, Chain: AuditChainInfo{Valid: true, Count: 0, HeadHash: auditGenesisHash()}}, nil
+	}
+	return b.audit.Export(afterSeq, limit)
 }
 
 func (b *Backend) Health() map[string]any {
@@ -553,6 +623,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"strconv"
 )
 
 const ProtocolVersion = "2026-07-28"
@@ -602,7 +673,38 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /mcp", s.handleRPC)
 	mux.HandleFunc("GET /healthz", s.handleHealthz)
 	mux.HandleFunc("GET /readyz", s.handleReadyz)
+	mux.HandleFunc("GET /audit/export", s.handleAuditExport)
 	return mux
+}
+
+func (s *Server) handleAuditExport(w http.ResponseWriter, r *http.Request) {
+	afterSeq := uint64(0)
+	if raw := r.URL.Query().Get("after_seq"); raw != "" {
+		v, err := strconv.ParseUint(raw, 10, 64)
+		if err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			writeJSON(w, map[string]any{"ok": false, "error": "invalid_after_seq"})
+			return
+		}
+		afterSeq = v
+	}
+	limit := 1000
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		v, err := strconv.Atoi(raw)
+		if err != nil || v < 1 || v > 5000 {
+			w.WriteHeader(http.StatusBadRequest)
+			writeJSON(w, map[string]any{"ok": false, "error": "invalid_limit"})
+			return
+		}
+		limit = v
+	}
+	export, err := s.backend.AuditExport(afterSeq, limit)
+	if err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		writeJSON(w, map[string]any{"ok": false, "error": "audit_export_failed", "chain": export.Chain})
+		return
+	}
+	writeJSON(w, export)
 }
 
 func writeJSON(w http.ResponseWriter, v any) {
@@ -673,6 +775,7 @@ func (s *Server) callTool(raw json.RawMessage) (*toolResult, *rpcError) {
 	var params struct {
 		Name      string         ` + "`json:\"name\"`" + `
 		Arguments map[string]any ` + "`json:\"arguments\"`" + `
+		Meta      map[string]any ` + "`json:\"_meta\"`" + `
 	}
 	if err := json.Unmarshal(raw, &params); err != nil {
 		return nil, &rpcError{Code: -32602, Message: "invalid params"}
@@ -684,7 +787,7 @@ func (s *Server) callTool(raw json.RawMessage) (*toolResult, *rpcError) {
 	if !ok {
 		return nil, &rpcError{Code: -32602, Message: "unknown tool: " + params.Name}
 	}
-	data, err := s.backend.Invoke(def, params.Arguments)
+	data, err := s.backend.InvokeWithMeta(def, params.Arguments, auditMetaFromRPC(params.Meta))
 	if err != nil {
 		return errorResult(err.Error()), nil
 	}
@@ -717,7 +820,9 @@ func testServer(t *testing.T) *httptest.Server {
 	t.Helper()
 	dir := t.TempDir()
 	policy := filepath.Join(dir, "policy.json")
-	if err := os.WriteFile(policy, []byte(` + "`{\"rate_per_minute\":100,\"estop_file\":\"\"}`" + `), 0o644); err != nil {
+	auditFile := filepath.Join(dir, "audit.jsonl")
+	rawPolicy, _ := json.Marshal(map[string]any{"rate_per_minute": 100, "estop_file": "", "audit_file": auditFile})
+	if err := os.WriteFile(policy, rawPolicy, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	backend, err := NewBackend(policy)

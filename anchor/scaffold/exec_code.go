@@ -1380,7 +1380,22 @@ var (
 	cliParamPattern  = regexp.MustCompile({{BT}}^[a-z][a-z0-9_]{0,63}${{BT}})
 	cliEnvPattern    = regexp.MustCompile({{BT}}^[A-Za-z_][A-Za-z0-9_]{0,63}${{BT}})
 	cliSubPattern    = regexp.MustCompile({{BT}}^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}${{BT}})
+	cliSudoUserPattern = regexp.MustCompile({{BT}}^[a-z_][a-z0-9_-]{0,31}${{BT}})
 )
+
+type CLISudo struct {
+	Enabled bool       {{BT}}json:"enabled"{{BT}}
+	Binary  string     {{BT}}json:"binary,omitempty"{{BT}}
+	User    string     {{BT}}json:"user,omitempty"{{BT}}
+	Rules   [][]string {{BT}}json:"rules,omitempty"{{BT}}
+}
+
+type cliRunSpec struct {
+	Path      string
+	Args      []string
+	Caps      []uintptr
+	Elevation string
+}
 
 type CLIParam struct {
 	Type        string   {{BT}}json:"type"{{BT}}
@@ -1415,6 +1430,8 @@ type CLICommand struct {
 	Idempotent         *bool               {{BT}}json:"idempotent,omitempty"{{BT}}
 	Rollback           string              {{BT}}json:"rollback,omitempty"{{BT}}
 	StdinMode          string              {{BT}}json:"stdin_mode,omitempty"{{BT}}
+	Sudo               *CLISudo            {{BT}}json:"sudo,omitempty"{{BT}}
+	Capabilities       []string            {{BT}}json:"capabilities,omitempty"{{BT}}
 }
 
 type CLIManifest struct {
@@ -1427,10 +1444,11 @@ type cliPrepared struct {
 }
 
 type CLIExecutor struct {
-	Manifest        *CLIManifest
-	AllowedCommands map[string]bool
-	AllowedPaths    []string
-	commands        map[string]*cliPrepared
+	Manifest            *CLIManifest
+	AllowedCommands     map[string]bool
+	AllowedPaths        []string
+	AllowedCapabilities map[string]bool
+	commands            map[string]*cliPrepared
 }
 
 func LoadCLIManifestFile(path string) (*CLIManifest, error) {
@@ -1504,7 +1522,256 @@ func cliValidateCommand(c *CLICommand) error {
 	if err := cliValidateArgs(c); err != nil {
 		return err
 	}
+	if err := cliValidateCapabilities(c); err != nil {
+		return err
+	}
+	if err := cliValidateSudo(c); err != nil {
+		return err
+	}
 	return cliValidatePolicy(c)
+}
+
+func cliValidateCapabilities(c *CLICommand) error {
+	if len(c.Capabilities) > 16 {
+		return errors.New("too many capabilities")
+	}
+	seen := map[string]bool{}
+	for _, name := range c.Capabilities {
+		if _, ok := cliCapabilityNumber(name); !ok {
+			return errors.New("unknown capability " + name)
+		}
+		if seen[name] {
+			return errors.New("duplicate capability " + name)
+		}
+		seen[name] = true
+	}
+	if c.Sudo != nil && c.Sudo.Enabled && len(c.Capabilities) > 0 {
+		return errors.New("command must not combine sudo and capabilities")
+	}
+	return nil
+}
+
+func cliValidateSudo(c *CLICommand) error {
+	if c.Sudo == nil || !c.Sudo.Enabled {
+		if c.Sudo != nil && (c.Sudo.Binary != "" || c.Sudo.User != "" || len(c.Sudo.Rules) > 0) {
+			return errors.New("disabled sudo must not declare binary, user or rules")
+		}
+		return nil
+	}
+	if err := cliValidateSudoBinary(c.Sudo); err != nil {
+		return err
+	}
+	if c.Sudo.User != "" && !cliSudoUserPattern.MatchString(c.Sudo.User) {
+		return errors.New("invalid sudo user")
+	}
+	if len(c.Sudo.Rules) == 0 || len(c.Sudo.Rules) > 16 {
+		return errors.New("sudo requires 1..16 exact rules")
+	}
+	for _, rule := range c.Sudo.Rules {
+		if err := cliValidateSudoRule(c, rule); err != nil {
+			return err
+		}
+	}
+	expanded, err := cliExpandSudoRules(c)
+	if err != nil {
+		return err
+	}
+	if len(expanded) == 0 || len(expanded) > 128 {
+		return errors.New("sudo rules exceed expansion limit")
+	}
+	return nil
+}
+
+func cliValidateSudoBinary(s *CLISudo) error {
+	bin := s.Binary
+	if bin == "" {
+		bin = "/usr/bin/sudo"
+	}
+	if len(bin) > 1024 || strings.ContainsRune(bin, 0) || strings.ContainsAny(bin, "\r\n*?") || !cliManifestAbsPath(bin) || strings.Contains(bin, "..") {
+		return errors.New("invalid sudo binary path")
+	}
+	return nil
+}
+
+func cliValidateSudoRule(c *CLICommand, rule []string) error {
+	if len(rule) == 0 || len(rule) > 33 {
+		return errors.New("sudo rule must have 1..33 tokens")
+	}
+	if rule[0] != c.Executable {
+		return errors.New("sudo rule must start with the exact executable")
+	}
+	base := strings.ToLower(filepath.Base(rule[0]))
+	if cliSudoForbiddenExe(base) {
+		return errors.New("sudo rule forbids shell or interpreter executable")
+	}
+	for _, tok := range rule {
+		if err := cliValidateSudoToken(c, tok); err != nil {
+			return err
+		}
+	}
+	if len(rule) == 1 && len(c.ArgTemplate) > 0 {
+		return errors.New("sudo rule omits required arguments")
+	}
+	return nil
+}
+
+func cliValidateSudoToken(c *CLICommand, tok string) error {
+	if tok == "" || len(tok) > 256 || strings.ContainsRune(tok, 0) || strings.ContainsAny(tok, "\r\n\t *?[]") {
+		return errors.New("invalid sudo rule token")
+	}
+	if strings.EqualFold(tok, "ALL") {
+		return errors.New("sudo rule must not contain ALL")
+	}
+	if strings.HasPrefix(tok, "{") || strings.HasSuffix(tok, "}") {
+		if !strings.HasPrefix(tok, "{") || !strings.HasSuffix(tok, "}") || len(tok) < 3 {
+			return errors.New("malformed sudo placeholder")
+		}
+		name := tok[1 : len(tok)-1]
+		p, ok := c.Params[name]
+		if !ok || len(p.Enum) == 0 {
+			return errors.New("sudo placeholder requires enum param")
+		}
+		return nil
+	}
+	return nil
+}
+
+func cliSudoForbiddenExe(base string) bool {
+	switch base {
+	case "sh", "bash", "zsh", "dash", "ksh", "fish", "csh", "tcsh", "env", "sudo", "su", "doas",
+		"python", "python3", "perl", "ruby", "php", "node", "cmd", "cmd.exe", "powershell", "powershell.exe", "pwsh", "pwsh.exe":
+		return true
+	}
+	return false
+}
+
+func cliExpandSudoRules(c *CLICommand) ([][]string, error) {
+	out := [][]string{}
+	for _, rule := range c.Sudo.Rules {
+		expanded, err := cliExpandOneSudoRule(c, rule)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, expanded...)
+		if len(out) > 128 {
+			return nil, errors.New("sudo rules exceed expansion limit")
+		}
+	}
+	return out, nil
+}
+
+func cliExpandOneSudoRule(c *CLICommand, rule []string) ([][]string, error) {
+	acc := [][]string{{}}
+	for _, tok := range rule {
+		values := []string{tok}
+		if strings.HasPrefix(tok, "{") && strings.HasSuffix(tok, "}") {
+			name := tok[1 : len(tok)-1]
+			p, ok := c.Params[name]
+			if !ok || len(p.Enum) == 0 {
+				return nil, errors.New("sudo placeholder requires enum param")
+			}
+			values = p.Enum
+		}
+		next := make([][]string, 0, len(acc)*len(values))
+		for _, prefix := range acc {
+			for _, v := range values {
+				row := append([]string(nil), prefix...)
+				row = append(row, v)
+				next = append(next, row)
+			}
+		}
+		acc = next
+	}
+	return acc, nil
+}
+
+func cliCapabilityNumber(name string) (uintptr, bool) {
+	switch name {
+	case "CAP_CHOWN":
+		return 0, true
+	case "CAP_DAC_OVERRIDE":
+		return 1, true
+	case "CAP_DAC_READ_SEARCH":
+		return 2, true
+	case "CAP_FOWNER":
+		return 3, true
+	case "CAP_FSETID":
+		return 4, true
+	case "CAP_KILL":
+		return 5, true
+	case "CAP_SETGID":
+		return 6, true
+	case "CAP_SETUID":
+		return 7, true
+	case "CAP_SETPCAP":
+		return 8, true
+	case "CAP_LINUX_IMMUTABLE":
+		return 9, true
+	case "CAP_NET_BIND_SERVICE":
+		return 10, true
+	case "CAP_NET_BROADCAST":
+		return 11, true
+	case "CAP_NET_ADMIN":
+		return 12, true
+	case "CAP_NET_RAW":
+		return 13, true
+	case "CAP_IPC_LOCK":
+		return 14, true
+	case "CAP_IPC_OWNER":
+		return 15, true
+	case "CAP_SYS_MODULE":
+		return 16, true
+	case "CAP_SYS_RAWIO":
+		return 17, true
+	case "CAP_SYS_CHROOT":
+		return 18, true
+	case "CAP_SYS_PTRACE":
+		return 19, true
+	case "CAP_SYS_PACCT":
+		return 20, true
+	case "CAP_SYS_ADMIN":
+		return 21, true
+	case "CAP_SYS_BOOT":
+		return 22, true
+	case "CAP_SYS_NICE":
+		return 23, true
+	case "CAP_SYS_RESOURCE":
+		return 24, true
+	case "CAP_SYS_TIME":
+		return 25, true
+	case "CAP_SYS_TTY_CONFIG":
+		return 26, true
+	case "CAP_MKNOD":
+		return 27, true
+	case "CAP_LEASE":
+		return 28, true
+	case "CAP_AUDIT_WRITE":
+		return 29, true
+	case "CAP_AUDIT_CONTROL":
+		return 30, true
+	case "CAP_SETFCAP":
+		return 31, true
+	case "CAP_MAC_OVERRIDE":
+		return 32, true
+	case "CAP_MAC_ADMIN":
+		return 33, true
+	case "CAP_SYSLOG":
+		return 34, true
+	case "CAP_WAKE_ALARM":
+		return 35, true
+	case "CAP_BLOCK_SUSPEND":
+		return 36, true
+	case "CAP_AUDIT_READ":
+		return 37, true
+	case "CAP_PERFMON":
+		return 38, true
+	case "CAP_BPF":
+		return 39, true
+	case "CAP_CHECKPOINT_RESTORE":
+		return 40, true
+	default:
+		return 0, false
+	}
 }
 
 func cliManifestAbsPath(p string) bool {
@@ -1794,7 +2061,7 @@ func CLIInputSchema(c CLICommand) map[string]any {
 	return schema
 }
 
-func NewCLIExecutor(commandsDir string, allowedCommands []string, allowedPaths []string) (*CLIExecutor, error) {
+func NewCLIExecutor(commandsDir string, allowedCommands []string, allowedPaths []string, allowedCapabilities []string) (*CLIExecutor, error) {
 	m, err := LoadCLIManifestDir(commandsDir)
 	if err != nil {
 		return nil, errors.New("cli_commands_invalid")
@@ -1802,11 +2069,17 @@ func NewCLIExecutor(commandsDir string, allowedCommands []string, allowedPaths [
 	e := &CLIExecutor{
 		Manifest: m, AllowedCommands: map[string]bool{},
 		AllowedPaths: append([]string(nil), allowedPaths...),
-		commands:     map[string]*cliPrepared{},
+		AllowedCapabilities: map[string]bool{},
+		commands:            map[string]*cliPrepared{},
 	}
 	for _, id := range allowedCommands {
 		if id != "" {
 			e.AllowedCommands[id] = true
+		}
+	}
+	for _, name := range allowedCapabilities {
+		if _, ok := cliCapabilityNumber(name); ok {
+			e.AllowedCapabilities[name] = true
 		}
 	}
 	for i := range m.CLICommands {
@@ -1844,7 +2117,107 @@ func (e *CLIExecutor) Execute(commandID string, args map[string]any) (map[string
 	if err != nil {
 		return nil, err
 	}
-	return cliRunCommand(p, exe, hashHex, argv)
+	spec, err := cliPrepareExecution(p.Command, exe, argv, bound, e.AllowedCapabilities)
+	if err != nil {
+		return nil, err
+	}
+	return cliRunCommand(p, exe, hashHex, argv, spec)
+}
+
+func cliPrepareExecution(cmd CLICommand, exe string, argv []string, bound map[string]string, allowedCaps map[string]bool) (cliRunSpec, error) {
+	spec := cliRunSpec{Path: exe, Args: append([]string(nil), argv...), Elevation: "none"}
+	if err := cliApplyCapabilities(cmd, allowedCaps, &spec); err != nil {
+		return spec, err
+	}
+	if cmd.Sudo == nil || !cmd.Sudo.Enabled {
+		return spec, nil
+	}
+	if !cliSudoSupported() {
+		return spec, errors.New("sudo_unsupported")
+	}
+	return cliBuildSudoSpec(cmd, exe, argv)
+}
+
+func cliBuildSudoSpec(cmd CLICommand, exe string, argv []string) (cliRunSpec, error) {
+	expanded, err := cliExpandSudoRules(&cmd)
+	if err != nil {
+		return cliRunSpec{}, errors.New("cli_template_invalid")
+	}
+	full := append([]string{exe}, argv...)
+	if !cliSudoRuleMatch(expanded, full) {
+		return cliRunSpec{}, errors.New("sudo_not_allowed")
+	}
+	sudoPath, err := cliResolveSudoBinary(cmd.Sudo.Binary)
+	if err != nil {
+		return cliRunSpec{}, err
+	}
+	args := []string{"-n"}
+	if cmd.Sudo.User != "" {
+		args = append(args, "-u", cmd.Sudo.User)
+	}
+	args = append(args, exe)
+	args = append(args, argv...)
+	return cliRunSpec{Path: sudoPath, Args: args, Elevation: "sudo"}, nil
+}
+
+func cliApplyCapabilities(cmd CLICommand, allowedCaps map[string]bool, spec *cliRunSpec) error {
+	if len(cmd.Capabilities) == 0 {
+		return nil
+	}
+	nums := make([]uintptr, 0, len(cmd.Capabilities))
+	for _, name := range cmd.Capabilities {
+		n, ok := cliCapabilityNumber(name)
+		if !ok {
+			return errors.New("capability_not_allowed")
+		}
+		if !allowedCaps[name] {
+			return errors.New("capability_not_allowed")
+		}
+		nums = append(nums, n)
+	}
+	if !cliCapsSupported() {
+		return errors.New("capability_unsupported")
+	}
+	spec.Caps = nums
+	spec.Elevation = "capabilities"
+	return nil
+}
+
+func cliSudoRuleMatch(rules [][]string, full []string) bool {
+	for _, rule := range rules {
+		if len(rule) != len(full) {
+			continue
+		}
+		ok := true
+		for i := range rule {
+			if rule[i] != full[i] {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			return true
+		}
+	}
+	return false
+}
+
+func cliResolveSudoBinary(bin string) (string, error) {
+	if bin == "" {
+		bin = "/usr/bin/sudo"
+	}
+	p := filepath.Clean(bin)
+	if !filepath.IsAbs(p) {
+		return "", errors.New("sudo_unavailable")
+	}
+	if resolved, err := filepath.EvalSymlinks(p); err == nil {
+		p = resolved
+	}
+	info, err := os.Stat(p)
+	if err != nil || !info.Mode().IsRegular() {
+		return "", errors.New("sudo_unavailable")
+	}
+	return p, nil
 }
 
 func cliBindArgs(cmd CLICommand, args map[string]any) (map[string]string, error) {
@@ -2118,7 +2491,7 @@ func cliFilteredEnv(names []string) []string {
 	return env
 }
 
-func cliRunCommand(p *cliPrepared, exe, hashHex string, argv []string) (map[string]any, error) {
+func cliRunCommand(p *cliPrepared, exe, hashHex string, argv []string, spec cliRunSpec) (map[string]any, error) {
 	cmd := p.Command
 	start := time.Now()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(cmd.TimeoutMs)*time.Millisecond)
@@ -2126,11 +2499,18 @@ func cliRunCommand(p *cliPrepared, exe, hashHex string, argv []string) (map[stri
 	budget := &cliOutputBudget{remaining: cmd.MaxOutputBytes, cancel: cancel}
 	stdoutBuf := &bytes.Buffer{}
 	stderrBuf := &bytes.Buffer{}
-	proc := exec.CommandContext(ctx, exe, argv...)
+	proc := exec.CommandContext(ctx, spec.Path, spec.Args...)
 	proc.Dir = cmd.Cwd
 	proc.Env = cliFilteredEnv(cmd.EnvAllowlist)
 	proc.Stdout = &cliStreamWriter{budget: budget, buf: stdoutBuf}
 	proc.Stderr = &cliStreamWriter{budget: budget, buf: stderrBuf}
+	proc.Cancel = func() error {
+		return cliKillProcessTree(proc.Process)
+	}
+	proc.WaitDelay = 2 * time.Second
+	if err := cliApplyProcessAttrs(proc, spec.Caps); err != nil {
+		return nil, err
+	}
 	runErr := proc.Run()
 	elapsed := time.Since(start).Milliseconds()
 	if budget.isExceeded() {
@@ -2146,10 +2526,10 @@ func cliRunCommand(p *cliPrepared, exe, hashHex string, argv []string) (map[stri
 		}
 		return nil, errors.New("command_exec_failed")
 	}
-	return cliEvidenceResult(p, hashHex, argv, stdoutBuf.Bytes(), stderrBuf.Bytes(), elapsed)
+	return cliEvidenceResult(p, hashHex, argv, spec.Elevation, stdoutBuf.Bytes(), stderrBuf.Bytes(), elapsed)
 }
 
-func cliEvidenceResult(p *cliPrepared, hashHex string, argv []string, rawOut, rawErr []byte, elapsed int64) (map[string]any, error) {
+func cliEvidenceResult(p *cliPrepared, hashHex string, argv []string, elevation string, rawOut, rawErr []byte, elapsed int64) (map[string]any, error) {
 	cmd := p.Command
 	outText, redOut := cliRedactText(string(rawOut), p.Redact)
 	errText, redErr := cliRedactText(string(rawErr), p.Redact)
@@ -2159,6 +2539,7 @@ func cliEvidenceResult(p *cliPrepared, hashHex string, argv []string, rawOut, ra
 	evidence := map[string]any{
 		"command_id": cmd.ID, "executable_sha256": hashHex,
 		"subcommand": cmd.Subcommand, "args_digest": argsDigest,
+		"elevation":      elevation,
 		"exit_code":     0,
 		"stdout_sha256": cliSHA256Hex(rawOut), "stdout_bytes": len(rawOut),
 		"stderr_sha256": cliSHA256Hex(rawErr), "stderr_bytes": len(rawErr),
@@ -2208,11 +2589,25 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 )
+
+func TestMain(m *testing.M) {
+	if os.Getenv("AGENTOS_CLI_FAKE_SUDO") == "1" {
+		logPath := os.Getenv("AGENTOS_CLI_FAKE_SUDO_LOG")
+		raw, _ := json.Marshal(os.Args[1:])
+		if logPath != "" {
+			_ = os.WriteFile(logPath, raw, 0o600)
+		}
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
 
 func TestCLIHelperProcess(t *testing.T) {
 	if os.Getenv("AGENTOS_CLI_HELPER") != "1" {
@@ -2228,6 +2623,12 @@ func TestCLIHelperProcess(t *testing.T) {
 			os.Exit(2)
 		}
 		fmt.Println("echo:" + parts[1])
+		os.Exit(0)
+	case "emit":
+		if len(parts) < 2 {
+			os.Exit(2)
+		}
+		fmt.Println("emit:" + parts[1])
 		os.Exit(0)
 	case "mark":
 		if len(parts) < 2 {
@@ -2250,6 +2651,32 @@ func TestCLIHelperProcess(t *testing.T) {
 		os.Exit(0)
 	case "fail":
 		os.Exit(3)
+	case "tree":
+		if len(parts) < 2 {
+			os.Exit(2)
+		}
+		exe, err := os.Executable()
+		if err != nil {
+			os.Exit(2)
+		}
+		child := exec.Command(exe, "-test.run=TestCLIHelperProcess", "--", "child", parts[1])
+		child.Stdout = os.Stdout
+		child.Stderr = os.Stderr
+		_ = child.Run()
+		os.Exit(0)
+	case "child":
+		if len(parts) < 2 {
+			os.Exit(2)
+		}
+		for i := 0; i < 40; i++ {
+			f, err := os.OpenFile(parts[1], os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+			if err == nil {
+				_, _ = f.WriteString("x")
+				_ = f.Close()
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		os.Exit(0)
 	default:
 		os.Exit(2)
 	}
@@ -2319,6 +2746,14 @@ func cliTestManifest(t *testing.T) CLIManifest {
 		cliTestCommand(exe, hash, cwd, "cli_secret", "secret"),
 		cliTestCommand(exe, hash, cwd, "cli_bad_hash", "echo"),
 		cliTestCommand(exe, hash, cwd, "cli_bad_path", "echo"),
+		cliSudoTestCommand(exe, hash, cwd),
+		cliTestCommand(exe, hash, cwd, "cli_cap", "echo"),
+		cliTreeTestCommand(exe, hash, cwd),
+	}
+	for i := range cmds {
+		if cmds[i].ID == "cli_cap" {
+			cmds[i].Capabilities = []string{"CAP_NET_BIND_SERVICE"}
+		}
 	}
 	for i := range cmds {
 		switch cmds[i].ID {
@@ -2344,6 +2779,31 @@ func cliTestManifest(t *testing.T) CLIManifest {
 	return CLIManifest{CLICommands: cmds}
 }
 
+func cliSudoTestCommand(exe, hash, cwd string) CLICommand {
+	return CLICommand{
+		ID: "cli_sudo", Executable: exe, ExecutableSHA256: hash, Cwd: cwd,
+		ArgTemplate:    []string{"-test.run=TestCLIHelperProcess", "--", "emit", "{unit}"},
+		Params:         map[string]CLIParam{"unit": {Type: "string", Enum: []string{"cron.service", "rsyslog.service"}, MaxLength: cliTestIntPtr(64)}},
+		TimeoutMs:      5000,
+		EnvAllowlist:   []string{"AGENTOS_CLI_HELPER", "SYSTEMROOT", "TEMP", "TMP", "AGENTOS_CLI_FAKE_SUDO", "AGENTOS_CLI_FAKE_SUDO_LOG"},
+		MaxOutputBytes: 65536,
+		SideEffect:     "read_only", Sensitivity: "S1", Approval: "none",
+		Sudo: &CLISudo{Enabled: true, Binary: exe, Rules: [][]string{{exe, "-test.run=TestCLIHelperProcess", "--", "emit", "cron.service"}}},
+	}
+}
+
+func cliTreeTestCommand(exe, hash, cwd string) CLICommand {
+	return CLICommand{
+		ID: "cli_tree", Executable: exe, ExecutableSHA256: hash, Cwd: cwd,
+		ArgTemplate:    []string{"-test.run=TestCLIHelperProcess", "--", "tree", "{marker}"},
+		Params:         map[string]CLIParam{"marker": {Type: "string", Pattern: {{BT}}^[A-Za-z0-9_./:\\-]{1,240}${{BT}}, MaxLength: cliTestIntPtr(240)}},
+		TimeoutMs:      1200,
+		EnvAllowlist:   []string{"AGENTOS_CLI_HELPER", "SYSTEMROOT", "TEMP", "TMP"},
+		MaxOutputBytes: 65536,
+		SideEffect:     "read_only", Sensitivity: "S1", Approval: "none",
+	}
+}
+
 func cliTestWriteManifest(t *testing.T, m CLIManifest) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -2364,8 +2824,8 @@ func cliTestExecutor(t *testing.T) *CLIExecutor {
 		t.Fatalf("test manifest invalid: %v", err)
 	}
 	dir := cliTestWriteManifest(t, m)
-	allowed := []string{"cli_echo", "cli_mark", "cli_sleep", "cli_flood", "cli_env", "cli_secret", "cli_bad_hash", "cli_bad_path", "cli_missing"}
-	exec, err := NewCLIExecutor(dir, allowed, []string{filepath.Dir(m.CLICommands[0].Executable)})
+	allowed := []string{"cli_echo", "cli_mark", "cli_sleep", "cli_flood", "cli_env", "cli_secret", "cli_bad_hash", "cli_bad_path", "cli_missing", "cli_sudo", "cli_cap", "cli_tree"}
+	exec, err := NewCLIExecutor(dir, allowed, []string{filepath.Dir(m.CLICommands[0].Executable)}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2481,7 +2941,7 @@ func TestCLIExecutorRejections(t *testing.T) {
 		t.Logf("CLI_NEGATIVE case=output_limit err=%v", err)
 	}
 	dir := cliTestWriteManifest(t, cliTestManifest(t))
-	restricted, err := NewCLIExecutor(dir, []string{"cli_echo"}, []string{t.TempDir()})
+	restricted, err := NewCLIExecutor(dir, []string{"cli_echo"}, []string{t.TempDir()}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2490,7 +2950,7 @@ func TestCLIExecutorRejections(t *testing.T) {
 	} else {
 		t.Logf("CLI_NEGATIVE case=executable_outside_allowed_path err=%v", err)
 	}
-	notAllowed, err := NewCLIExecutor(dir, []string{"other"}, []string{filepath.Dir(cliTestManifest(t).CLICommands[0].Executable)})
+	notAllowed, err := NewCLIExecutor(dir, []string{"other"}, []string{filepath.Dir(cliTestManifest(t).CLICommands[0].Executable)}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2499,6 +2959,97 @@ func TestCLIExecutorRejections(t *testing.T) {
 	} else {
 		t.Logf("CLI_NEGATIVE case=outside_whitelist err=%v", err)
 	}
+}
+
+func cliTestWaitMarker(t *testing.T, path string, timeout time.Duration) int64 {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if info, err := os.Stat(path); err == nil && info.Size() > 0 {
+			return info.Size()
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("marker file not written: %s", path)
+	return 0
+}
+
+func TestCLIProcessTreeTimeout(t *testing.T) {
+	t.Setenv("AGENTOS_CLI_HELPER", "1")
+	ex := cliTestExecutor(t)
+	marker := filepath.Join(t.TempDir(), "tree-heartbeat.txt")
+	if _, err := ex.Execute("cli_tree", map[string]any{"marker": marker}); err == nil || err.Error() != "command_timeout" {
+		t.Fatalf("expected command_timeout, got %v", err)
+	}
+	before := cliTestWaitMarker(t, marker, 2*time.Second)
+	time.Sleep(700 * time.Millisecond)
+	info, err := os.Stat(marker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after := info.Size()
+	if after != before {
+		t.Fatalf("grandchild survived process tree kill: before=%d after=%d", before, after)
+	}
+	t.Logf("CLI_TREE_KILL before=%d after=%d", before, after)
+}
+
+func TestCLISudoWhitelistAndCapabilities(t *testing.T) {
+	t.Setenv("AGENTOS_CLI_HELPER", "1")
+	ex := cliTestExecutor(t)
+	exe, _, _ := cliTestExecutable(t)
+	cmd := cliSudoTestCommand(exe, strings.Repeat("0", 64), filepath.Dir(exe))
+	args := []string{"-test.run=TestCLIHelperProcess", "--", "emit", "cron.service"}
+	spec, err := cliBuildSudoSpec(cmd, exe, args)
+	if err != nil {
+		t.Fatalf("sudo rule should allow exact cron rule: %v", err)
+	}
+	if spec.Elevation != "sudo" || len(spec.Args) < 2 || spec.Args[0] != "-n" || !strings.EqualFold(filepath.Clean(spec.Args[1]), filepath.Clean(exe)) {
+		t.Fatalf("unexpected sudo invocation: %+v", spec)
+	}
+	badArgs := []string{"-test.run=TestCLIHelperProcess", "--", "emit", "rsyslog.service"}
+	if _, err := cliBuildSudoSpec(cmd, exe, badArgs); err == nil || err.Error() != "sudo_not_allowed" {
+		t.Fatalf("non-whitelisted sudo args must be denied, got %v", err)
+	}
+	if cliSudoSupported() {
+		logPath := filepath.Join(t.TempDir(), "sudo-args.json")
+		t.Setenv("AGENTOS_CLI_FAKE_SUDO", "1")
+		t.Setenv("AGENTOS_CLI_FAKE_SUDO_LOG", logPath)
+		res, err := ex.Execute("cli_sudo", map[string]any{"unit": "cron.service"})
+		if err != nil {
+			t.Fatalf("sudo execution failed: %v", err)
+		}
+		if ev, _ := res["evidence"].(map[string]any); ev["elevation"] != "sudo" {
+			t.Fatalf("elevation evidence missing: %+v", res)
+		}
+		raw, rerr := os.ReadFile(logPath)
+		if rerr == nil {
+			var logged []string
+			if json.Unmarshal(raw, &logged) == nil && (len(logged) < 2 || logged[0] != "-n") {
+				t.Fatalf("sudo invoked without -n: %v", logged)
+			}
+		}
+		if _, err := ex.Execute("cli_sudo", map[string]any{"unit": "rsyslog.service"}); err == nil || err.Error() != "sudo_not_allowed" {
+			t.Fatalf("unexpected sudo allow result: %v", err)
+		}
+	} else if _, err := ex.Execute("cli_sudo", map[string]any{"unit": "cron.service"}); err == nil || err.Error() != "sudo_unsupported" {
+		t.Fatalf("sudo must fail closed on unsupported platforms, got %v", err)
+	}
+	if _, err := ex.Execute("cli_cap", map[string]any{"id": "abc"}); err == nil || err.Error() != "capability_not_allowed" {
+		t.Fatalf("capability outside policy whitelist must be denied, got %v", err)
+	}
+	m := cliTestManifest(t)
+	dir := cliTestWriteManifest(t, m)
+	capsEx, err := NewCLIExecutor(dir, []string{"cli_cap"}, []string{filepath.Dir(exe)}, []string{"CAP_NET_BIND_SERVICE"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "linux" {
+		if _, err := capsEx.Execute("cli_cap", map[string]any{"id": "abc"}); err == nil || err.Error() != "capability_unsupported" {
+			t.Fatalf("non-linux capability use must fail closed, got %v", err)
+		}
+	}
+	t.Logf("CLI_SUDO_SPEC path=%s elevation=%s", spec.Path, spec.Elevation)
 }
 
 func TestCLIManifestValidation(t *testing.T) {
@@ -2530,6 +3081,23 @@ func TestCLIManifestValidation(t *testing.T) {
 			c.SideEffect, c.Sensitivity, c.Approval, c.Confirm = "irreversible_write", "S2", "per_call", true
 		}},
 		{"subcommand_not_allowed", func(c *CLICommand) { c.Subcommand = "danger" }},
+		{"unknown_capability", func(c *CLICommand) { c.Capabilities = []string{"CAP_NOT_REAL"} }},
+		{"duplicate_capability", func(c *CLICommand) { c.Capabilities = []string{"CAP_KILL", "CAP_KILL"} }},
+		{"sudo_no_rules", func(c *CLICommand) { c.Sudo = &CLISudo{Enabled: true} }},
+		{"sudo_rule_wrong_exe", func(c *CLICommand) { c.Sudo = &CLISudo{Enabled: true, Rules: [][]string{{"/usr/bin/other"}}} }},
+		{"sudo_rule_wildcard", func(c *CLICommand) {
+			c.Sudo = &CLISudo{Enabled: true, Rules: [][]string{{c.Executable, "*"}}}
+		}},
+		{"sudo_rule_all", func(c *CLICommand) {
+			c.Sudo = &CLISudo{Enabled: true, Rules: [][]string{{c.Executable, "ALL"}}}
+		}},
+		{"sudo_disabled_with_rules", func(c *CLICommand) {
+			c.Sudo = &CLISudo{Enabled: false, Rules: [][]string{{c.Executable}}}
+		}},
+		{"sudo_with_capability", func(c *CLICommand) {
+			c.Capabilities = []string{"CAP_KILL"}
+			c.Sudo = &CLISudo{Enabled: true, Rules: [][]string{{c.Executable, "-test.run=TestCLIHelperProcess", "--", "emit", "cron.service"}}}
+		}},
 	}
 	for _, c := range bad {
 		cmd := base()
@@ -2545,6 +3113,11 @@ func TestCLIManifestValidation(t *testing.T) {
 	goodManifest := CLIManifest{CLICommands: []CLICommand{good}}
 	if err := goodManifest.Validate(); err != nil {
 		t.Fatalf("valid manifest rejected: %v", err)
+	}
+	sudoGood := cliSudoTestCommand(exe, hash, cwd)
+	sudoManifest := CLIManifest{CLICommands: []CLICommand{sudoGood}}
+	if err := sudoManifest.Validate(); err != nil {
+		t.Fatalf("valid sudo manifest rejected: %v", err)
 	}
 	dir := t.TempDir()
 	raw := {{BT}}{"cli_commands":[],"unknown_field":true}{{BT}}

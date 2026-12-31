@@ -138,6 +138,121 @@ func TestScaffoldCLITemplateAnchor(t *testing.T) {
 	}
 }
 
+func TestScaffoldCLISudoAndCapabilityWhitelist(t *testing.T) {
+	maxLen := 64
+	hash := strings.Repeat("a", 64)
+	m := cliImportManifest{CLICommands: []cliImportCommand{
+		{
+			ID: "service_restart", Executable: "/usr/bin/systemctl", ExecutableSHA256: hash,
+			Subcommand: "restart", AllowedSubcommands: []string{"restart"},
+			ArgTemplate: []string{"{unit}"},
+			Params: map[string]cliImportParam{
+				"unit": {Type: "string", Enum: []string{"cron.service", "rsyslog.service"}, MaxLength: &maxLen},
+			},
+			Cwd: "/", TimeoutMs: 3000, MaxOutputBytes: 4096,
+			SideEffect: "reversible_write", Sensitivity: "S2", Approval: "per_call", Confirm: true,
+			Rollback: "none",
+			Sudo: &cliImportSudo{
+				Enabled: true, Binary: "/usr/bin/sudo", User: "root",
+				Rules: [][]string{{"/usr/bin/systemctl", "restart", "{unit}"}},
+			},
+		},
+		{
+			ID: "net_listen", Executable: "/usr/bin/ss", ExecutableSHA256: hash,
+			ArgTemplate: []string{"-lnt"}, Params: map[string]cliImportParam{},
+			Cwd: "/", TimeoutMs: 3000, MaxOutputBytes: 4096,
+			SideEffect: "read_only", Sensitivity: "S1", Approval: "none",
+			Capabilities: []string{"CAP_NET_BIND_SERVICE"},
+		},
+	}}
+	manifestDir := writeCLIManifestForTest(t, m)
+	opts := validBlankOpts(t)
+	opts.Template = "cli"
+	opts.ID = "ops-anchor"
+	opts.System = "ops"
+	opts.CLICommands = manifestDir
+	res, err := New(opts)
+	if err != nil {
+		t.Fatalf("scaffold cli sudo failed: %+v", err)
+	}
+	sudoers, rerr := os.ReadFile(filepath.Join(res.Dir, "deploy", "ops-anchor.sudoers.example"))
+	if rerr != nil {
+		t.Fatal(rerr)
+	}
+	lines := strings.Split(strings.TrimSpace(string(sudoers)), "\n")
+	if len(lines) != 2 || !strings.Contains(lines[0], "NOPASSWD: /usr/bin/systemctl restart cron.service") || !strings.Contains(lines[1], "NOPASSWD: /usr/bin/systemctl restart rsyslog.service") {
+		t.Fatalf("sudoers example unexpected: %s", string(sudoers))
+	}
+	if strings.Contains(string(sudoers), "ALL,") || strings.Contains(string(sudoers), "*") {
+		t.Fatalf("sudoers example must not use wildcards: %s", string(sudoers))
+	}
+	manifestRaw, merr := os.ReadFile(filepath.Join(res.Dir, "cli_commands", "manifest.json"))
+	if merr != nil {
+		t.Fatal(merr)
+	}
+	if !strings.Contains(string(manifestRaw), "\"sudo\"") || !strings.Contains(string(manifestRaw), "CAP_NET_BIND_SERVICE") {
+		t.Fatalf("generated manifest missing sudo/capabilities: %s", string(manifestRaw))
+	}
+	policyRaw, perr := os.ReadFile(filepath.Join(res.Dir, "deploy", "anchor-policy.json"))
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	var policy map[string]any
+	if jerr := json.Unmarshal(policyRaw, &policy); jerr != nil {
+		t.Fatal(jerr)
+	}
+	caps, _ := policy["allowed_capabilities"].([]any)
+	if len(caps) != 0 {
+		t.Fatalf("allowed_capabilities must default empty fail-closed: %v", policy["allowed_capabilities"])
+	}
+	if policy["audit_file"] == "" {
+		t.Fatalf("audit_file missing from policy: %v", policy)
+	}
+}
+
+func TestScaffoldCLIRejectsBadSudoAndCapabilities(t *testing.T) {
+	cases := []struct {
+		name string
+		mod  func(*cliImportCommand)
+	}{
+		{"wildcard_rule", func(c *cliImportCommand) {
+			c.Sudo = &cliImportSudo{Enabled: true, Rules: [][]string{{"/usr/bin/systemctl", "restart", "*"}}}
+		}},
+		{"all_rule", func(c *cliImportCommand) {
+			c.Sudo = &cliImportSudo{Enabled: true, Rules: [][]string{{"/usr/bin/systemctl", "ALL"}}}
+		}},
+		{"shell_rule", func(c *cliImportCommand) {
+			c.Executable = "/bin/bash"
+			c.Sudo = &cliImportSudo{Enabled: true, Rules: [][]string{{"/bin/bash", "-c", "id"}}}
+		}},
+		{"placeholder_without_enum", func(c *cliImportCommand) {
+			c.Params["arg"] = cliImportParam{Type: "string"}
+			c.ArgTemplate = append(c.ArgTemplate, "{arg}")
+			c.Sudo = &cliImportSudo{Enabled: true, Rules: [][]string{{"/usr/bin/systemctl", "restart", "{arg}"}}}
+		}},
+		{"unknown_capability", func(c *cliImportCommand) {
+			c.Capabilities = []string{"CAP_UNKNOWN"}
+		}},
+		{"sudo_and_capability", func(c *cliImportCommand) {
+			c.Capabilities = []string{"CAP_KILL"}
+			c.Sudo = &cliImportSudo{Enabled: true, Rules: [][]string{{"/usr/bin/systemctl", "restart", "cron.service"}}}
+		}},
+	}
+	for _, tc := range cases {
+		m := sampleCLIImportManifest()
+		tc.mod(&m.CLICommands[1])
+		manifestDir := writeCLIManifestForTest(t, m)
+		opts := validBlankOpts(t)
+		opts.Template = "cli"
+		opts.ID = "bad-cli-anchor"
+		opts.System = "ops"
+		opts.CLICommands = manifestDir
+		if _, err := New(opts); err == nil || err.Code != 2 {
+			t.Fatalf("case %s expected exit 2, got %+v", tc.name, err)
+		}
+	}
+}
+
 func TestScaffoldCLITemplateRejectsBadManifest(t *testing.T) {
 	m := sampleCLIImportManifest()
 	m.CLICommands[1].Approval = ""
