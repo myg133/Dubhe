@@ -87,6 +87,12 @@ func TestScaffoldUIAnchor(t *testing.T) {
 	if !strings.HasPrefix(desktop["audit_file"].(string), `C:\ProgramData\AgentOS\erp-ui-anchor\`) {
 		t.Fatalf("ui deployment paths must be windows host paths: %v", desktop["audit_file"])
 	}
+	if _, hasInput := desktop["input"]; hasInput {
+		t.Fatalf("default ui template must not enable desktop input: %v", desktop["input"])
+	}
+	if _, hasSession := desktop["session_approval"]; hasSession {
+		t.Fatalf("default ui template must not generate session approval: %v", desktop["session_approval"])
+	}
 	if _, statErr := os.Stat(filepath.Join(res.Dir, "deploy", "erp-ui-anchor-mcp.service")); statErr == nil {
 		t.Fatal("ui template must not generate linux systemd unit")
 	}
@@ -128,6 +134,11 @@ func TestScaffoldUIAnchor(t *testing.T) {
 			t.Errorf("tools_gen.go missing %s", tool)
 		}
 	}
+	for _, tool := range []string{"desktop.window_focus", "desktop.mouse_click", "desktop.mouse_drag", "desktop.mouse_scroll", "desktop.key_press", "desktop.type_text"} {
+		if strings.Contains(string(toolsGen), tool) {
+			t.Errorf("default ui template must not generate input tool %s", tool)
+		}
+	}
 	for _, field := range []string{"display", "scale", "window_id", "desktop.screenshot"} {
 		if !strings.Contains(string(toolsGen), field) {
 			t.Errorf("screenshot input schema missing %s", field)
@@ -149,6 +160,129 @@ func TestScaffoldUIAnchor(t *testing.T) {
 	procs, _ := manifest["allowed_processes"].([]any)
 	if len(procs) != 1 || procs[0] != "erp-client" {
 		t.Fatalf("manifest allowed_processes unexpected: %v", manifest["allowed_processes"])
+	}
+}
+
+func TestScaffoldUIAnchorWithDesktopInput(t *testing.T) {
+	opts := Options{Kind: "business", Template: "ui", ID: "erp-ui-input", System: "erp", Dept: "it-ops", Out: t.TempDir(), Port: 0, WithDesktopInput: true, Shadow: true}
+	res, err := New(opts)
+	if err != nil {
+		t.Fatalf("scaffold ui input failed: %+v", err)
+	}
+	if !strings.Contains(res.SelfCheck, "baseline lint ok (5/5)") {
+		t.Fatalf("input self-check incomplete: %s", res.SelfCheck)
+	}
+	cfgPath := filepath.Join(res.Dir, "deploy", "touchpoint.json")
+	cfgRaw, rerr := os.ReadFile(cfgPath)
+	if rerr != nil {
+		t.Fatal(rerr)
+	}
+	var cfg map[string]any
+	if jerr := json.Unmarshal(cfgRaw, &cfg); jerr != nil {
+		t.Fatal(jerr)
+	}
+	desktop, _ := cfg["desktop"].(map[string]any)
+	if desktop["input"] == nil || desktop["session_approval"] == nil || desktop["local_confirm"] == nil {
+		t.Fatalf("input config sections missing: %v", desktop)
+	}
+	inputCfg, _ := desktop["input"].(map[string]any)
+	if inputCfg["enabled"] != true {
+		t.Fatalf("input must be explicitly enabled with flag: %v", inputCfg)
+	}
+	sessCfg, _ := desktop["session_approval"].(map[string]any)
+	if sessCfg["enabled"] != true || sessCfg["core_public_key"] == "" || sessCfg["state_file"] == "" {
+		t.Fatalf("session approval config incomplete: %v", sessCfg)
+	}
+	allowed, _ := desktop["allowed_processes"].([]any)
+	entry, _ := allowed[0].(map[string]any)
+	if entry["max_instances"] != float64(1) {
+		t.Fatalf("max_instances must be explicit 1: %v", entry)
+	}
+	contracts, _ := cfg["tool_contracts"].(map[string]any)
+	inputTools := []string{"desktop.window_focus", "desktop.mouse_click", "desktop.mouse_drag", "desktop.mouse_scroll", "desktop.key_press", "desktop.type_text"}
+	var declaredBounds map[string]any
+	for _, tool := range inputTools {
+		tc, found := contracts[tool].(map[string]any)
+		if !found {
+			t.Fatalf("missing input tool contract %s", tool)
+		}
+		if tc["sensitivity"] != "S2" || tc["side_effect"] != "reversible_write" || tc["approval"] != "session" || tc["bounds"] == nil {
+			t.Fatalf("input contract declaration wrong %s: %v", tool, tc)
+		}
+		bounds, _ := tc["bounds"].(map[string]any)
+		if bounds["max_steps"] != float64(8) || bounds["ttl_ms"] != float64(300000) || bounds["max_chars"] != float64(4000) || bounds["max_text_chars"] != float64(2000) {
+			t.Fatalf("input contract bounds wrong %s: %v", tool, bounds)
+		}
+		declaredBounds = bounds
+	}
+	skillsCfg, _ := cfg["skills"].(map[string]any)
+	current, _ := skillsCfg["current"].(map[string]any)
+	if current["desktop_input"] != "1.0.0" {
+		t.Fatalf("desktop_input skill not registered: %v", current)
+	}
+	shadow, _ := skillsCfg["shadow"].(map[string]any)
+	shadowInput, _ := shadow["desktop_input"].(map[string]any)
+	if shadowInput["stage"] != "shadow_read" {
+		t.Fatalf("desktop_input must start in shadow_read: %v", shadow)
+	}
+	skillDir := filepath.Join(res.Dir, "skills", "desktop_input", "1.0.0")
+	rep, lerr := lint.Lint(skillDir, lint.Options{ConfigPath: cfgPath, WithDesktop: true, Strict: true})
+	if lerr != nil || !rep.Passed {
+		t.Fatalf("desktop_input failed strict lint: %+v %v", rep, lerr)
+	}
+	manifestRaw, merr := os.ReadFile(filepath.Join(skillDir, "manifest.json"))
+	if merr != nil {
+		t.Fatal(merr)
+	}
+	var manifest map[string]any
+	if jerr := json.Unmarshal(manifestRaw, &manifest); jerr != nil {
+		t.Fatal(jerr)
+	}
+	if manifest["sensitivity"] != "S2" || manifest["approval"] != "session" {
+		t.Fatalf("skill manifest sensitivity/approval wrong: %v", manifest)
+	}
+	manifestBounds, _ := manifest["bounds"].(map[string]any)
+	for k, v := range declaredBounds {
+		if manifestBounds[k] != v {
+			t.Fatalf("skill manifest bounds mismatch on %s: manifest=%v contract=%v", k, manifestBounds[k], v)
+		}
+	}
+	bound, _ := manifest["bound_tools"].([]any)
+	if len(bound) != len(inputTools) {
+		t.Fatalf("skill manifest bound_tools wrong: %v", bound)
+	}
+	toolsGen, terr := os.ReadFile(filepath.Join(res.Dir, "internal", "anchor", "tools_gen.go"))
+	if terr != nil {
+		t.Fatal(terr)
+	}
+	for _, tool := range inputTools {
+		if !strings.Contains(string(toolsGen), tool) {
+			t.Errorf("tools_gen.go missing input tool %s", tool)
+		}
+	}
+	if !strings.Contains(string(toolsGen), "approvalRequired") || !strings.Contains(string(toolsGen), "desktop-session") && !strings.Contains(string(toolsGen), "max_steps") {
+		t.Fatalf("tools_gen.go missing input approval/bounds annotations")
+	}
+	readmeRaw, rerr := os.ReadFile(filepath.Join(res.Dir, "README.md"))
+	if rerr != nil {
+		t.Fatal(rerr)
+	}
+	for _, token := range []string{"--with-desktop-input", "session_grant", "shadow_read", "local_confirm", "max_instances", "masked_regions_truncated"} {
+		if !strings.Contains(string(readmeRaw), token) {
+			t.Fatalf("input README missing %s", token)
+		}
+	}
+}
+
+func TestUITemplateInputFlagsValidated(t *testing.T) {
+	base := Options{Kind: "business", Template: "ui", ID: "erp-ui-anchor", System: "erp", Dept: "it-ops", Out: t.TempDir(), WithDesktopInput: true}
+	if _, err := New(base); err == nil || err.Code != 2 {
+		t.Fatalf("with-desktop-input must require shadow: %+v", err)
+	}
+	base.Template = "blank"
+	base.Shadow = true
+	if _, err := New(base); err == nil || err.Code != 2 {
+		t.Fatalf("with-desktop-input must be ui-only: %+v", err)
 	}
 }
 

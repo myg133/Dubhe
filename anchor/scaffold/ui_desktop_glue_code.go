@@ -112,4 +112,76 @@ func (b *Backend) CallDesktopScreenshot(args map[string]any) (map[string]any, er
 	}
 	return desktopToMap(res)
 }
+
+func (b *Backend) CallDesktopWindowFocus(args map[string]any, meta AuditMeta) (map[string]any, error) {
+	svc, err := b.desktopService()
+	if err != nil {
+		return nil, err
+	}
+	res, err := svc.WindowFocus(args, meta)
+	if err != nil {
+		return nil, err
+	}
+	return desktopToMap(res)
+}
+
+func (b *Backend) CallDesktopMouseClick(args map[string]any, meta AuditMeta) (map[string]any, error) {
+	svc, err := b.desktopService()
+	if err != nil {
+		return nil, err
+	}
+	res, err := svc.MouseClick(args, meta)
+	if err != nil {
+		return nil, err
+	}
+	return desktopToMap(res)
+}
+
+func (b *Backend) CallDesktopMouseDrag(args map[string]any, meta AuditMeta) (map[string]any, error) {
+	svc, err := b.desktopService()
+	if err != nil {
+		return nil, err
+	}
+	res, err := svc.MouseDrag(args, meta)
+	if err != nil {
+		return nil, err
+	}
+	return desktopToMap(res)
+}
+
+func (b *Backend) CallDesktopMouseScroll(args map[string]any, meta AuditMeta) (map[string]any, error) {
+	svc, err := b.desktopService()
+	if err != nil {
+		return nil, err
+	}
+	res, err := svc.MouseScroll(args, meta)
+	if err != nil {
+		return nil, err
+	}
+	return desktopToMap(res)
+}
+
+func (b *Backend) CallDesktopKeyPress(args map[string]any, meta AuditMeta) (map[string]any, error) {
+	svc, err := b.desktopService()
+	if err != nil {
+		return nil, err
+	}
+	res, err := svc.KeyPress(args, meta)
+	if err != nil {
+		return nil, err
+	}
+	return desktopToMap(res)
+}
+
+func (b *Backend) CallDesktopTypeText(args map[string]any, meta AuditMeta) (map[string]any, error) {
+	svc, err := b.desktopService()
+	if err != nil {
+		return nil, err
+	}
+	res, err := svc.TypeText(args, meta)
+	if err != nil {
+		return nil, err
+	}
+	return desktopToMap(res)
+}
 `

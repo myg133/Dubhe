@@ -68,7 +68,7 @@ func run(args []string) int {
 
 func usage() {
 	fmt.Fprintln(os.Stderr, "usage:")
-	fmt.Fprintln(os.Stderr, "  anchor new --kind <os|middleware|business> --template <systemd|nonsystemd|redis|pgsql|openapi|sql|cli|ui|blank> --id <id> --system <system> --dept <dept> --out <dir> [--module <go_module>] [--spec <file>] [--base-url <url>] [--aggregate-by-tag] [--response-whitelist] [--sql-templates <dir>] [--cli-commands <dir>] [--port <n>] [--with-desktop] [--shadow] [--force] [--dry-run] [--json]")
+	fmt.Fprintln(os.Stderr, "  anchor new --kind <os|middleware|business> --template <systemd|nonsystemd|redis|pgsql|openapi|sql|cli|ui|blank> --id <id> --system <system> --dept <dept> --out <dir> [--module <go_module>] [--spec <file>] [--base-url <url>] [--aggregate-by-tag] [--response-whitelist] [--sql-templates <dir>] [--cli-commands <dir>] [--port <n>] [--with-desktop] [--with-desktop-input] [--shadow] [--force] [--dry-run] [--json]")
 	fmt.Fprintln(os.Stderr, "  anchor template list [--json]")
 	fmt.Fprintln(os.Stderr, "  anchor template show <template> [--json]")
 	fmt.Fprintln(os.Stderr, "  anchor skill lint <skill_dir> [--strict] [--json] [--with-desktop] [--anchor-config <file>] [--digest-store <dir>]")
@@ -103,6 +103,7 @@ func runNew(args []string) int {
 	fs.StringVar(&opts.CLICommands, "cli-commands", "", "controlled CLI command manifest file or directory")
 	fs.IntVar(&opts.Port, "port", 0, "MCP listen port (0 = auto)")
 	fs.BoolVar(&opts.WithDesktop, "with-desktop", false, "generate desktop capability placeholder")
+	fs.BoolVar(&opts.WithDesktopInput, "with-desktop-input", false, "generate opt-in desktop input tools for the ui template (requires --shadow)")
 	fs.BoolVar(&opts.AggregateByTag, "aggregate-by-tag", false, "generate extra multi-step draft skills per OpenAPI primary tag")
 	fs.BoolVar(&opts.ResponseWhitelist, "response-whitelist", false, "return only whitelisted scalar response fields for OpenAPI tools")
 	fs.BoolVar(&opts.Shadow, "shadow", false, "enable shadow mode config")

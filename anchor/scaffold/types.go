@@ -14,6 +14,7 @@ type Options struct {
 	CLICommands       string
 	Port              int
 	WithDesktop       bool
+	WithDesktopInput  bool
 	AggregateByTag    bool
 	ResponseWhitelist bool
 	Shadow            bool
@@ -65,6 +66,8 @@ type ToolContract struct {
 	SideEffect  string
 	Idempotent  bool
 	Tags        []string
+	Approval    string
+	Bounds      map[string]any
 }
 
 type SkillStep struct {
@@ -94,6 +97,8 @@ type SkillDraft struct {
 	SkillMD          string
 	Confirmed        bool
 	Draft            bool
+	Approval         string
+	Bounds           map[string]any
 }
 
 type TemplateSpec struct {

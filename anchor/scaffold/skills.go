@@ -48,6 +48,16 @@ func buildManifestMap(p *plan, d SkillDraft) map[string]any {
 	if len(d.AllowedProcesses) > 0 {
 		m["allowed_processes"] = append([]string(nil), d.AllowedProcesses...)
 	}
+	if d.Approval != "" {
+		m["approval"] = d.Approval
+	}
+	if len(d.Bounds) > 0 {
+		bounds := map[string]any{}
+		for k, v := range d.Bounds {
+			bounds[k] = v
+		}
+		m["bounds"] = bounds
+	}
 	if d.Draft {
 		m["status"] = "draft"
 	} else {

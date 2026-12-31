@@ -73,6 +73,12 @@ func validateTemplateOptions(opts *Options, tmpl TemplateSpec) *ExitError {
 	if opts.ResponseWhitelist && tmpl.ID != "openapi" {
 		return &ExitError{Code: 2, Message: "--response-whitelist only applies to the openapi template"}
 	}
+	if opts.WithDesktopInput && tmpl.ID != "ui" {
+		return &ExitError{Code: 2, Message: "--with-desktop-input only applies to the ui template"}
+	}
+	if opts.WithDesktopInput && !opts.Shadow {
+		return &ExitError{Code: 2, Message: "--with-desktop-input requires --shadow (read-only shadow stage first)"}
+	}
 	return nil
 }
 

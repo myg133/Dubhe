@@ -31,6 +31,16 @@ func (u desktopUnsupportedPlatform) CurrentSecurity() (DesktopProcessSecurity, e
 	return DesktopProcessSecurity{}, u.fail()
 }
 func (u desktopUnsupportedPlatform) VirtualScreen() DesktopRect { return DesktopRect{} }
+func (u desktopUnsupportedPlatform) FocusWindow(uint64) error        { return u.fail() }
+func (u desktopUnsupportedPlatform) MouseClick(int, int, string, int) error {
+	return u.fail()
+}
+func (u desktopUnsupportedPlatform) MouseDrag(int, int, int, int, string, int) error {
+	return u.fail()
+}
+func (u desktopUnsupportedPlatform) MouseScroll(int, int, int, int) error { return u.fail() }
+func (u desktopUnsupportedPlatform) KeyPress([]string) error              { return u.fail() }
+func (u desktopUnsupportedPlatform) TypeText(string) error                { return u.fail() }
 
 var desktopPlatformFactory = func() DesktopPlatform { return desktopUnsupportedPlatform{} }
 
@@ -84,6 +94,8 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
+	"unicode/utf16"
 	"unsafe"
 )
 
@@ -131,6 +143,9 @@ var (
 	desktopProcGetClientRect          = desktopUser32.NewProc("GetClientRect")
 	desktopProcClientToScreen         = desktopUser32.NewProc("ClientToScreen")
 	desktopProcGetForegroundWindow    = desktopUser32.NewProc("GetForegroundWindow")
+	desktopProcSetForegroundWindow    = desktopUser32.NewProc("SetForegroundWindow")
+	desktopProcSendInput              = desktopUser32.NewProc("SendInput")
+	desktopProcMapVirtualKeyW         = desktopUser32.NewProc("MapVirtualKeyW")
 	desktopProcGetSystemMetrics       = desktopUser32.NewProc("GetSystemMetrics")
 	desktopProcGetDC                  = desktopUser32.NewProc("GetDC")
 	desktopProcReleaseDC              = desktopUser32.NewProc("ReleaseDC")
@@ -729,6 +744,288 @@ var desktopEnumMonitorsCB = syscall.NewCallback(func(hmon uintptr, hdc uintptr, 
 	}
 	return 1
 })
+
+const (
+	desktopInputTypeMouse    = 0
+	desktopInputTypeKeyboard = 1
+	desktopMouseMove         = 0x0001
+	desktopMouseLeftDown     = 0x0002
+	desktopMouseLeftUp       = 0x0004
+	desktopMouseRightDown    = 0x0008
+	desktopMouseRightUp      = 0x0010
+	desktopMouseMiddleDown   = 0x0020
+	desktopMouseMiddleUp     = 0x0040
+	desktopMouseWheel        = 0x0800
+	desktopMouseHWheel       = 0x1000
+	desktopMouseAbsolute     = 0x8000
+	desktopMouseVirtualDesk  = 0x4000
+	desktopKeyUp             = 0x0002
+	desktopKeyUnicode        = 0x0004
+	desktopKeyExtended       = 0x0001
+)
+
+type desktopWinMouseInput struct {
+	Dx        int32
+	Dy        int32
+	MouseData uint32
+	Flags     uint32
+	Time      uint32
+	ExtraInfo uintptr
+}
+
+type desktopWinKeyboardInput struct {
+	Vk        uint16
+	Scan      uint16
+	Flags     uint32
+	Time      uint32
+	ExtraInfo uintptr
+}
+
+type desktopWinInput struct {
+	Type uint32
+	Pad  uint32
+	Data [32]byte
+}
+
+func desktopWinSendInputs(inputs []desktopWinInput) error {
+	if len(inputs) == 0 {
+		return errors.New("no input events")
+	}
+	r, _, _ := desktopProcSendInput.Call(uintptr(len(inputs)), uintptr(unsafe.Pointer(&inputs[0])), uintptr(unsafe.Sizeof(inputs[0])))
+	runtime.KeepAlive(inputs)
+	if int(r) != len(inputs) {
+		return errors.New("sendinput failed")
+	}
+	return nil
+}
+
+func desktopWinMouseEvent(flags uint32, dx, dy, data int32) desktopWinInput {
+	ev := desktopWinInput{Type: desktopInputTypeMouse}
+	mi := desktopWinMouseInput{Dx: dx, Dy: dy, MouseData: uint32(data), Flags: flags}
+	*(*desktopWinMouseInput)(unsafe.Pointer(&ev.Data[0])) = mi
+	return ev
+}
+
+func desktopWinKeyEvent(vk, scan uint16, flags uint32) desktopWinInput {
+	ev := desktopWinInput{Type: desktopInputTypeKeyboard}
+	ki := desktopWinKeyboardInput{Vk: vk, Scan: scan, Flags: flags}
+	*(*desktopWinKeyboardInput)(unsafe.Pointer(&ev.Data[0])) = ki
+	return ev
+}
+
+func desktopWinNormalizedPoint(vs DesktopRect, x, y int) (int32, int32, error) {
+	if vs.W <= 1 || vs.H <= 1 {
+		return 0, 0, errors.New("invalid virtual screen")
+	}
+	if x < vs.X || y < vs.Y || x >= vs.X+vs.W || y >= vs.Y+vs.H {
+		return 0, 0, errors.New("point outside virtual screen")
+	}
+	nx := int32(int64(x-vs.X) * 65535 / int64(vs.W-1))
+	ny := int32(int64(y-vs.Y) * 65535 / int64(vs.H-1))
+	return nx, ny, nil
+}
+
+func desktopWinMouseFlags(button string, down bool) uint32 {
+	switch button {
+	case "right":
+		if down {
+			return desktopMouseRightDown
+		}
+		return desktopMouseRightUp
+	case "middle":
+		if down {
+			return desktopMouseMiddleDown
+		}
+		return desktopMouseMiddleUp
+	default:
+		if down {
+			return desktopMouseLeftDown
+		}
+		return desktopMouseLeftUp
+	}
+}
+
+func desktopWinMoveEvents(vs DesktopRect, x, y int) (desktopWinInput, error) {
+	nx, ny, err := desktopWinNormalizedPoint(vs, x, y)
+	if err != nil {
+		return desktopWinInput{}, err
+	}
+	return desktopWinMouseEvent(desktopMouseMove|desktopMouseAbsolute|desktopMouseVirtualDesk, nx, ny, 0), nil
+}
+
+func desktopWinVK(name string) (uint16, bool, bool) {
+	switch name {
+	case "ctrl":
+		return 0x11, false, true
+	case "alt":
+		return 0x12, false, true
+	case "shift":
+		return 0x10, false, true
+	case "enter":
+		return 0x0D, false, true
+	case "escape":
+		return 0x1B, false, true
+	case "tab":
+		return 0x09, false, true
+	case "backspace":
+		return 0x08, false, true
+	case "delete":
+		return 0x2E, true, true
+	case "insert":
+		return 0x2D, true, true
+	case "home":
+		return 0x24, true, true
+	case "end":
+		return 0x23, true, true
+	case "pageup":
+		return 0x21, true, true
+	case "pagedown":
+		return 0x22, true, true
+	case "space":
+		return 0x20, false, true
+	case "up":
+		return 0x26, true, true
+	case "down":
+		return 0x28, true, true
+	case "left":
+		return 0x25, true, true
+	case "right":
+		return 0x27, true, true
+	}
+	if len(name) == 1 && ((name[0] >= 'a' && name[0] <= 'z') || (name[0] >= '0' && name[0] <= '9')) {
+		return uint16(strings.ToUpper(name)[0]), false, true
+	}
+	if len(name) >= 2 && name[0] == 'f' {
+		n, err := strconv.Atoi(name[1:])
+		if err == nil && n >= 1 && n <= 12 {
+			return uint16(0x70 + n - 1), false, true
+		}
+	}
+	return 0, false, false
+}
+
+func (p *desktopWindowsPlatform) FocusWindow(handle uint64) error {
+	if handle == 0 {
+		return errors.New("invalid window handle")
+	}
+	r, _, _ := desktopProcSetForegroundWindow.Call(uintptr(handle))
+	if r == 0 {
+		return errors.New("set foreground failed")
+	}
+	return nil
+}
+
+func (p *desktopWindowsPlatform) MouseClick(x, y int, button string, count int) error {
+	vs := p.VirtualScreen()
+	move, err := desktopWinMoveEvents(vs, x, y)
+	if err != nil {
+		return err
+	}
+	if count < 1 || count > 2 {
+		return errors.New("invalid click count")
+	}
+	events := []desktopWinInput{move}
+	for i := 0; i < count; i++ {
+		events = append(events, desktopWinMouseEvent(desktopWinMouseFlags(button, true), 0, 0, 0))
+		events = append(events, desktopWinMouseEvent(desktopWinMouseFlags(button, false), 0, 0, 0))
+	}
+	return desktopWinSendInputs(events)
+}
+
+func (p *desktopWindowsPlatform) MouseDrag(x1, y1, x2, y2 int, button string, durationMs int) error {
+	vs := p.VirtualScreen()
+	start, err := desktopWinMoveEvents(vs, x1, y1)
+	if err != nil {
+		return err
+	}
+	if durationMs < 1 || durationMs > DesktopMaxDragDurationMs {
+		return errors.New("invalid drag duration")
+	}
+	steps := 16
+	stepDelay := time.Duration(durationMs) * time.Millisecond / time.Duration(steps)
+	events := []desktopWinInput{start, desktopWinMouseEvent(desktopWinMouseFlags(button, true), 0, 0, 0)}
+	for i := 1; i <= steps; i++ {
+		sx := x1 + (x2-x1)*i/steps
+		sy := y1 + (y2-y1)*i/steps
+		ev, merr := desktopWinMoveEvents(vs, sx, sy)
+		if merr != nil {
+			events = append(events, desktopWinMouseEvent(desktopWinMouseFlags(button, false), 0, 0, 0))
+			_ = desktopWinSendInputs(events)
+			return merr
+		}
+		events = append(events, ev)
+		if stepDelay > 0 {
+			if err := desktopWinSendInputs(events); err != nil {
+				return err
+			}
+			events = events[:0]
+			time.Sleep(stepDelay)
+		}
+	}
+	events = append(events, desktopWinMouseEvent(desktopWinMouseFlags(button, false), 0, 0, 0))
+	return desktopWinSendInputs(events)
+}
+
+func (p *desktopWindowsPlatform) MouseScroll(x, y int, deltaX, deltaY int) error {
+	if deltaX < -DesktopMaxScrollDelta || deltaX > DesktopMaxScrollDelta || deltaY < -DesktopMaxScrollDelta || deltaY > DesktopMaxScrollDelta {
+		return errors.New("invalid scroll delta")
+	}
+	vs := p.VirtualScreen()
+	move, err := desktopWinMoveEvents(vs, x, y)
+	if err != nil {
+		return err
+	}
+	events := []desktopWinInput{move}
+	if deltaY != 0 {
+		events = append(events, desktopWinMouseEvent(desktopMouseWheel, 0, 0, int32(-deltaY*120)))
+	}
+	if deltaX != 0 {
+		events = append(events, desktopWinMouseEvent(desktopMouseHWheel, 0, 0, int32(deltaX*120)))
+	}
+	return desktopWinSendInputs(events)
+}
+
+func (p *desktopWindowsPlatform) KeyPress(keys []string) error {
+	if len(keys) == 0 || len(keys) > DesktopMaxKeyCombo {
+		return errors.New("invalid key combo")
+	}
+	events := make([]desktopWinInput, 0, len(keys)*2)
+	for _, name := range keys {
+		vk, extended, ok := desktopWinVK(name)
+		if !ok {
+			return errors.New("unsupported key")
+		}
+		scan, _, _ := desktopProcMapVirtualKeyW.Call(uintptr(vk), 0)
+		flags := uint32(0)
+		if extended {
+			flags |= desktopKeyExtended
+		}
+		events = append(events, desktopWinKeyEvent(vk, uint16(scan), flags))
+	}
+	for i := len(keys) - 1; i >= 0; i-- {
+		vk, extended, _ := desktopWinVK(keys[i])
+		scan, _, _ := desktopProcMapVirtualKeyW.Call(uintptr(vk), 0)
+		flags := uint32(desktopKeyUp)
+		if extended {
+			flags |= desktopKeyExtended
+		}
+		events = append(events, desktopWinKeyEvent(vk, uint16(scan), flags))
+	}
+	return desktopWinSendInputs(events)
+}
+
+func (p *desktopWindowsPlatform) TypeText(text string) error {
+	units := utf16.Encode([]rune(text))
+	if len(units) == 0 || len(units) > DesktopMaxTypeTextRunes*2 {
+		return errors.New("invalid text length")
+	}
+	events := make([]desktopWinInput, 0, len(units)*2)
+	for _, unit := range units {
+		events = append(events, desktopWinKeyEvent(0, unit, desktopKeyUnicode))
+		events = append(events, desktopWinKeyEvent(0, unit, desktopKeyUnicode|desktopKeyUp))
+	}
+	return desktopWinSendInputs(events)
+}
 
 func (p *desktopWindowsPlatform) Displays() []DesktopRect {
 	desktopEnumMonitorMu.Lock()

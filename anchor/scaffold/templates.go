@@ -326,7 +326,7 @@ func sortedStrings(in []string) []string {
 func contractMapToJSON(c map[string]ToolContract) map[string]any {
 	out := map[string]any{}
 	for name, tc := range c {
-		out[name] = map[string]any{
+		item := map[string]any{
 			"permissions":  tc.Permissions,
 			"sensitivity":  tc.Sensitivity,
 			"rollback":     tc.Rollback,
@@ -335,6 +335,17 @@ func contractMapToJSON(c map[string]ToolContract) map[string]any {
 			"tool_version": "1.0.0",
 			"tags":         tc.Tags,
 		}
+		if tc.Approval != "" {
+			item["approval"] = tc.Approval
+		}
+		if len(tc.Bounds) > 0 {
+			bounds := map[string]any{}
+			for k, v := range tc.Bounds {
+				bounds[k] = v
+			}
+			item["bounds"] = bounds
+		}
+		out[name] = item
 	}
 	return out
 }

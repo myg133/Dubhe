@@ -3,7 +3,9 @@ package scaffold
 const uiDesktopTestGo = `package anchor
 
 import (
+	"crypto/ed25519"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -38,6 +40,18 @@ type fakeUIDesktopPlatform struct {
 	displaysCalls     int
 	captureCalls      int
 	captureHook       func(*fakeUIDesktopPlatform)
+	focusCalls        []uint64
+	clickCalls        []string
+	dragCalls         []string
+	scrollCalls       []string
+	keyCalls          [][]string
+	typeCalls         []string
+	focusHook         func(handle uint64) error
+	clickHook         func(x, y int, button string, count int) error
+	dragHook          func(x1, y1, x2, y2 int, button string, durationMs int) error
+	scrollHook        func(x, y int, deltaX, deltaY int) error
+	keyHook           func(keys []string) error
+	typeHook          func(text string) error
 }
 
 func (f *fakeUIDesktopPlatform) ListWindows() ([]DesktopRawWindow, error) {
@@ -106,6 +120,76 @@ func (f *fakeUIDesktopPlatform) VirtualScreen() DesktopRect {
 	return DesktopRect{0, 0, 240, 120}
 }
 
+func (f *fakeUIDesktopPlatform) FocusWindow(handle uint64) error {
+	f.focusCalls = append(f.focusCalls, handle)
+	if f.focusHook != nil {
+		if err := f.focusHook(handle); err != nil {
+			return err
+		}
+	}
+	f.fg = handle
+	return nil
+}
+
+func (f *fakeUIDesktopPlatform) MouseClick(x, y int, button string, count int) error {
+	f.clickCalls = append(f.clickCalls, button+":"+string(rune('0'+count))+":"+desktopItoa(x)+","+desktopItoa(y))
+	if f.clickHook != nil {
+		return f.clickHook(x, y, button, count)
+	}
+	return nil
+}
+
+func (f *fakeUIDesktopPlatform) MouseDrag(x1, y1, x2, y2 int, button string, durationMs int) error {
+	f.dragCalls = append(f.dragCalls, button+":"+desktopItoa(x1)+","+desktopItoa(y1)+"->"+desktopItoa(x2)+","+desktopItoa(y2)+":"+desktopItoa(durationMs))
+	if f.dragHook != nil {
+		return f.dragHook(x1, y1, x2, y2, button, durationMs)
+	}
+	return nil
+}
+
+func (f *fakeUIDesktopPlatform) MouseScroll(x, y int, deltaX, deltaY int) error {
+	f.scrollCalls = append(f.scrollCalls, desktopItoa(x)+","+desktopItoa(y)+":"+desktopItoa(deltaX)+","+desktopItoa(deltaY))
+	if f.scrollHook != nil {
+		return f.scrollHook(x, y, deltaX, deltaY)
+	}
+	return nil
+}
+
+func (f *fakeUIDesktopPlatform) KeyPress(keys []string) error {
+	f.keyCalls = append(f.keyCalls, append([]string(nil), keys...))
+	if f.keyHook != nil {
+		return f.keyHook(keys)
+	}
+	return nil
+}
+
+func (f *fakeUIDesktopPlatform) TypeText(text string) error {
+	f.typeCalls = append(f.typeCalls, text)
+	if f.typeHook != nil {
+		return f.typeHook(text)
+	}
+	return nil
+}
+
+func desktopItoa(v int) string {
+	if v == 0 {
+		return "0"
+	}
+	neg := v < 0
+	if neg {
+		v = -v
+	}
+	buf := make([]byte, 0, 12)
+	for v > 0 {
+		buf = append([]byte{byte('0' + v%10)}, buf...)
+		v /= 10
+	}
+	if neg {
+		return "-" + string(buf)
+	}
+	return string(buf)
+}
+
 func makeUIDesktopTestScreen(w, h int) *image.RGBA {
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
 	for y := 0; y < h; y++ {
@@ -133,6 +217,9 @@ type uidFixture struct {
 	cloakedWin  string
 	verifyCalls []string
 	verifyErr   error
+	priv        ed25519.PrivateKey
+	pub         ed25519.PublicKey
+	nowMs       int64
 }
 
 func uidTestSignature() *DesktopSignature {
@@ -158,6 +245,9 @@ func newUIDesktopFixture(t *testing.T, mut func(*DesktopConfig), mutPlat func(*f
 	if err != nil {
 		t.Fatal(err)
 	}
+	seed := sha256.Sum256([]byte("agentos-desktop-session-test-key"))
+	priv := ed25519.NewKeyFromSeed(seed[:])
+	pub := priv.Public().(ed25519.PublicKey)
 	cfg := DesktopConfig{
 		Enabled: true,
 		AllowedProcesses: []DesktopAllowedProcess{{
@@ -165,12 +255,19 @@ func newUIDesktopFixture(t *testing.T, mut func(*DesktopConfig), mutPlat func(*f
 			Signature:     uidTestSignature(),
 			MatchChildren: true,
 			ChildExeAllowlist: []DesktopChildProcess{{ExePath: childExe, SHA256: childHash, Signature: uidTestSignature()}},
+			MaxInstances:      2,
 		}},
 		RegionLock:     DesktopRegionLockConfig{Mode: "window", AllowDisplays: []int{1, 2}},
 		Screenshot:     DesktopScreenshotConfig{OutsidePolicy: "mosaic", MaskStrength: 24, TempTTLMs: 5000, MaxPixels: 1920, OutputDir: filepath.Join(dir, "shots")},
 		LocalRateLimit: DesktopLocalRateLimitConfig{PerMinute: 30, MaxConcurrent: 1},
 		DesktopEstop:   DesktopEstopConfig{LatchFile: filepath.Join(dir, "estop.latch")},
 		AuditFile:      filepath.Join(dir, "audit.jsonl"),
+		Input:          DesktopInputConfig{Enabled: true},
+		SessionApproval: DesktopSessionApprovalConfig{
+			Enabled: true, CorePublicKey: base64.StdEncoding.EncodeToString(pub),
+			MaxSteps: 8, TTLMs: 300000, MaxChars: 4000, AllowedTools: desktopInputToolNames,
+			StateFile: filepath.Join(dir, "session-state.json"),
+		},
 	}
 	if mut != nil {
 		mut(&cfg)
@@ -214,10 +311,11 @@ func newUIDesktopFixture(t *testing.T, mut func(*DesktopConfig), mutPlat func(*f
 		rootWin: DesktopFormatWindowID(0x1234), childWin: DesktopFormatWindowID(0x7777),
 		minWin: DesktopFormatWindowID(0x5555), otherWin: DesktopFormatWindowID(0x9999),
 		evilWin: DesktopFormatWindowID(0x8888), cloakedWin: DesktopFormatWindowID(0x6666),
+		priv: priv, pub: pub, nowMs: 1700000100000,
 	}
 	svc, err := NewDesktopService(cfg, DesktopOptions{
 		Platform: plat, Audit: NewDesktopAuditLog(cfg.AuditFile),
-		Now: func() time.Time { return time.UnixMilli(1700000100000) },
+		Now: func() time.Time { return time.UnixMilli(f.nowMs) },
 		VerifySignature: func(path, subject string) error {
 			f.verifyCalls = append(f.verifyCalls, path+"|"+subject)
 			if f.verifyErr != nil {

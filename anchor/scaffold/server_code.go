@@ -375,7 +375,7 @@ func (b *Backend) InvokeWithMeta(def ToolDef, args map[string]any, meta AuditMet
 	if aerr := b.auditIntent(def, args, meta); aerr != nil {
 		return nil, errors.New("local_audit_failed")
 	}
-	res, callErr := b.invokeTool(def, args)
+	res, callErr := b.invokeTool(def, args, meta)
 	if aerr := b.recordAudit(def, args, res, callErr, meta); aerr != nil {
 		return nil, errors.New("local_audit_failed_after_exec")
 	}
@@ -395,7 +395,7 @@ func (b *Backend) auditIntent(def ToolDef, args map[string]any, meta AuditMeta) 
 	return err
 }
 
-func (b *Backend) invokeTool(def ToolDef, args map[string]any) (map[string]any, error) {
+func (b *Backend) invokeTool(def ToolDef, args map[string]any, meta AuditMeta) (map[string]any, error) {
 	if b.Policy.EstopActive() {
 		return nil, errors.New("local_estop")
 	}

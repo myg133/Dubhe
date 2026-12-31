@@ -92,19 +92,25 @@ func desktopBuildChain(table map[int]DesktopProcessInfo, pid int) []DesktopProce
 	return chain
 }
 
-func desktopResolveOwnerChain(vs []DesktopVerifiedProcess, chain []DesktopProcessInfo, hashes map[string]string, expectedSession int, anchor DesktopProcessSecurity) (string, error) {
+type DesktopOwnerMatch struct {
+	OwnerID     string
+	RootPID     int
+	RootStartMs int64
+}
+
+func desktopResolveOwnerChain(vs []DesktopVerifiedProcess, chain []DesktopProcessInfo, hashes map[string]string, expectedSession int, anchor DesktopProcessSecurity) (DesktopOwnerMatch, error) {
 	if len(chain) == 0 || expectedSession <= 0 || anchor.UserSID == "" || anchor.IntegrityLevel == "" {
-		return "", desktopErr(DesktopReasonProcessNotAllowed, "")
+		return DesktopOwnerMatch{}, desktopErr(DesktopReasonProcessNotAllowed, "")
 	}
 	first := chain[0]
 	if v := desktopMatchRoot(vs, first.ExePath); v != nil && desktopNodeAllowed(*v, first, hashes) {
 		if !desktopRootInstanceValid(first, expectedSession) {
-			return "", desktopErr(DesktopReasonProcessNotAllowed, "")
+			return DesktopOwnerMatch{}, desktopErr(DesktopReasonProcessNotAllowed, "")
 		}
 		if err := desktopValidateProcessSecurity(first, anchor); err != nil {
-			return "", err
+			return DesktopOwnerMatch{}, err
 		}
-		return v.Allowed.ID, nil
+		return DesktopOwnerMatch{OwnerID: v.Allowed.ID, RootPID: first.PID, RootStartMs: first.StartTimeMs}, nil
 	}
 	for depth := 1; depth < len(chain); depth++ {
 		v := desktopMatchRoot(vs, chain[depth].ExePath)
@@ -112,17 +118,29 @@ func desktopResolveOwnerChain(vs []DesktopVerifiedProcess, chain []DesktopProces
 			continue
 		}
 		if err := desktopValidateProcessSecurity(chain[depth], anchor); err != nil {
-			return "", err
+			return DesktopOwnerMatch{}, err
 		}
 		ok, err := desktopChainAllowed(*v, chain[:depth], chain[depth].SessionID, hashes, anchor)
 		if err != nil {
-			return "", err
+			return DesktopOwnerMatch{}, err
 		}
 		if ok {
-			return v.Allowed.ID, nil
+			return DesktopOwnerMatch{OwnerID: v.Allowed.ID, RootPID: chain[depth].PID, RootStartMs: chain[depth].StartTimeMs}, nil
 		}
 	}
-	return "", desktopErr(DesktopReasonProcessNotAllowed, "")
+	return DesktopOwnerMatch{}, desktopErr(DesktopReasonProcessNotAllowed, "")
+}
+
+func desktopAllowedMaxInstances(vs []DesktopVerifiedProcess, ownerID string) int {
+	for _, v := range vs {
+		if v.Allowed.ID == ownerID {
+			if v.Allowed.MaxInstances <= 0 {
+				return DesktopDefaultMaxInstances
+			}
+			return v.Allowed.MaxInstances
+		}
+	}
+	return 0
 }
 
 func desktopValidateProcessSecurity(node DesktopProcessInfo, anchor DesktopProcessSecurity) error {

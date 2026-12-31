@@ -23,6 +23,21 @@ const (
 	DesktopReasonTargetElevated      = "target_elevated"
 	DesktopReasonTargetIntegrity     = "target_integrity_mismatch"
 	DesktopReasonTargetUserMismatch  = "target_user_mismatch"
+	DesktopReasonInputDisabled       = "input_disabled"
+	DesktopReasonApprovalRequired    = "approval_required"
+	DesktopReasonSessionInvalid      = "session_invalid"
+	DesktopReasonSessionExpired      = "session_expired"
+	DesktopReasonSessionStepLimit    = "session_step_limit"
+	DesktopReasonSessionCharLimit    = "session_char_limit"
+	DesktopReasonSessionToolForbidden = "session_tool_forbidden"
+	DesktopReasonSessionWindowDenied = "session_window_mismatch"
+	DesktopReasonSessionStateFailed  = "session_state_failed"
+	DesktopReasonLocalConfirmRequired = "local_confirmation_required"
+	DesktopReasonLocalConfirmExpired = "local_confirmation_expired"
+	DesktopReasonLocalConfirmInvalid = "local_confirmation_invalid"
+	DesktopReasonWindowNotForeground = "window_not_foreground"
+	DesktopReasonTextRejected        = "text_rejected"
+	DesktopReasonKeyNotAllowed       = "key_not_allowed"
 )
 
 type DesktopToolError struct {
@@ -159,6 +174,12 @@ type DesktopPlatform interface {
 	CurrentSessionID() (int, error)
 	CurrentSecurity() (DesktopProcessSecurity, error)
 	VirtualScreen() DesktopRect
+	FocusWindow(handle uint64) error
+	MouseClick(x, y int, button string, count int) error
+	MouseDrag(x1, y1, x2, y2 int, button string, durationMs int) error
+	MouseScroll(x, y int, deltaX, deltaY int) error
+	KeyPress(keys []string) error
+	TypeText(text string) error
 }
 
 type DesktopWindowInfo struct {
@@ -218,10 +239,12 @@ type DesktopScreenshotResult struct {
 	Format           string                {{BT}}json:"format"{{BT}}
 	Policy           string                {{BT}}json:"policy"{{BT}}
 	MaskStrength     int                   {{BT}}json:"mask_strength,omitempty"{{BT}}
-	VisibleWindowIDs []string              {{BT}}json:"visible_window_ids"{{BT}}
-	MaskedRegions    []DesktopMaskedRegion {{BT}}json:"masked_regions"{{BT}}
-	MaskedRatio      float64               {{BT}}json:"masked_ratio"{{BT}}
-	CapturedAtMs     int64                 {{BT}}json:"captured_at_ms"{{BT}}
+	VisibleWindowIDs        []string              {{BT}}json:"visible_window_ids"{{BT}}
+	MaskedRegions           []DesktopMaskedRegion {{BT}}json:"masked_regions"{{BT}}
+	MaskedRegionsTruncated  bool                  {{BT}}json:"masked_regions_truncated,omitempty"{{BT}}
+	MaskedRegionsOmitted    int                   {{BT}}json:"masked_regions_omitted,omitempty"{{BT}}
+	MaskedRatio             float64               {{BT}}json:"masked_ratio"{{BT}}
+	CapturedAtMs            int64                 {{BT}}json:"captured_at_ms"{{BT}}
 }
 `
 
@@ -246,6 +269,8 @@ const (
 	DesktopDefaultMaxConcurrent = 1
 	DesktopMinMaskStrength      = 8
 	DesktopMaxMaskStrength      = 64
+	DesktopDefaultMaxInstances  = 1
+	DesktopMaxInstancesLimit    = 16
 )
 
 var (
@@ -261,6 +286,9 @@ type DesktopConfig struct {
 	LocalRateLimit   DesktopLocalRateLimitConfig   {{BT}}json:"local_rate_limit"{{BT}}
 	DesktopEstop     DesktopEstopConfig            {{BT}}json:"desktop_estop"{{BT}}
 	AuditFile        string                        {{BT}}json:"audit_file,omitempty"{{BT}}
+	Input            DesktopInputConfig            {{BT}}json:"input"{{BT}}
+	SessionApproval  DesktopSessionApprovalConfig  {{BT}}json:"session_approval"{{BT}}
+	LocalConfirm     DesktopLocalConfirmConfig     {{BT}}json:"local_confirm"{{BT}}
 }
 
 type DesktopAllowedProcess struct {
@@ -271,6 +299,7 @@ type DesktopAllowedProcess struct {
 	Signature         *DesktopSignature     {{BT}}json:"signature"{{BT}}
 	MatchChildren     bool                  {{BT}}json:"match_children,omitempty"{{BT}}
 	ChildExeAllowlist []DesktopChildProcess {{BT}}json:"child_exe_allowlist,omitempty"{{BT}}
+	MaxInstances      int                   {{BT}}json:"max_instances,omitempty"{{BT}}
 }
 
 type DesktopChildProcess struct {
@@ -374,6 +403,10 @@ func (c DesktopConfig) Normalize() (DesktopConfig, error) {
 	if strings.TrimSpace(out.AuditFile) == "" {
 		return DesktopConfig{}, errors.New("desktop: audit_file is required")
 	}
+	out.Input, out.SessionApproval, out.LocalConfirm, err = desktopNormalizeInput(out.Input, out.SessionApproval, out.LocalConfirm)
+	if err != nil {
+		return DesktopConfig{}, err
+	}
 	return out, nil
 }
 
@@ -414,6 +447,12 @@ func desktopNormalizeAllowedProcess(ap DesktopAllowedProcess) (DesktopAllowedPro
 	sig, err := desktopNormalizeSignature(ap.Signature)
 	if err != nil {
 		return DesktopAllowedProcess{}, err
+	}
+	if ap.MaxInstances == 0 {
+		ap.MaxInstances = DesktopDefaultMaxInstances
+	}
+	if ap.MaxInstances < 1 || ap.MaxInstances > DesktopMaxInstancesLimit {
+		return DesktopAllowedProcess{}, fmt.Errorf("max_instances must be 1..%d", DesktopMaxInstancesLimit)
 	}
 	ap.ExePath = filepath.Clean(ap.ExePath)
 	ap.SHA256 = hash
