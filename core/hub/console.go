@@ -164,7 +164,7 @@ func (s *Service) QueryPipeline(ctx context.Context, ident Identity) (map[string
 	out["consumers"] = consumers
 	acked, _ := s.d.Store.AllAckedCursors()
 	if acked == nil {
-		acked = map[string]int64{}
+		acked = map[string]map[string]int64{}
 	}
 	out["acked_cursors"] = acked
 	latest, _ := s.d.Store.LastEventSeq()

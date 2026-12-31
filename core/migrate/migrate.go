@@ -71,6 +71,9 @@ func Dump(st *store.Store) (*Snapshot, error) {
 	}); err != nil {
 		return nil, err
 	}
+	if err := store.NormalizeLegacyEventScopeSnapshot(snap.Buckets); err != nil {
+		return nil, err
+	}
 	return snap, nil
 }
 

@@ -26,7 +26,7 @@ func (c *FunnelConsumer) Name() string { return pipeline.ConsumerFunnel }
 
 func (c *FunnelConsumer) Handle(ctx context.Context, rec *store.EventRecord, ev *pb.Event) error {
 	if ev.DedupKey != "" {
-		claimed, err := c.st.ClaimKey(store.BKv, funnelSeenKey(ev.DedupKey), []byte("1"))
+		claimed, err := c.st.ClaimKey(store.BKv, funnelSeenKey(ev.TouchpointId, ev.DedupKey), []byte("1"))
 		if err != nil {
 			return err
 		}
@@ -40,7 +40,7 @@ func (c *FunnelConsumer) Handle(ctx context.Context, rec *store.EventRecord, ev 
 	if pass {
 		if _, _, _, err := c.trig.OnCandidate(ctx, ev, payload); err != nil {
 			if ev.DedupKey != "" {
-				_ = c.st.ReleaseKey(store.BKv, funnelSeenKey(ev.DedupKey))
+				_ = c.st.ReleaseKey(store.BKv, funnelSeenKey(ev.TouchpointId, ev.DedupKey))
 			}
 			return err
 		}
@@ -48,7 +48,9 @@ func (c *FunnelConsumer) Handle(ctx context.Context, rec *store.EventRecord, ev 
 	return nil
 }
 
-func funnelSeenKey(dedupKey string) string { return "funnel_seen:" + dedupKey }
+func funnelSeenKey(touchpointID, dedupKey string) string {
+	return "funnel_seen:" + string(store.DedupStorageKey(touchpointID, dedupKey))
+}
 
 type AuditConsumer struct {
 	au *audit.Logger
