@@ -402,7 +402,7 @@ func r19AppendEvent(t *testing.T, a *app.App, source string, cursor int64, tpID,
 		Sensitivity: sens, OccurredAtMs: nowMs, Payload: raw, TraceId: "trace-r19-" + source,
 		EntityId: "ent-r19", EventType: eventType,
 	}
-	if _, err := a.Store.AppendEvent(ev, nowMs, 60000); err != nil {
+	if _, err := a.Store.AppendEvent(tpID, ev, nowMs, 60000); err != nil {
 		t.Fatalf("append event: %v", err)
 	}
 }

@@ -22,7 +22,7 @@ import (
 func TestMS10ReworkDispatcherLeaseFence(t *testing.T) {
 	stA, stB := ms10OpenTwoPGStores(t)
 	for i := int64(1); i <= 3; i++ {
-		res, err := stA.AppendEvent(&pb.Event{
+		res, err := stA.AppendEvent("tp-fake", &pb.Event{
 			EventId: "evt-fence-" + time.Now().Format("150405.000000") + "-" + string(rune('0'+i)),
 			Source:  "src-fence", Cursor: i, EventType: "src.created", TouchpointId: "tp-fake", DedupKey: "dedup-fence-" + string(rune('0'+i)),
 		}, time.Now().UnixMilli(), 60000)
@@ -242,7 +242,7 @@ func TestMS10ReworkDispatcherLeaseLossCancelsInflight(t *testing.T) {
 		Source:  "src-cancel", Cursor: 1, EventType: "src.created",
 		TouchpointId: "tp-cancel", DedupKey: "dedup-cancel", Sensitivity: "S1", TraceId: "trace-cancel",
 	}
-	res, err := stA.AppendEvent(ev, time.Now().UnixMilli(), 60000)
+	res, err := stA.AppendEvent(ev.TouchpointId, ev, time.Now().UnixMilli(), 60000)
 	if err != nil || res.Duplicate || res.Record == nil || res.Record.Seq != 1 {
 		t.Fatalf("append event: res=%+v err=%v", res, err)
 	}

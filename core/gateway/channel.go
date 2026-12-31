@@ -120,7 +120,7 @@ func (g *Gateway) Channel(stream pb.TouchpointCore_ChannelServer) error {
 		g.mu.Unlock()
 	}()
 
-	acked, err := g.st.AckedCursors()
+	acked, err := g.st.AckedCursors(conn.TouchpointID)
 	if err != nil {
 		return nil
 	}

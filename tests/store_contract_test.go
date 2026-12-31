@@ -79,21 +79,21 @@ func runStoreContract(t *testing.T, st *store.Store, isPG bool, pool *pgxpool.Po
 		EventId: "evt-1", Source: "alerting", Cursor: 1, EventType: "alert.raised",
 		TouchpointId: "tp-1", DedupKey: "dedup-a", Sensitivity: "S1", TraceId: "0123456789abcdef0123456789abcdef",
 	}
-	res, err := st.AppendEvent(base, nowMs, 60_000)
+	res, err := st.AppendEvent("tp-1", base, nowMs, 60_000)
 	if err != nil || res.Duplicate || res.Record == nil || res.Record.Seq != 1 {
 		t.Fatalf("append first event: res=%+v err=%v", res, err)
 	}
-	dup, err := st.AppendEvent(base, nowMs+1, 60_000)
+	dup, err := st.AppendEvent("tp-1", base, nowMs+1, 60_000)
 	if err != nil || !dup.Duplicate || dup.DupReason != "cursor" || dup.ExistingSeq != 1 {
 		t.Fatalf("duplicate cursor should be rejected: res=%+v err=%v", dup, err)
 	}
 	second := &pb.Event{EventId: "evt-2", Source: "alerting", Cursor: 2, EventType: "alert.raised", TouchpointId: "tp-1", DedupKey: "dedup-a", Sensitivity: "S1"}
-	dedup, err := st.AppendEvent(second, nowMs+2, 60_000)
+	dedup, err := st.AppendEvent("tp-1", second, nowMs+2, 60_000)
 	if err != nil || !dedup.Duplicate || dedup.DupReason != "dedup_key" {
 		t.Fatalf("duplicate dedup key should be rejected: res=%+v err=%v", dedup, err)
 	}
 	third := &pb.Event{EventId: "evt-3", Source: "alerting", Cursor: 3, EventType: "alert.raised", TouchpointId: "tp-1", DedupKey: "dedup-b", Sensitivity: "S1"}
-	appended, err := st.AppendEvent(third, nowMs+3, 60_000)
+	appended, err := st.AppendEvent("tp-1", third, nowMs+3, 60_000)
 	if err != nil || appended.Duplicate || appended.Record.Seq != 2 {
 		t.Fatalf("append third event: res=%+v err=%v", appended, err)
 	}
@@ -101,7 +101,7 @@ func runStoreContract(t *testing.T, st *store.Store, isPG bool, pool *pgxpool.Po
 	if err != nil || last != 2 {
 		t.Fatalf("last event seq=%d err=%v", last, err)
 	}
-	acked, err := st.AckedCursors()
+	acked, err := st.AckedCursors("tp-1")
 	if err != nil || acked["alerting"] != 3 {
 		t.Fatalf("acked cursors=%v err=%v", acked, err)
 	}
@@ -109,7 +109,7 @@ func runStoreContract(t *testing.T, st *store.Store, isPG bool, pool *pgxpool.Po
 	if err != nil || len(recs) != 2 || recs[0].Seq != 1 || recs[1].Seq != 2 {
 		t.Fatalf("read events after: len=%d err=%v", len(recs), err)
 	}
-	found, err := st.LookupBySourceCursor("alerting", 3)
+	found, err := st.LookupBySourceCursor("tp-1", "alerting", 3)
 	if err != nil || found == nil || found.Seq != 2 {
 		t.Fatalf("lookup by source cursor: %+v err=%v", found, err)
 	}

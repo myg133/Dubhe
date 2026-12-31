@@ -166,6 +166,20 @@ func ProjectRow(ctx context.Context, tx pgx.Tx, bucket string, key, value []byte
 	return projectRow(ctx, tx, bucket, key, value, false)
 }
 
+func projectAcked(ctx context.Context, tx pgx.Tx, key, value []byte, deleted bool) error {
+	touchpointID, source, ok := store.SplitAckedKey(key)
+	if !ok {
+		return nil
+	}
+	if deleted {
+		_, err := tx.Exec(ctx, `DELETE FROM source_cursors WHERE touchpoint_id = $1 AND source = $2`, touchpointID, source)
+		return err
+	}
+	_, err := tx.Exec(ctx, `INSERT INTO source_cursors (touchpoint_id, source, acked_cursor, updated_at) VALUES ($1,$2,$3,floor(extract(epoch from clock_timestamp())*1000)::bigint)
+ON CONFLICT (touchpoint_id, source) DO UPDATE SET acked_cursor=EXCLUDED.acked_cursor, updated_at=EXCLUDED.updated_at`, touchpointID, source, beInt64(value))
+	return err
+}
+
 func projectRow(ctx context.Context, tx pgx.Tx, bucket string, key, value []byte, deleted bool) error {
 	switch bucket {
 	case store.BEvents:
@@ -201,13 +215,7 @@ ON CONFLICT (seq) DO UPDATE SET received_at=EXCLUDED.received_at, source=EXCLUDE
 			mStr(ev, "dedup_key"), payload, mStr(ev, "trace_id"), replay)
 		return err
 	case store.BAcked:
-		if deleted {
-			_, err := tx.Exec(ctx, `DELETE FROM source_cursors WHERE source = $1`, string(key))
-			return err
-		}
-		_, err := tx.Exec(ctx, `INSERT INTO source_cursors (source, acked_cursor, updated_at) VALUES ($1,$2,floor(extract(epoch from clock_timestamp())*1000)::bigint)
-ON CONFLICT (source) DO UPDATE SET acked_cursor=EXCLUDED.acked_cursor, updated_at=EXCLUDED.updated_at`, string(key), beInt64(value))
-		return err
+		return projectAcked(ctx, tx, key, value, deleted)
 	case store.BConsumers:
 		if deleted {
 			_, err := tx.Exec(ctx, `DELETE FROM consumer_cursors WHERE consumer_name = $1`, string(key))

@@ -172,7 +172,7 @@ func CopyToPostgres(dst *store.Store, snap *Snapshot) error {
 				}
 			}
 		}
-		return nil
+		return store.MigrateLegacyEventScopeTx(tx)
 	})
 }
 
@@ -253,6 +253,37 @@ func compareProjectedTables(ctx context.Context, pool *pgxpool.Pool, snap *Snaps
 	return counts, diffs, nil
 }
 
+func ackedCursorsEqual(ctx context.Context, pool *pgxpool.Pool, snap *Snapshot) (bool, error) {
+	ackedRows, err := pool.Query(ctx, `SELECT touchpoint_id, source, acked_cursor FROM source_cursors`)
+	if err != nil {
+		return false, err
+	}
+	defer ackedRows.Close()
+	acked := map[string]int64{}
+	for ackedRows.Next() {
+		var tp, src string
+		var cur int64
+		if err := ackedRows.Scan(&tp, &src, &cur); err != nil {
+			return false, err
+		}
+		acked[string(store.AckedKey(tp, src))] = cur
+	}
+	if err := ackedRows.Err(); err != nil {
+		return false, err
+	}
+	ackedEqual := len(acked) == len(snap.Buckets[store.BAcked])
+	for key, raw := range snap.Buckets[store.BAcked] {
+		lookup := key
+		if _, _, ok := store.SplitAckedKey([]byte(key)); !ok {
+			lookup = string(store.AckedKey("", key))
+		}
+		if acked[lookup] != decodeBE64(raw) {
+			ackedEqual = false
+		}
+	}
+	return ackedEqual, nil
+}
+
 func VerifyPostgres(ctx context.Context, dst *store.Store, snap *Snapshot) (map[string]int, bool, bool, error) {
 	backend, ok := dst.Backend().(*pgstore.Backend)
 	if !ok {
@@ -267,26 +298,9 @@ func VerifyPostgres(ctx context.Context, dst *store.Store, snap *Snapshot) (map[
 	if len(typedDiffs) > 0 {
 		return tables, false, false, fmt.Errorf("%s", strings.Join(typedDiffs, "; "))
 	}
-	ackedRows, err := pool.Query(ctx, `SELECT source, acked_cursor FROM source_cursors`)
+	ackedEqual, err := ackedCursorsEqual(ctx, pool, snap)
 	if err != nil {
 		return tables, false, false, err
-	}
-	acked := map[string]int64{}
-	for ackedRows.Next() {
-		var src string
-		var cur int64
-		if err := ackedRows.Scan(&src, &cur); err != nil {
-			ackedRows.Close()
-			return tables, false, false, err
-		}
-		acked[src] = cur
-	}
-	ackedRows.Close()
-	ackedEqual := len(acked) == len(snap.Buckets[store.BAcked])
-	for src, raw := range snap.Buckets[store.BAcked] {
-		if acked[src] != decodeBE64(raw) {
-			ackedEqual = false
-		}
 	}
 	consRows, err := pool.Query(ctx, `SELECT consumer_name, cursor_seq FROM consumer_cursors`)
 	if err != nil {

@@ -289,7 +289,7 @@ func ms10DSNWithDatabase(t *testing.T, dsn, dbName string) string {
 func ms10SeedBackupData(t *testing.T, st *store.Store) {
 	t.Helper()
 	now := time.Now().UnixMilli()
-	if res, err := st.AppendEvent(&pb.Event{
+	if res, err := st.AppendEvent("tp-backup", &pb.Event{
 		EventId: "evt-backup-1", Source: "alerting", Cursor: 1, EventType: "alert.raised",
 		TouchpointId: "tp-backup", DedupKey: "dedup-backup-1", Sensitivity: "S1", TraceId: "trace-backup", OccurredAtMs: now,
 	}, now, 60000); err != nil || res.Duplicate {

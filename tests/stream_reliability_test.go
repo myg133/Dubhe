@@ -228,7 +228,7 @@ func TestDisconnectResumeNoLossNoDup(t *testing.T) {
 	if lastSeq != 3 {
 		t.Fatalf("event log should have exactly 3 events after resume, got %d", lastSeq)
 	}
-	acked, _ := a.Store.AckedCursors()
+	acked, _ := a.Store.AckedCursors("tp-fake")
 	if acked["alerting"] != 3 {
 		t.Fatalf("acked_cursor should be 3 after resume, got %d", acked["alerting"])
 	}
@@ -303,7 +303,7 @@ func TestCreditTighteningSlowsTouchpoint(t *testing.T) {
 	if st.Credit != 0 {
 		t.Fatalf("touchpoint credit should be 0 when paused, got %d", st.Credit)
 	}
-	acked, _ := a.Store.AckedCursors()
+	acked, _ := a.Store.AckedCursors("tp-fake")
 	if acked["alerting"] != accepted {
 		t.Fatalf("acked cursor %d should equal accepted %d", acked["alerting"], accepted)
 	}
@@ -318,7 +318,7 @@ func TestCreditTighteningSlowsTouchpoint(t *testing.T) {
 		return gs.Stats.EventsAccepted == 6 && gs.Backlog == 0 && gs.CreditAction == "normal" &&
 			st.UnackedQueue == 0 && st.Credit > 0
 	})
-	acked, _ = a.Store.AckedCursors()
+	acked, _ = a.Store.AckedCursors("tp-fake")
 	if acked["alerting"] != 6 {
 		t.Fatalf("acked cursor should be 6 after drain, got %d", acked["alerting"])
 	}

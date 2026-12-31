@@ -143,7 +143,6 @@ type Status struct {
 }
 
 func (g *Gateway) Status() Status {
-	acked, _ := g.st.AckedCursors()
 	credit, action, backlog := g.computeCredit()
 	g.mu.Lock()
 	st := Status{
@@ -159,6 +158,7 @@ func (g *Gateway) Status() Status {
 		Stats:               g.stats.snapshot(),
 	}
 	for _, c := range g.conns {
+		acked, _ := g.st.AckedCursors(c.TouchpointID)
 		c.mu.Lock()
 		cs := ConnStatus{
 			ConnectionID:    c.ID,

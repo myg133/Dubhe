@@ -43,17 +43,17 @@ func cutoffMs(nowMs int64, days int64) (int64, bool) {
 	return nowMs - days*dayMs, true
 }
 
-func srcCursorKey(source string, cursor int64) []byte {
-	k := make([]byte, 0, len(source)+1+8)
-	k = append(k, []byte(source)...)
-	k = append(k, 0)
-	var b [8]byte
-	v := uint64(cursor)
-	for i := 7; i >= 0; i-- {
-		b[i] = byte(v)
-		v >>= 8
+func eventIndexKeysToDelete(srcIdx *store.Bucket, ev *pb.Event, seq uint64) [][]byte {
+	var out [][]byte
+	for _, k := range [][]byte{
+		store.EventSrcKey(ev.TouchpointId, ev.Source, ev.Cursor),
+		store.LegacyEventSrcKey(ev.Source, ev.Cursor),
+	} {
+		if v := srcIdx.Get(k); v != nil && len(v) == 8 && store.DecodeBE64(v) == seq {
+			out = append(out, k)
+		}
 	}
-	return append(k, b[:]...)
+	return out
 }
 
 func Cleanup(cfg *config.Config, st *store.Store, au *audit.Logger, nowMs int64) (Stats, error) {
@@ -124,13 +124,12 @@ func CleanupWithOptions(cfg *config.Config, st *store.Store, au *audit.Logger, n
 				if err != nil {
 					continue
 				}
-				if a, ok := ackedMap[ev.Source]; !ok || a < ev.Cursor {
+				if a, ok := ackedMap[string(store.AckedKey(ev.TouchpointId, ev.Source))]; !ok || a < ev.Cursor {
 					continue
 				}
 				delEvents = append(delEvents, append([]byte(nil), k...))
-				idxKey := srcCursorKey(ev.Source, ev.Cursor)
-				if idxVal := srcIdx.Get(idxKey); idxVal != nil && len(idxVal) == 8 && store.DecodeBE64(idxVal) == seq {
-					delSrc = append(delSrc, idxKey)
+				if keys := eventIndexKeysToDelete(srcIdx, ev, seq); len(keys) > 0 {
+					delSrc = append(delSrc, keys...)
 				}
 			}
 			for _, k := range delEvents {

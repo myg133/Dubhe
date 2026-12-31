@@ -313,10 +313,10 @@ func TestMS07ConsoleAPIsEventsPipelineReceiptsAndTakeover(t *testing.T) {
 		Cursor: 2, DedupKey: "dedup-2", Priority: pb.Event_CRITICAL, Sensitivity: "S2",
 		OccurredAtMs: now, Payload: payloadS2, TraceId: "trace-ev-2", EntityId: "ent-s2", EventType: "src.created", Replay: true,
 	}
-	if _, err := a.Store.AppendEvent(ev1, now, 60000); err != nil {
+	if _, err := a.Store.AppendEvent(ev1.TouchpointId, ev1, now, 60000); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := a.Store.AppendEvent(ev2, now, 60000); err != nil {
+	if _, err := a.Store.AppendEvent(ev2.TouchpointId, ev2, now, 60000); err != nil {
 		t.Fatal(err)
 	}
 	a.Funnel.Inc("l1_entered")

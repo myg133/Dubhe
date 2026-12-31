@@ -162,7 +162,7 @@ func (s *Service) QueryPipeline(ctx context.Context, ident Identity) (map[string
 		consumers = map[string]uint64{}
 	}
 	out["consumers"] = consumers
-	acked, _ := s.d.Store.AckedCursors()
+	acked, _ := s.d.Store.AllAckedCursors()
 	if acked == nil {
 		acked = map[string]int64{}
 	}

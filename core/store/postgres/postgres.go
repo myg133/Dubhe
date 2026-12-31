@@ -46,7 +46,12 @@ func Open(ctx context.Context, dsn string) (*store.Store, error) {
 		pool.Close()
 		return nil, err
 	}
-	return store.NewWithBackend(&Backend{pool: pool}), nil
+	st := store.NewWithBackend(&Backend{pool: pool})
+	if err := st.Update(store.MigrateLegacyEventScopeTx); err != nil {
+		_ = st.Close()
+		return nil, err
+	}
+	return st, nil
 }
 
 func (b *Backend) Pool() *pgxpool.Pool { return b.pool }

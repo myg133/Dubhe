@@ -1016,13 +1016,6 @@
       "cognitive": 135
     },
     {
-      "file": "core/store/store.go",
-      "package": "store",
-      "function": "(*Store).AppendEvent",
-      "cyclomatic": 18,
-      "cognitive": 37
-    },
-    {
       "file": "demo/mcpserver/server.go",
       "package": "mcpserver",
       "function": "(*Server).callTool",

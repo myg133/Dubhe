@@ -36,7 +36,7 @@ func seedMigrationState(t *testing.T, st *store.Store) {
 		{EventId: "evt-b1", Source: "billing", Cursor: 1, EventType: "bill.created", TouchpointId: "tp-2", DedupKey: "dedup-b1", Sensitivity: "S1", TraceId: "trace-b1", Priority: pb.Event_LOW, OccurredAtMs: now + 2},
 	}
 	for i, ev := range events {
-		if res, err := st.AppendEvent(ev, now+int64(i), 60000); err != nil || res.Duplicate {
+		if res, err := st.AppendEvent(ev.TouchpointId, ev, now+int64(i), 60000); err != nil || res.Duplicate {
 			t.Fatalf("seed event %d: res=%+v err=%v", i, res, err)
 		}
 	}

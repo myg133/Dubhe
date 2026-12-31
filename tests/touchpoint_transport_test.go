@@ -72,7 +72,7 @@ func TestMS02StrictCreditWindow(t *testing.T) {
 		st := tp.Status()
 		return gs.Stats.EventsAccepted == 6 && gs.Backlog == 0 && gs.CreditAction == "normal" && st.UnackedQueue == 0
 	})
-	acked, _ := a.Store.AckedCursors()
+	acked, _ := a.Store.AckedCursors("tp-strict")
 	if acked["alerting"] != 6 {
 		t.Fatalf("acked cursor should be 6 after drain, got %d", acked["alerting"])
 	}
@@ -165,7 +165,7 @@ func TestMS02MultiSourceFairness(t *testing.T) {
 	ok := false
 	for time.Now().Before(deadline) {
 		gs := a.Gateway.Status()
-		acked, _ := a.Store.AckedCursors()
+		acked, _ := a.Store.AckedCursors("tp-fair")
 		if gs.Stats.EventsAccepted >= 2 && acked["a-source"] >= 1 && acked["z-source"] >= 1 {
 			ok = true
 			break
@@ -175,7 +175,7 @@ func TestMS02MultiSourceFairness(t *testing.T) {
 	if !ok {
 		st := tp.Status()
 		gs := a.Gateway.Status()
-		acked, _ := a.Store.AckedCursors()
+		acked, _ := a.Store.AckedCursors("tp-fair")
 		t.Fatalf("both sources not sent: tp=%+v gateway=%+v acked=%v", st, gs, acked)
 	}
 	time.Sleep(300 * time.Millisecond)
@@ -183,7 +183,7 @@ func TestMS02MultiSourceFairness(t *testing.T) {
 	if gs.Stats.EventsAccepted != 2 {
 		t.Fatalf("expected exactly 2 events sent within window 2, got %d", gs.Stats.EventsAccepted)
 	}
-	acked, _ := a.Store.AckedCursors()
+	acked, _ := a.Store.AckedCursors("tp-fair")
 	if acked["a-source"] != 1 || acked["z-source"] != 1 {
 		t.Fatalf("round robin fairness broken: acked=%v", acked)
 	}

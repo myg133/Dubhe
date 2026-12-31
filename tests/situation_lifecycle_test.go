@@ -32,7 +32,7 @@ func ms08InjectEvents(t *testing.T, s *store.Store, dispatched interface{ Notify
 	t.Helper()
 	now := ms08NowMs()
 	for _, ev := range evs {
-		if _, err := s.AppendEvent(ev, now, 60_000); err != nil {
+		if _, err := s.AppendEvent(ev.TouchpointId, ev, now, 60_000); err != nil {
 			t.Fatalf("append event %s: %v", ev.EventId, err)
 		}
 	}

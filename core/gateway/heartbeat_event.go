@@ -169,6 +169,11 @@ func (g *Gateway) appendIncomingEvent(conn *Conn, ev *pb.Event) bool {
 	}
 	if ev.TouchpointId != conn.TouchpointID {
 		g.markEventInvalid(conn, "touchpoint")
+		_, _ = g.audit.Append(audit.Record{
+			EventType: audit.TypeAdmin, Principal: &audit.Principal{AgentID: "star-core"},
+			TouchpointID: conn.TouchpointID, Decision: "event_touchpoint_mismatch", TraceID: ev.GetTraceId(),
+			Detail: fmt.Sprintf("connection=%s event_touchpoint=%s source=%s event_id=%s", conn.TouchpointID, ev.TouchpointId, ev.GetSource(), ev.GetEventId()),
+		})
 		log.Printf("[gateway] event touchpoint mismatch (conn=%s event=%s)", conn.TouchpointID, ev.TouchpointId)
 		return false
 	}
@@ -197,7 +202,7 @@ func (g *Gateway) appendIncomingEvent(conn *Conn, ev *pb.Event) bool {
 		ev.Payload = []byte("{}")
 	}
 
-	res, err := g.st.AppendEvent(ev, nowMs, g.cfg.DedupWindowMs)
+	res, err := g.st.AppendEvent(conn.TouchpointID, ev, nowMs, g.cfg.DedupWindowMs)
 	if err != nil {
 		log.Printf("[gateway] append event failed: %v", err)
 		return false

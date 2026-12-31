@@ -510,7 +510,7 @@ func TestR04EventResumeCursor(t *testing.T) {
 		{EventId: "r04-ev-3", TouchpointId: "tp-r04", Source: "src", SchemaId: "src.event", SchemaVersion: "1", Cursor: 3, DedupKey: "r04-d3", Priority: pb.Event_HIGH, Sensitivity: "S1", OccurredAtMs: now, Payload: payload3, TraceId: "trace-r04-3", EntityId: "e3", EventType: "src.created"},
 	}
 	for _, ev := range events {
-		if _, aerr := a.Store.AppendEvent(ev, now, 60000); aerr != nil {
+		if _, aerr := a.Store.AppendEvent(ev.TouchpointId, ev, now, 60000); aerr != nil {
 			t.Fatal(aerr)
 		}
 	}

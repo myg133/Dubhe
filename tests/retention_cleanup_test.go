@@ -90,11 +90,11 @@ func TestMS03RetentionCleanupCore(t *testing.T) {
 		Cursor: 2, DedupKey: "dk-new", Priority: pb.Event_NORMAL, Sensitivity: "S1",
 		OccurredAtMs: now.UnixMilli(), Payload: []byte(`{"id":"new"}`), TraceId: "t-new", EntityId: "e2", EventType: "src.created",
 	}
-	r1, err := st.AppendEvent(evOld, old.UnixMilli(), 60000)
+	r1, err := st.AppendEvent(evOld.TouchpointId, evOld, old.UnixMilli(), 60000)
 	if err != nil || r1.Duplicate {
 		t.Fatalf("append old event: res=%+v err=%v", r1, err)
 	}
-	r2, err := st.AppendEvent(evNew, now.UnixMilli(), 60000)
+	r2, err := st.AppendEvent(evNew.TouchpointId, evNew, now.UnixMilli(), 60000)
 	if err != nil || r2.Duplicate {
 		t.Fatalf("append new event: res=%+v err=%v", r2, err)
 	}
@@ -229,13 +229,13 @@ func TestMS03RetentionCleanupCore(t *testing.T) {
 	if err != nil || len(eventsLeft) != 1 || eventsLeft[0].Seq != r2.Record.Seq {
 		t.Fatalf("expected only fresh event seq=%d, got %+v err=%v", r2.Record.Seq, eventsLeft, err)
 	}
-	if rec, err := st.LookupBySourceCursor("src", 1); err == nil && rec != nil {
+	if rec, err := st.LookupBySourceCursor("tp-ret", "src", 1); err == nil && rec != nil {
 		t.Fatal("old event_src index still present")
 	}
-	if rec, err := st.LookupBySourceCursor("src", 2); err != nil || rec == nil || rec.Seq != r2.Record.Seq {
+	if rec, err := st.LookupBySourceCursor("tp-ret", "src", 2); err != nil || rec == nil || rec.Seq != r2.Record.Seq {
 		t.Fatalf("fresh event_src index missing: err=%v rec=%+v", err, rec)
 	}
-	acked, _ := st.AckedCursors()
+	acked, _ := st.AckedCursors("tp-ret")
 	if acked["src"] != 2 {
 		t.Fatalf("acked cursor changed by cleanup: %v", acked)
 	}
@@ -245,7 +245,7 @@ func TestMS03RetentionCleanupCore(t *testing.T) {
 	if seq, _ := st.LastEventSeq(); seq != r2.Record.Seq {
 		t.Fatalf("last event seq changed: %d", seq)
 	}
-	dup, err := st.AppendEvent(evNew, now.UnixMilli(), 60000)
+	dup, err := st.AppendEvent(evNew.TouchpointId, evNew, now.UnixMilli(), 60000)
 	if err != nil || !dup.Duplicate || dup.DupReason != "cursor" {
 		t.Fatalf("cursor dedup window broken after cleanup: %+v err=%v", dup, err)
 	}
@@ -255,11 +255,11 @@ func TestMS03RetentionCleanupCore(t *testing.T) {
 		Cursor: 3, DedupKey: "dk-3", Priority: evNew.Priority, Sensitivity: evNew.Sensitivity,
 		OccurredAtMs: now.UnixMilli(), Payload: evNew.Payload, TraceId: "t-3", EntityId: "e3", EventType: "src.created",
 	}
-	r3, err := st.AppendEvent(ev3, now.UnixMilli(), 60000)
+	r3, err := st.AppendEvent(ev3.TouchpointId, ev3, now.UnixMilli(), 60000)
 	if err != nil || r3.Duplicate {
 		t.Fatalf("resume after cleanup failed: %+v err=%v", r3, err)
 	}
-	if acked, _ := st.AckedCursors(); acked["src"] != 3 {
+	if acked, _ := st.AckedCursors("tp-ret"); acked["src"] != 3 {
 		t.Fatalf("acked cursor did not advance after resume: %v", acked)
 	}
 
@@ -486,7 +486,7 @@ func TestR17RetentionDryRunAndCleanup(t *testing.T) {
 		Cursor: 1, DedupKey: "dk-r17-old", Priority: pb.Event_NORMAL, Sensitivity: "S1",
 		OccurredAtMs: old.UnixMilli(), Payload: []byte(`{"id":"old"}`), TraceId: "t1", EntityId: "e1", EventType: "src.created",
 	}
-	r1, err := st.AppendEvent(evOld, old.UnixMilli(), 60000)
+	r1, err := st.AppendEvent(evOld.TouchpointId, evOld, old.UnixMilli(), 60000)
 	if err != nil || r1.Duplicate {
 		t.Fatalf("append old event: %+v %v", r1, err)
 	}
@@ -538,7 +538,7 @@ func TestR17RetentionDryRunAndCleanup(t *testing.T) {
 	if _, ok, _ := gov.GetApproval(apOld.ApprovalID); !ok {
 		t.Fatalf("dry-run must not delete approval")
 	}
-	if rec, _ := st.LookupBySourceCursor("src-r17", 1); rec == nil {
+	if rec, _ := st.LookupBySourceCursor("tp-r17", "src-r17", 1); rec == nil {
 		t.Fatalf("dry-run must not delete event")
 	}
 	if _, ok, _ := state.GetUnknown("task-r17-old", "run-1", "step-1"); ok {

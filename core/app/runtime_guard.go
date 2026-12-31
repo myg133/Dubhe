@@ -180,7 +180,7 @@ func (a *App) emitGovernanceEvent(eventType, severity, subject string, payload m
 	if severity == "critical" {
 		ev.Priority = pb.Event_HIGH
 	}
-	res, aerr := a.Store.AppendEvent(ev, nowMs, a.Cfg.DedupWindowMs)
+	res, aerr := a.Store.AppendEvent("", ev, nowMs, a.Cfg.DedupWindowMs)
 	if aerr == nil && !res.Duplicate && a.Dispatcher != nil {
 		a.Dispatcher.Notify()
 	}

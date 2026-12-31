@@ -386,7 +386,7 @@ func (g *Gateway) checkReceiptAnomaly(tpID string, r *pb.Receipt) {
 			EventType: "governance.receipt_anomaly", Priority: pb.Event_NORMAL, Sensitivity: "S1",
 			OccurredAtMs: nowMs, Payload: payload, EntityId: tpID,
 		}
-		res, err := g.st.AppendEvent(ev, nowMs, g.cfg.DedupWindowMs)
+		res, err := g.st.AppendEvent("", ev, nowMs, g.cfg.DedupWindowMs)
 		g.govEventMu.Unlock()
 		if err == nil && !res.Duplicate && g.disp != nil {
 			g.disp.Notify()

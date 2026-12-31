@@ -83,7 +83,7 @@ func ms07SeedUITest(t *testing.T, env *ms07Env) map[string]string {
 		t.Fatal(err)
 	}
 	payloadS2, _ := json.Marshal(map[string]any{"alert_id": "A-UI-SECRET", "secret": "EVENT_SECRET_UI", "note": "EVENT_SECRET_UI"})
-	if _, err := env.App.Store.AppendEvent(&pb.Event{
+	if _, err := env.App.Store.AppendEvent(env.TPID, &pb.Event{
 		EventId: "ev-ui-s2", TouchpointId: env.TPID, Source: "alerting", SchemaId: "alerting.alert", SchemaVersion: "1",
 		Cursor: 900000, DedupKey: "dedup-ui-s2", Priority: pb.Event_HIGH, Sensitivity: "S2",
 		OccurredAtMs: now, Payload: payloadS2, TraceId: "trace-ui-s2", EntityId: "ev-entity-s2", EventType: "alert.raised", Replay: true,
