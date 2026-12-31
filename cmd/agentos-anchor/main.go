@@ -320,10 +320,20 @@ func runSkillVerify(args []string) int {
 		fmt.Fprintln(os.Stderr, "anchor skill verify:", err)
 		return 1
 	}
+	if !res.OK {
+		if *asJSON {
+			printJSON(res)
+			return 1
+		}
+		fmt.Println("结构核验通过·未签名草稿·不可信")
+		fmt.Printf("draft %s@%s tier=%s mode=%s package_digest=%s archive_verified=%t publisher_id=%s ok=false trusted=false structural_only=true\n",
+			res.SkillID, res.Version, res.TrustTier, res.Mode, res.PackageDigest, res.ArchiveVerified, res.PublisherID)
+		return 1
+	}
 	if *asJSON {
 		return printJSON(res)
 	}
-	fmt.Printf("verified %s@%s tier=%s draft=%t mode=%s package_digest=%s archive_verified=%t key_id=%s publisher_id=%s\n",
+	fmt.Printf("verified %s@%s tier=%s draft=%t mode=%s package_digest=%s archive_verified=%t key_id=%s publisher_id=%s trusted=true\n",
 		res.SkillID, res.Version, res.TrustTier, res.Draft, res.Mode, res.PackageDigest, res.ArchiveVerified, res.KeyID, res.PublisherID)
 	return 0
 }

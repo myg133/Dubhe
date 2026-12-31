@@ -126,8 +126,16 @@ func TestCLISkillPackVerifyKeygen(t *testing.T) {
 		t.Fatalf("draft verify not rejected: code=%d out=%s", code, out)
 	}
 	code, out, errOut = runCaptured(t, []string{"skill", "verify", draftDir, "--allow-draft", "--json"})
-	if code != 0 || !strings.Contains(out, `"ok": true`) {
-		t.Fatalf("draft allow verify failed code=%d out=%s err=%s", code, out, errOut)
+	if code != 1 || !strings.Contains(out, `"ok": false`) || !strings.Contains(out, `"trusted": false`) || !strings.Contains(out, `"structural_only": true`) {
+		t.Fatalf("draft allow verify must be structural-only untrusted: code=%d out=%s err=%s", code, out, errOut)
+	}
+	code, out, errOut = runCaptured(t, []string{"skill", "verify", draftDir, "--allow-draft"})
+	if code != 1 || !strings.HasPrefix(strings.TrimSpace(out), "结构核验通过·未签名草稿·不可信") {
+		t.Fatalf("draft allow text output must start with untrusted marker: code=%d out=%s err=%s", code, out, errOut)
+	}
+	code, out, _ = runCaptured(t, []string{"skill", "pack", skillDir, "--out", filepath.Join(tmp, "draft-spoof"), "--unsigned", "--publisher-id", "platform-official", "--json"})
+	if code != 1 || !strings.Contains(out, `"reason_code": "draft_identity_conflict"`) {
+		t.Fatalf("draft publisher spoof not rejected: code=%d out=%s", code, out)
 	}
 
 	ownerDir := filepath.Join(tmp, "owner-out")

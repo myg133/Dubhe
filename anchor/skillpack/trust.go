@@ -50,8 +50,12 @@ func validateTrustKeys(keys []TrustKey, label string) error {
 		if k.NotAfterMs < 0 {
 			return newError(CodeTrustStoreInvalid, "%s key %s has negative not_after_ms", label, k.KeyID)
 		}
-		if _, err := decodePublicKeyString(k.PublicKey); err != nil {
+		pub, err := decodePublicKeyString(k.PublicKey)
+		if err != nil {
 			return newError(CodeTrustStoreInvalid, "%s key %s has invalid public_key: %v", label, k.KeyID, err)
+		}
+		if derived := KeyIDForPublicKey(pub); derived != k.KeyID {
+			return newError(CodeTrustKeyIDMismatch, "%s key_id %s does not match public_key derived key_id %s", label, k.KeyID, derived)
 		}
 	}
 	return nil
@@ -130,11 +134,11 @@ func authorizeTrustKey(tier, keyID string, store *TrustStore) (TrustKey, error) 
 		if store == nil {
 			return TrustKey{}, newError(CodeTrustStoreMissing, "system-owner tier requires --trust trust store")
 		}
+		if _, ok := findTrustKey(builtinOfficialRoots, keyID); ok {
+			return TrustKey{}, newError(CodeTierDowngradeDenied, "official key_id %s is reserved for official tier and cannot sign system-owner", keyID)
+		}
 		if k, ok := findTrustKey(store.SystemOwnerKeys, keyID); ok {
 			return k, nil
-		}
-		if _, ok := findTrustKey(builtinOfficialRoots, keyID); ok {
-			return TrustKey{}, newError(CodeTierDowngradeDenied, "official key %s cannot sign system-owner tier", keyID)
 		}
 		if _, ok := findTrustKey(store.SharedKeys, keyID); ok {
 			return TrustKey{}, newError(CodeTrustRootMismatch, "key %s is registered for shared tier, not system-owner", keyID)
@@ -144,11 +148,11 @@ func authorizeTrustKey(tier, keyID string, store *TrustStore) (TrustKey, error) 
 		if store == nil {
 			return TrustKey{}, newError(CodeTrustStoreMissing, "shared tier requires --trust trust store")
 		}
+		if _, ok := findTrustKey(builtinOfficialRoots, keyID); ok {
+			return TrustKey{}, newError(CodeTierDowngradeDenied, "official key_id %s is reserved for official tier and cannot sign shared", keyID)
+		}
 		if k, ok := findTrustKey(store.SharedKeys, keyID); ok {
 			return k, nil
-		}
-		if _, ok := findTrustKey(builtinOfficialRoots, keyID); ok {
-			return TrustKey{}, newError(CodeTierDowngradeDenied, "official key %s cannot sign shared tier", keyID)
 		}
 		if _, ok := findTrustKey(store.SystemOwnerKeys, keyID); ok {
 			return TrustKey{}, newError(CodeTierDowngradeDenied, "system-owner key %s cannot sign shared tier without shared_keys registration", keyID)

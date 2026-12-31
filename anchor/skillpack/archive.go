@@ -230,11 +230,11 @@ func validateTarHeader(hdr *tar.Header, seen map[string][]byte) error {
 }
 
 func parseDeterministicArchive(data []byte) (map[string][]byte, error) {
-	gz, err := gzip.NewReader(bytes.NewReader(data))
+	br := bytes.NewReader(data)
+	gz, err := gzip.NewReader(br)
 	if err != nil {
 		return nil, newError(CodeArchiveInvalid, "open gzip: %v", err)
 	}
-	defer gz.Close()
 	gz.Multistream(false)
 	tr := tar.NewReader(gz)
 	out := map[string][]byte{}
@@ -262,6 +262,12 @@ func parseDeterministicArchive(data []byte) (map[string][]byte, error) {
 	}
 	if _, err := io.Copy(io.Discard, gz); err != nil {
 		return nil, newError(CodeArchiveInvalid, "verify gzip trailer: %v", err)
+	}
+	if err := gz.Close(); err != nil {
+		return nil, newError(CodeArchiveInvalid, "close gzip: %v", err)
+	}
+	if br.Len() != 0 {
+		return nil, newError(CodeArchiveInvalid, "archive has %d trailing byte(s) after gzip stream", br.Len())
 	}
 	return out, nil
 }

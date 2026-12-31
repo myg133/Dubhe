@@ -94,6 +94,12 @@ func validateManifestMode(m *Manifest) (bool, error) {
 		if m.TrustTier != TierDraft || m.SignatureAlg != AlgNone || m.Signature != "" || m.KeyID != "" {
 			return false, newError(CodeDraftMarkerInvalid, "unsigned draft must carry tier=draft, alg=none, empty key_id and signature")
 		}
+		if m.PublisherID != "" && m.PublisherID != TierDraft {
+			return false, newError(CodeDraftPublisherInvalid, "unsigned draft publisher_id must be empty or draft, got %q", m.PublisherID)
+		}
+		if m.Review != nil {
+			return false, newError(CodeDraftReviewInvalid, "unsigned draft must not carry review fields")
+		}
 		return true, nil
 	}
 	switch m.TrustTier {
@@ -440,24 +446,26 @@ func loadPackForVerify(opts VerifyOptions, res *VerifyResult) (*Manifest, string
 	return loadFilePack(opts, res)
 }
 
-func validateManifestAndMode(m *Manifest, opts VerifyOptions) error {
+func validateManifestAndMode(m *Manifest, opts VerifyOptions) (bool, error) {
 	if err := validateManifestIDs(m); err != nil {
-		return err
+		return false, err
 	}
 	if err := validateManifestFiles(m); err != nil {
-		return err
+		return false, err
 	}
 	isDraft, err := validateManifestMode(m)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if isDraft && !opts.AllowDraft {
-		return newError(CodeUnsignedDraft, "unsigned draft package is not a signed trusted pack; use --allow-draft to inspect structure only")
+		return false, newError(CodeUnsignedDraft, "unsigned draft package is not a signed trusted pack; use --allow-draft to inspect structure only")
 	}
 	if !isDraft {
-		return verifySignedManifest(m, opts)
+		if err := verifySignedManifest(m, opts); err != nil {
+			return false, err
+		}
 	}
-	return nil
+	return isDraft, nil
 }
 
 func loadVerifiedEntries(m *Manifest, mode, path, archivePath string, res *VerifyResult) (map[string][]byte, error) {
@@ -478,6 +486,21 @@ func loadVerifiedEntries(m *Manifest, mode, path, archivePath string, res *Verif
 	return readPackDirectory(path, manifestPath)
 }
 
+func verifyDirectoryArchiveDigest(m *Manifest, entries map[string][]byte) error {
+	files := make([]packageFile, 0, len(entries))
+	for name, data := range entries {
+		files = append(files, packageFile{Path: name, Data: data})
+	}
+	rebuilt, err := buildDeterministicArchive(files)
+	if err != nil {
+		return err
+	}
+	if got := fileSHA256(rebuilt); got != m.ArchiveSHA256 {
+		return newError(CodeArchiveDigestMismatch, "rebuilt directory archive sha256 %s does not match manifest %s", got, m.ArchiveSHA256)
+	}
+	return nil
+}
+
 func verifyEntriesForPack(m *Manifest, mode, path, archivePath string, res *VerifyResult) error {
 	entries, err := loadVerifiedEntries(m, mode, path, archivePath, res)
 	if err != nil {
@@ -485,6 +508,11 @@ func verifyEntriesForPack(m *Manifest, mode, path, archivePath string, res *Veri
 	}
 	if err := compareEntriesWithManifest(entries, m); err != nil {
 		return err
+	}
+	if mode == "directory" {
+		if err := verifyDirectoryArchiveDigest(m, entries); err != nil {
+			return err
+		}
 	}
 	if err := verifyPackageDigest(m, entries); err != nil {
 		return err
@@ -500,13 +528,24 @@ func verifyPath(opts VerifyOptions, res *VerifyResult) (*VerifyResult, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := validateManifestAndMode(m, opts); err != nil {
+	isDraft, err := validateManifestAndMode(m, opts)
+	if err != nil {
 		return nil, err
 	}
 	if err := verifyEntriesForPack(m, mode, opts.Path, archivePath, res); err != nil {
 		return nil, err
 	}
-	res.OK = true
 	res.ArchiveVerified = mode == "archive"
+	if isDraft {
+		res.OK = false
+		res.Trusted = false
+		res.StructuralOnly = true
+		res.ReasonCode = CodeUnsignedDraft
+		res.Message = "structural verification passed; unsigned draft is not a trusted signed pack"
+		return res, nil
+	}
+	res.OK = true
+	res.Trusted = true
+	res.StructuralOnly = false
 	return res, nil
 }

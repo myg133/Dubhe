@@ -28,6 +28,7 @@ const (
 	CodePublisherMismatch        = "publisher_mismatch"
 	CodeTrustStoreMissing        = "trust_store_missing"
 	CodeTrustStoreInvalid        = "trust_store_invalid"
+	CodeTrustKeyIDMismatch       = "trust_key_id_mismatch"
 	CodeTrustRootMismatch        = "trust_root_mismatch"
 	CodeTierDowngradeDenied      = "tier_downgrade_denied"
 	CodeKeyUnknown               = "key_unknown"
@@ -48,8 +49,12 @@ const (
 	CodeManifestMissing          = "manifest_missing"
 	CodeManifestInvalid          = "manifest_invalid"
 	CodeManifestUnknownField     = "manifest_unknown_field"
+	CodeManifestDuplicateKey     = "manifest_duplicate_key"
 	CodeManifestInconsistent     = "manifest_inconsistent"
 	CodeDraftMarkerInvalid       = "draft_marker_invalid"
+	CodeDraftIdentityConflict    = "draft_identity_conflict"
+	CodeDraftPublisherInvalid    = "draft_publisher_invalid"
+	CodeDraftReviewInvalid       = "draft_review_invalid"
 	CodeUnsignedDraft            = "unsigned_draft"
 	CodeTrustTierInvalid         = "trust_tier_invalid"
 	CodeSignatureAlgInvalid      = "signature_alg_invalid"
@@ -199,6 +204,8 @@ type VerifyOptions struct {
 
 type VerifyResult struct {
 	OK               bool   `json:"ok"`
+	Trusted          bool   `json:"trusted"`
+	StructuralOnly   bool   `json:"structural_only"`
 	Mode             string `json:"mode,omitempty"`
 	SkillID          string `json:"skill_id,omitempty"`
 	Version          string `json:"version,omitempty"`

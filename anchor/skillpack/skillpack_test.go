@@ -68,15 +68,24 @@ func TestPackVerifySystemOwnerSharedAndDraft(t *testing.T) {
 	if dvr == nil || !dvr.Draft || !dvr.UnsignedDraft || dvr.OK {
 		t.Fatalf("draft verify result not flagged: %+v", dvr)
 	}
-	okDraft := mustVerify(t, VerifyOptions{Path: draftTar, AllowDraft: true})
-	if !okDraft.Draft || !okDraft.UnsignedDraft || !okDraft.OK {
-		t.Fatalf("allowed draft verify result wrong: %+v", okDraft)
+	okDraft, okDraftErr := Verify(VerifyOptions{Path: draftTar, AllowDraft: true})
+	if okDraftErr != nil {
+		t.Fatalf("allowed draft verify returned error: %v", okDraftErr)
+	}
+	if okDraft == nil || !okDraft.Draft || !okDraft.UnsignedDraft || okDraft.OK || okDraft.Trusted || !okDraft.StructuralOnly || okDraft.ReasonCode != CodeUnsignedDraft {
+		t.Fatalf("allowed draft must be structural-only and untrusted: %+v", okDraft)
+	}
+	if dvr.Trusted || dvr.StructuralOnly {
+		t.Fatalf("default draft rejection must not be structural-only: %+v", dvr)
 	}
 	entries := readArchiveEntries(t, draftTar)
 	extractDir := extractToDirectory(t, filepath.Join(tmp, "draft-dir"), entries, filepath.Join(draftOut, ManifestFileName))
-	okDirDraft := mustVerify(t, VerifyOptions{Path: extractDir, AllowDraft: true})
-	if okDirDraft.Mode != "directory" || !okDirDraft.OK {
-		t.Fatalf("draft directory verify failed: %+v", okDirDraft)
+	okDirDraft, okDirDraftErr := Verify(VerifyOptions{Path: extractDir, AllowDraft: true})
+	if okDirDraftErr != nil {
+		t.Fatalf("draft directory verify returned error: %v", okDirDraftErr)
+	}
+	if okDirDraft.Mode != "directory" || okDirDraft.OK || okDirDraft.Trusted || !okDirDraft.StructuralOnly {
+		t.Fatalf("draft directory verify must be structural-only and untrusted: %+v", okDirDraft)
 	}
 }
 
@@ -420,6 +429,7 @@ func TestTamperDraftConfusionAndSerials(t *testing.T) {
 	mDraft := *m
 	mDraft.Draft = true
 	mDraft.TrustTier = TierDraft
+	mDraft.PublisherID = TierDraft
 	mDraft.SignatureAlg = AlgNone
 	mDraft.KeyID = ""
 	mDraft.Signature = ""
@@ -427,10 +437,13 @@ func TestTamperDraftConfusionAndSerials(t *testing.T) {
 	writeCraftedPack(t, dir4, &mDraft, archiveRaw)
 	dvr, derr := Verify(VerifyOptions{Path: filepath.Join(dir4, "demo.skill-1.0.0.tar.gz"), TrustFile: trustPath})
 	expectCode(t, derr, CodeUnsignedDraft)
-	if dvr == nil || !dvr.UnsignedDraft {
+	if dvr == nil || !dvr.UnsignedDraft || dvr.OK || dvr.Trusted || dvr.StructuralOnly {
 		t.Fatalf("draft confusion not flagged: %+v", dvr)
 	}
-	mustVerify(t, VerifyOptions{Path: filepath.Join(dir4, "demo.skill-1.0.0.tar.gz"), AllowDraft: true})
+	sdvr, sderr := Verify(VerifyOptions{Path: filepath.Join(dir4, "demo.skill-1.0.0.tar.gz"), AllowDraft: true})
+	if sderr != nil || sdvr.OK || sdvr.Trusted || !sdvr.StructuralOnly {
+		t.Fatalf("draft confusion allow-draft must remain untrusted structural-only: %+v err=%v", sdvr, sderr)
+	}
 
 	mDraftSig := mDraft
 	mDraftSig.Signature = "abc"

@@ -33,7 +33,153 @@ type preparedPack struct {
 	archiveData   []byte
 }
 
+var manifestTopKeys = map[string]bool{
+	"schema": true, "skill_id": true, "version": true, "publisher_id": true, "trust_tier": true,
+	"draft": true, "key_id": true, "signature_alg": true, "created_at_ms": true,
+	"package_digest": true, "lint_report_digest": true, "linter_version": true,
+	"archive_sha256": true, "files": true, "review": true, "previous_version_digest": true, "signature": true,
+}
+
+var manifestFileKeys = map[string]bool{"path": true, "size": true, "sha256": true}
+
+var manifestReviewKeys = map[string]bool{"reviewer": true, "reviewed_at_ms": true, "note": true}
+
+func checkManifestKey(allowed, seen map[string]bool, key string) error {
+	low := strings.ToLower(key)
+	if seen[low] {
+		return newError(CodeManifestDuplicateKey, "duplicate manifest JSON key %q", key)
+	}
+	seen[low] = true
+	if !allowed[key] {
+		return newError(CodeManifestUnknownField, "manifest contains unknown or non-canonical field %q", key)
+	}
+	return nil
+}
+
+func skipJSONValue(dec *json.Decoder) error {
+	var v json.RawMessage
+	if err := dec.Decode(&v); err != nil {
+		return newError(CodeManifestInvalid, "parse manifest: %v", err)
+	}
+	return nil
+}
+
+func validateObjectBody(dec *json.Decoder, allowed map[string]bool) error {
+	seen := map[string]bool{}
+	for dec.More() {
+		tok, err := dec.Token()
+		if err != nil {
+			return newError(CodeManifestInvalid, "parse manifest: %v", err)
+		}
+		key, ok := tok.(string)
+		if !ok {
+			return newError(CodeManifestInvalid, "manifest object key is not a string")
+		}
+		if err := checkManifestKey(allowed, seen, key); err != nil {
+			return err
+		}
+		if err := skipJSONValue(dec); err != nil {
+			return err
+		}
+	}
+	if _, err := dec.Token(); err != nil {
+		return newError(CodeManifestInvalid, "parse manifest: %v", err)
+	}
+	return nil
+}
+
+func validateManifestFilesValue(dec *json.Decoder) error {
+	tok, err := dec.Token()
+	if err != nil {
+		return newError(CodeManifestInvalid, "parse manifest: %v", err)
+	}
+	delim, ok := tok.(json.Delim)
+	if !ok || delim != '[' {
+		return newError(CodeManifestInvalid, "manifest files must be a JSON array")
+	}
+	for dec.More() {
+		tok, err = dec.Token()
+		if err != nil {
+			return newError(CodeManifestInvalid, "parse manifest: %v", err)
+		}
+		delim, ok = tok.(json.Delim)
+		if !ok || delim != '{' {
+			return newError(CodeManifestInvalid, "manifest files entries must be objects")
+		}
+		if err := validateObjectBody(dec, manifestFileKeys); err != nil {
+			return err
+		}
+	}
+	if _, err := dec.Token(); err != nil {
+		return newError(CodeManifestInvalid, "parse manifest: %v", err)
+	}
+	return nil
+}
+
+func validateManifestReviewValue(dec *json.Decoder) error {
+	tok, err := dec.Token()
+	if err != nil {
+		return newError(CodeManifestInvalid, "parse manifest: %v", err)
+	}
+	if tok == nil {
+		return nil
+	}
+	delim, ok := tok.(json.Delim)
+	if !ok || delim != '{' {
+		return newError(CodeManifestInvalid, "manifest review must be an object or null")
+	}
+	return validateObjectBody(dec, manifestReviewKeys)
+}
+
+func validateManifestJSONKeys(raw []byte) error {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	tok, err := dec.Token()
+	if err != nil {
+		return newError(CodeManifestInvalid, "parse manifest: %v", err)
+	}
+	delim, ok := tok.(json.Delim)
+	if !ok || delim != '{' {
+		return newError(CodeManifestInvalid, "manifest must be a JSON object")
+	}
+	seen := map[string]bool{}
+	for dec.More() {
+		tok, err = dec.Token()
+		if err != nil {
+			return newError(CodeManifestInvalid, "parse manifest: %v", err)
+		}
+		key, ok := tok.(string)
+		if !ok {
+			return newError(CodeManifestInvalid, "manifest object key is not a string")
+		}
+		if err := checkManifestKey(manifestTopKeys, seen, key); err != nil {
+			return err
+		}
+		switch key {
+		case "files":
+			err = validateManifestFilesValue(dec)
+		case "review":
+			err = validateManifestReviewValue(dec)
+		default:
+			err = skipJSONValue(dec)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	if _, err := dec.Token(); err != nil {
+		return newError(CodeManifestInvalid, "parse manifest: %v", err)
+	}
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
+		return newError(CodeManifestInvalid, "manifest has trailing data")
+	}
+	return nil
+}
+
 func decodeStrictManifest(raw []byte) (*Manifest, error) {
+	if err := validateManifestJSONKeys(raw); err != nil {
+		return nil, err
+	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	var m Manifest
@@ -170,14 +316,13 @@ func resolvePackAuth(opts PackOptions) (*packAuth, error) {
 	if !opts.Unsigned {
 		return resolveSignedAuth(opts)
 	}
+	if strings.TrimSpace(opts.PublisherID) != "" {
+		return nil, newError(CodeDraftIdentityConflict, "unsigned draft must not set --publisher-id; draft publisher_id is always draft")
+	}
 	if opts.Tier != "" || opts.KeyFile != "" || opts.Reviewer != "" || opts.ReviewedAtMs != 0 || opts.ReviewNote != "" {
 		return nil, newError(CodeTierConflict, "unsigned draft must not be combined with tier, key file or review fields")
 	}
-	publisher := strings.TrimSpace(opts.PublisherID)
-	if publisher == "" {
-		publisher = "draft"
-	}
-	return &packAuth{Tier: TierDraft, Draft: true, PublisherID: publisher}, nil
+	return &packAuth{Tier: TierDraft, Draft: true, PublisherID: TierDraft}, nil
 }
 
 func normalizeLintReport(rep *lint.Report, skillID, version, versionDir string) {
