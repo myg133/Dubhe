@@ -75,24 +75,25 @@ type SkillStep struct {
 }
 
 type SkillDraft struct {
-	SkillID         string
-	Version         string
-	Name            string
-	Purpose         string
-	Summary         string
-	Inputs          string
-	Outputs         string
-	SideEffects     string
-	Permissions     []string
-	Sensitivity     string
-	BoundTools      []string
-	Category        string
-	Tags            []string
-	ProcedureParams map[string]any
-	ProcedureSteps  []SkillStep
-	SkillMD         string
-	Confirmed       bool
-	Draft           bool
+	SkillID          string
+	Version          string
+	Name             string
+	Purpose          string
+	Summary          string
+	Inputs           string
+	Outputs          string
+	SideEffects      string
+	Permissions      []string
+	Sensitivity      string
+	BoundTools       []string
+	Category         string
+	Tags             []string
+	AllowedProcesses []string
+	ProcedureParams  map[string]any
+	ProcedureSteps   []SkillStep
+	SkillMD          string
+	Confirmed        bool
+	Draft            bool
 }
 
 type TemplateSpec struct {

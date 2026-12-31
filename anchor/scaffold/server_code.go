@@ -289,6 +289,9 @@ func generatedBackendGo(p *plan) string {
 	if p.tmpl.ID == "cli" {
 		cases.WriteString("\tcase \"cli_command\":\n\t\treturn b.CallCLICommand(def, args)\n")
 	}
+	if p.tmpl.ID == "ui" {
+		applyUIBackendCases(p, &cases)
+	}
 	if cases.Len() == 0 {
 		return src
 	}

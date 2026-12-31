@@ -1,0 +1,126 @@
+package scaffold
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"agentos/anchor/lint"
+)
+
+func TestScaffoldUIAnchor(t *testing.T) {
+	opts := Options{Kind: "business", Template: "ui", ID: "erp-ui-anchor", System: "erp", Dept: "it-ops", Out: t.TempDir(), Port: 0}
+	res, err := New(opts)
+	if err != nil {
+		t.Fatalf("scaffold ui failed: %+v", err)
+	}
+	if !res.OK || res.Template != "ui" {
+		t.Fatalf("unexpected result: %+v", res)
+	}
+	if !strings.Contains(res.SelfCheck, "go test ./... ok") || !strings.Contains(res.SelfCheck, "baseline lint ok (4/4)") {
+		t.Fatalf("ui self-check incomplete: %s", res.SelfCheck)
+	}
+	for _, rel := range []string{
+		"internal/anchor/desktop_types.go",
+		"internal/anchor/desktop_config.go",
+		"internal/anchor/desktop_policy.go",
+		"internal/anchor/desktop_audit.go",
+		"internal/anchor/desktop_mask.go",
+		"internal/anchor/desktop_args.go",
+		"internal/anchor/desktop_service.go",
+		"internal/anchor/desktop_platform.go",
+		"internal/anchor/desktop_platform_windows.go",
+		"internal/anchor/desktop_platform_linux.go",
+		"internal/anchor/desktop_platform_darwin.go",
+		"internal/anchor/desktop_glue.go",
+		"internal/anchor/desktop_test.go",
+		"skills/desktop_sense/1.0.0/manifest.json",
+		"skills/desktop_sense/1.0.0/procedure.json",
+		"skills/desktop_sense/1.0.0/SKILL.md",
+	} {
+		if _, statErr := os.Stat(filepath.Join(res.Dir, filepath.FromSlash(rel))); statErr != nil {
+			t.Errorf("missing generated file %s: %v", rel, statErr)
+		}
+	}
+	cfgPath := filepath.Join(res.Dir, "deploy", "touchpoint.json")
+	cfgRaw, rerr := os.ReadFile(cfgPath)
+	if rerr != nil {
+		t.Fatal(rerr)
+	}
+	var cfg map[string]any
+	if jerr := json.Unmarshal(cfgRaw, &cfg); jerr != nil {
+		t.Fatal(jerr)
+	}
+	if cfg["mcp_server_name"] != "desktop" {
+		t.Fatalf("ui mcp_server_name unexpected: %v", cfg["mcp_server_name"])
+	}
+	desktop, ok := cfg["desktop"].(map[string]any)
+	if !ok || desktop["enabled"] != true {
+		t.Fatalf("desktop section missing or disabled: %v", cfg["desktop"])
+	}
+	allowed, _ := desktop["allowed_processes"].([]any)
+	if len(allowed) != 1 {
+		t.Fatalf("allowed_processes placeholder missing: %v", desktop["allowed_processes"])
+	}
+	entry, _ := allowed[0].(map[string]any)
+	if entry["id"] != "erp-client" || !strings.HasPrefix(entry["sha256"].(string), "sha256:") {
+		t.Fatalf("allowed_processes entry unexpected: %v", entry)
+	}
+	region, _ := desktop["region_lock"].(map[string]any)
+	if region["mode"] != "window" {
+		t.Fatalf("region_lock unexpected: %v", desktop["region_lock"])
+	}
+	if desktop["audit_file"] == "" || desktop["desktop_estop"] == nil || desktop["screenshot"] == nil {
+		t.Fatalf("desktop policy fields incomplete: %v", desktop)
+	}
+	contracts, _ := cfg["tool_contracts"].(map[string]any)
+	for _, tool := range []string{"desktop.window_list", "desktop.process_list", "desktop.screenshot"} {
+		tc, found := contracts[tool].(map[string]any)
+		if !found {
+			t.Fatalf("missing tool contract %s", tool)
+		}
+		if tc["sensitivity"] != "S1" || tc["side_effect"] != "read_only" {
+			t.Fatalf("unexpected desktop contract %s: %v", tool, tc)
+		}
+	}
+	toolsGen, terr := os.ReadFile(filepath.Join(res.Dir, "internal", "anchor", "tools_gen.go"))
+	if terr != nil {
+		t.Fatal(terr)
+	}
+	for _, tool := range []string{"desktop.window_list", "desktop.process_list", "desktop.screenshot"} {
+		if !strings.Contains(string(toolsGen), tool) {
+			t.Errorf("tools_gen.go missing %s", tool)
+		}
+	}
+	skillDir := filepath.Join(res.Dir, "skills", "desktop_sense", "1.0.0")
+	rep, lerr := lint.Lint(skillDir, lint.Options{ConfigPath: cfgPath, WithDesktop: true})
+	if lerr != nil || !rep.Passed {
+		t.Fatalf("desktop_sense failed lint: %+v %v", rep, lerr)
+	}
+	manifestRaw, merr := os.ReadFile(filepath.Join(skillDir, "manifest.json"))
+	if merr != nil {
+		t.Fatal(merr)
+	}
+	var manifest map[string]any
+	if jerr := json.Unmarshal(manifestRaw, &manifest); jerr != nil {
+		t.Fatal(jerr)
+	}
+	procs, _ := manifest["allowed_processes"].([]any)
+	if len(procs) != 1 || procs[0] != "erp-client" {
+		t.Fatalf("manifest allowed_processes unexpected: %v", manifest["allowed_processes"])
+	}
+}
+
+func TestUITemplateRejectsOpenAPISwitches(t *testing.T) {
+	base := Options{Kind: "business", Template: "ui", ID: "erp-ui-anchor", System: "erp", Dept: "it-ops", Out: t.TempDir(), AggregateByTag: true}
+	if _, err := New(base); err == nil || err.Code != 2 {
+		t.Fatalf("ui template must reject --aggregate-by-tag: %+v", err)
+	}
+	base.AggregateByTag = false
+	base.ResponseWhitelist = true
+	if _, err := New(base); err == nil || err.Code != 2 {
+		t.Fatalf("ui template must reject --response-whitelist: %+v", err)
+	}
+}

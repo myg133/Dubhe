@@ -1,0 +1,481 @@
+package scaffold
+
+const uiDesktopPlatformGo = `package anchor
+
+import (
+	"errors"
+	"image"
+)
+
+type desktopUnsupportedPlatform struct{}
+
+func (desktopUnsupportedPlatform) fail() error {
+	return desktopErr(DesktopReasonDesktopUnavailable, "platform desktop adapter unavailable")
+}
+
+func (u desktopUnsupportedPlatform) ListWindows() ([]DesktopRawWindow, error) { return nil, u.fail() }
+func (u desktopUnsupportedPlatform) Processes() ([]DesktopProcessBasic, error) {
+	return nil, u.fail()
+}
+func (u desktopUnsupportedPlatform) ProcessDetail(int) (DesktopProcessDetail, error) {
+	return DesktopProcessDetail{}, u.fail()
+}
+func (u desktopUnsupportedPlatform) ForegroundWindow() (uint64, error) { return 0, u.fail() }
+func (u desktopUnsupportedPlatform) CaptureScreen() (*image.RGBA, DesktopRect, error) {
+	return nil, DesktopRect{}, u.fail()
+}
+func (u desktopUnsupportedPlatform) SecureDesktop() bool       { return true }
+func (u desktopUnsupportedPlatform) DisplayIndex(DesktopRect) int { return 0 }
+func (u desktopUnsupportedPlatform) VirtualScreen() DesktopRect   { return DesktopRect{} }
+
+var desktopPlatformFactory = func() DesktopPlatform { return desktopUnsupportedPlatform{} }
+
+func desktopNewPlatform() DesktopPlatform {
+	return desktopPlatformFactory()
+}
+
+func DesktopCheckLeastPrivilege(elevated bool) error {
+	if elevated {
+		return errors.New("desktop: refusing to run with elevated administrator or root privileges")
+	}
+	return nil
+}
+
+var desktopElevationProbe = func() bool { return false }
+
+func EnsureLeastPrivilege() error {
+	return DesktopCheckLeastPrivilege(desktopElevationProbe())
+}
+`
+
+const uiDesktopPlatformLinuxGo = `package anchor
+
+import "os"
+
+func init() {
+	desktopElevationProbe = func() bool { return os.Geteuid() == 0 }
+}
+`
+
+const uiDesktopPlatformDarwinGo = `package anchor
+
+import "os"
+
+func init() {
+	desktopElevationProbe = func() bool { return os.Geteuid() == 0 }
+}
+`
+
+const uiDesktopPlatformWindowsGo = `package anchor
+
+import (
+	"errors"
+	"image"
+	"strings"
+	"sync"
+	"syscall"
+	"unsafe"
+)
+
+const (
+	desktopSmXVirtualScreen  = 76
+	desktopSmYVirtualScreen  = 77
+	desktopSmCxVirtualScreen = 78
+	desktopSmCyVirtualScreen = 79
+	desktopGwHwndNext        = 2
+	desktopDwmwaFrameBounds  = 9
+	desktopDwmwaCloaked      = 14
+	desktopTh32csSnapProcess = 0x00000002
+	desktopProcessQueryInfo  = 0x1000
+	desktopTokenQuery        = 0x0008
+	desktopTokenElevation    = 20
+	desktopReadObjects       = 0x0001
+	desktopSwitchDesktop     = 0x0100
+	desktopUoiName           = 2
+	desktopSrcCopy           = 0x00CC0020
+	desktopCaptureBlt        = 0x40000000
+	desktopDibRgbColors      = 0
+)
+
+var (
+	desktopUser32   = syscall.NewLazyDLL("user32.dll")
+	desktopGdi32    = syscall.NewLazyDLL("gdi32.dll")
+	desktopKernel32 = syscall.NewLazyDLL("kernel32.dll")
+	desktopDwmapi   = syscall.NewLazyDLL("dwmapi.dll")
+	desktopAdvapi32 = syscall.NewLazyDLL("advapi32.dll")
+
+	desktopProcSetDPIAwarenessContext = desktopUser32.NewProc("SetProcessDpiAwarenessContext")
+	desktopProcSetDPIAware            = desktopUser32.NewProc("SetProcessDPIAware")
+	desktopProcGetTopWindow           = desktopUser32.NewProc("GetTopWindow")
+	desktopProcGetWindow              = desktopUser32.NewProc("GetWindow")
+	desktopProcIsWindowVisible        = desktopUser32.NewProc("IsWindowVisible")
+	desktopProcIsIconic               = desktopUser32.NewProc("IsIconic")
+	desktopProcGetWindowTextLengthW   = desktopUser32.NewProc("GetWindowTextLengthW")
+	desktopProcGetWindowTextW         = desktopUser32.NewProc("GetWindowTextW")
+	desktopProcGetWindowThreadPID     = desktopUser32.NewProc("GetWindowThreadProcessId")
+	desktopProcGetWindowRect          = desktopUser32.NewProc("GetWindowRect")
+	desktopProcGetClientRect          = desktopUser32.NewProc("GetClientRect")
+	desktopProcClientToScreen         = desktopUser32.NewProc("ClientToScreen")
+	desktopProcGetForegroundWindow    = desktopUser32.NewProc("GetForegroundWindow")
+	desktopProcGetSystemMetrics       = desktopUser32.NewProc("GetSystemMetrics")
+	desktopProcGetDC                  = desktopUser32.NewProc("GetDC")
+	desktopProcReleaseDC              = desktopUser32.NewProc("ReleaseDC")
+	desktopProcEnumDisplayMonitors    = desktopUser32.NewProc("EnumDisplayMonitors")
+	desktopProcGetMonitorInfoW        = desktopUser32.NewProc("GetMonitorInfoW")
+	desktopProcOpenInputDesktop       = desktopUser32.NewProc("OpenInputDesktop")
+	desktopProcCloseDesktop           = desktopUser32.NewProc("CloseDesktop")
+	desktopProcGetUserObjectInfoW     = desktopUser32.NewProc("GetUserObjectInformationW")
+	desktopProcDwmGetWindowAttribute  = desktopDwmapi.NewProc("DwmGetWindowAttribute")
+	desktopProcCreateCompatibleDC     = desktopGdi32.NewProc("CreateCompatibleDC")
+	desktopProcCreateDIBSection       = desktopGdi32.NewProc("CreateDIBSection")
+	desktopProcSelectObject           = desktopGdi32.NewProc("SelectObject")
+	desktopProcBitBlt                 = desktopGdi32.NewProc("BitBlt")
+	desktopProcDeleteObject           = desktopGdi32.NewProc("DeleteObject")
+	desktopProcDeleteDC               = desktopGdi32.NewProc("DeleteDC")
+	desktopProcCreateToolhelpSnapshot = desktopKernel32.NewProc("CreateToolhelp32Snapshot")
+	desktopProcProcess32FirstW        = desktopKernel32.NewProc("Process32FirstW")
+	desktopProcProcess32NextW         = desktopKernel32.NewProc("Process32NextW")
+	desktopProcOpenProcess            = desktopKernel32.NewProc("OpenProcess")
+	desktopProcQueryFullImageNameW    = desktopKernel32.NewProc("QueryFullProcessImageNameW")
+	desktopProcGetProcessTimes        = desktopKernel32.NewProc("GetProcessTimes")
+	desktopProcProcessIDToSessionID   = desktopKernel32.NewProc("ProcessIdToSessionId")
+	desktopProcCloseHandle            = desktopKernel32.NewProc("CloseHandle")
+	desktopProcOpenProcessToken       = desktopAdvapi32.NewProc("OpenProcessToken")
+	desktopProcGetTokenInformation    = desktopAdvapi32.NewProc("GetTokenInformation")
+)
+
+type desktopWinRect struct {
+	Left   int32
+	Top    int32
+	Right  int32
+	Bottom int32
+}
+
+func (r desktopWinRect) toRect() DesktopRect {
+	return DesktopRect{X: int(r.Left), Y: int(r.Top), W: int(r.Right - r.Left), H: int(r.Bottom - r.Top)}
+}
+
+type desktopWinPoint struct {
+	X int32
+	Y int32
+}
+
+type desktopWinFiletime struct {
+	Low  uint32
+	High uint32
+}
+
+type desktopProcessEntry32W struct {
+	Size            uint32
+	Usage           uint32
+	ProcessID       uint32
+	DefaultHeapID   uintptr
+	ModuleID        uint32
+	Threads         uint32
+	ParentProcessID uint32
+	PriClassBase    int32
+	Flags           uint32
+	ExeFile         [260]uint16
+}
+
+type desktopBitmapInfoHeader struct {
+	Size          uint32
+	Width         int32
+	Height        int32
+	Planes        uint16
+	BitCount      uint16
+	Compression   uint32
+	SizeImage     uint32
+	XPelsPerMeter int32
+	YPelsPerMeter int32
+	ClrUsed       uint32
+	ClrImportant  uint32
+}
+
+type desktopMonitorInfo struct {
+	Size    uint32
+	Monitor desktopWinRect
+	Work    desktopWinRect
+	Flags   uint32
+}
+
+type desktopBitmapInfo struct {
+	Header desktopBitmapInfoHeader
+	Colors [1]uint32
+}
+
+type desktopWindowsPlatform struct{}
+
+func newDesktopWindowsPlatform() DesktopPlatform {
+	desktopSetDPIAwareness()
+	return &desktopWindowsPlatform{}
+}
+
+func init() {
+	desktopPlatformFactory = func() DesktopPlatform { return newDesktopWindowsPlatform() }
+	desktopElevationProbe = desktopWindowsElevated
+}
+
+func desktopSetDPIAwareness() {
+	r1, _, _ := desktopProcSetDPIAwarenessContext.Call(^uintptr(3))
+	if r1 != 0 {
+		return
+	}
+	_, _, _ = desktopProcSetDPIAware.Call()
+}
+
+func desktopWindowsElevated() bool {
+	proc, _ := syscall.GetCurrentProcess()
+	var tok uintptr
+	r1, _, _ := desktopProcOpenProcessToken.Call(uintptr(proc), desktopTokenQuery, uintptr(unsafe.Pointer(&tok)))
+	if r1 == 0 {
+		return true
+	}
+	defer desktopProcCloseHandle.Call(tok)
+	var elev uint32
+	var retLen uint32
+	r2, _, _ := desktopProcGetTokenInformation.Call(tok, desktopTokenElevation, uintptr(unsafe.Pointer(&elev)), 4, uintptr(unsafe.Pointer(&retLen)))
+	if r2 == 0 {
+		return true
+	}
+	return elev != 0
+}
+
+func desktopReadWindowTitle(hwnd uintptr) string {
+	n, _, _ := desktopProcGetWindowTextLengthW.Call(hwnd)
+	if n == 0 || n > 1024 {
+		return ""
+	}
+	buf := make([]uint16, n+1)
+	copied, _, _ := desktopProcGetWindowTextW.Call(hwnd, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
+	if copied == 0 {
+		return ""
+	}
+	return syscall.UTF16ToString(buf[:copied])
+}
+
+func desktopIsWindowCloaked(hwnd uintptr) bool {
+	var cloaked uint32
+	r1, _, _ := desktopProcDwmGetWindowAttribute.Call(hwnd, desktopDwmwaCloaked, uintptr(unsafe.Pointer(&cloaked)), 4)
+	return r1 == 0 && cloaked != 0
+}
+
+func desktopWindowFrameRect(hwnd uintptr) desktopWinRect {
+	var r desktopWinRect
+	r1, _, _ := desktopProcDwmGetWindowAttribute.Call(hwnd, desktopDwmwaFrameBounds, uintptr(unsafe.Pointer(&r)), uintptr(unsafe.Sizeof(r)))
+	if r1 == 0 && r.Right > r.Left && r.Bottom > r.Top {
+		return r
+	}
+	_, _, _ = desktopProcGetWindowRect.Call(hwnd, uintptr(unsafe.Pointer(&r)))
+	return r
+}
+
+func desktopWindowClientRect(hwnd uintptr) desktopWinRect {
+	var r desktopWinRect
+	ok, _, _ := desktopProcGetClientRect.Call(hwnd, uintptr(unsafe.Pointer(&r)))
+	if ok == 0 {
+		return desktopWinRect{}
+	}
+	pt := desktopWinPoint{}
+	sc, _, _ := desktopProcClientToScreen.Call(hwnd, uintptr(unsafe.Pointer(&pt)))
+	if sc == 0 {
+		return desktopWinRect{}
+	}
+	return desktopWinRect{Left: pt.X, Top: pt.Y, Right: pt.X + (r.Right - r.Left), Bottom: pt.Y + (r.Bottom - r.Top)}
+}
+
+func desktopRawWindowFromHandle(hwnd uintptr) (DesktopRawWindow, bool) {
+	vis, _, _ := desktopProcIsWindowVisible.Call(hwnd)
+	visible := vis != 0
+	ico, _, _ := desktopProcIsIconic.Call(hwnd)
+	minimized := ico != 0
+	title := desktopReadWindowTitle(hwnd)
+	if !visible && !minimized && title == "" {
+		return DesktopRawWindow{}, false
+	}
+	var pid uint32
+	_, _, _ = desktopProcGetWindowThreadPID.Call(hwnd, uintptr(unsafe.Pointer(&pid)))
+	frame := desktopWindowFrameRect(hwnd)
+	client := desktopWindowClientRect(hwnd)
+	return DesktopRawWindow{
+		Handle: uint64(hwnd), PID: int(pid), Title: title, Rect: frame.toRect(), ClientRect: client.toRect(),
+		Visible: visible, Minimized: minimized, Cloaked: desktopIsWindowCloaked(hwnd),
+	}, true
+}
+
+func (p *desktopWindowsPlatform) ListWindows() ([]DesktopRawWindow, error) {
+	out := make([]DesktopRawWindow, 0, 32)
+	h, _, _ := desktopProcGetTopWindow.Call(0)
+	for steps := 0; h != 0 && steps < 4096; steps++ {
+		if rw, ok := desktopRawWindowFromHandle(h); ok {
+			out = append(out, rw)
+		}
+		h, _, _ = desktopProcGetWindow.Call(h, desktopGwHwndNext)
+	}
+	return out, nil
+}
+
+func (p *desktopWindowsPlatform) Processes() ([]DesktopProcessBasic, error) {
+	snap, _, _ := desktopProcCreateToolhelpSnapshot.Call(desktopTh32csSnapProcess, 0)
+	if snap == 0 {
+		return nil, errors.New("process snapshot failed")
+	}
+	defer desktopProcCloseHandle.Call(snap)
+	var pe desktopProcessEntry32W
+	pe.Size = uint32(unsafe.Sizeof(pe))
+	ok, _, _ := desktopProcProcess32FirstW.Call(snap, uintptr(unsafe.Pointer(&pe)))
+	if ok == 0 {
+		return nil, errors.New("process snapshot iterate failed")
+	}
+	out := make([]DesktopProcessBasic, 0, 128)
+	for {
+		out = append(out, DesktopProcessBasic{
+			PID: int(pe.ProcessID), ParentPID: int(pe.ParentProcessID), Name: syscall.UTF16ToString(pe.ExeFile[:]),
+		})
+		pe.Size = uint32(unsafe.Sizeof(pe))
+		next, _, _ := desktopProcProcess32NextW.Call(snap, uintptr(unsafe.Pointer(&pe)))
+		if next == 0 {
+			break
+		}
+	}
+	return out, nil
+}
+
+func desktopFiletimeToUnixMs(ft desktopWinFiletime) int64 {
+	ticks := int64(ft.High)<<32 | int64(ft.Low)
+	return ticks/10000 - 11644473600000
+}
+
+func (p *desktopWindowsPlatform) ProcessDetail(pid int) (DesktopProcessDetail, error) {
+	if pid <= 0 {
+		return DesktopProcessDetail{}, errors.New("invalid pid")
+	}
+	h, _, _ := desktopProcOpenProcess.Call(desktopProcessQueryInfo, 0, uintptr(uint32(pid)))
+	if h == 0 {
+		return DesktopProcessDetail{}, errors.New("open process failed")
+	}
+	defer desktopProcCloseHandle.Call(h)
+	buf := make([]uint16, 1024)
+	size := uint32(len(buf))
+	ok, _, _ := desktopProcQueryFullImageNameW.Call(h, 0, uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&size)))
+	if ok == 0 || size == 0 || size > uint32(len(buf)) {
+		return DesktopProcessDetail{}, errors.New("process image path unavailable")
+	}
+	var creation, exitTime, kernelTime, userTime desktopWinFiletime
+	tok, _, _ := desktopProcGetProcessTimes.Call(h, uintptr(unsafe.Pointer(&creation)), uintptr(unsafe.Pointer(&exitTime)), uintptr(unsafe.Pointer(&kernelTime)), uintptr(unsafe.Pointer(&userTime)))
+	if tok == 0 {
+		return DesktopProcessDetail{}, errors.New("process times unavailable")
+	}
+	var sid uint32
+	_, _, _ = desktopProcProcessIDToSessionID.Call(uintptr(uint32(pid)), uintptr(unsafe.Pointer(&sid)))
+	return DesktopProcessDetail{ExePath: syscall.UTF16ToString(buf[:size]), StartTimeMs: desktopFiletimeToUnixMs(creation), SessionID: int(sid)}, nil
+}
+
+func (p *desktopWindowsPlatform) ForegroundWindow() (uint64, error) {
+	h, _, _ := desktopProcGetForegroundWindow.Call()
+	return uint64(h), nil
+}
+
+func (p *desktopWindowsPlatform) VirtualScreen() DesktopRect {
+	x, _, _ := desktopProcGetSystemMetrics.Call(desktopSmXVirtualScreen)
+	y, _, _ := desktopProcGetSystemMetrics.Call(desktopSmYVirtualScreen)
+	w, _, _ := desktopProcGetSystemMetrics.Call(desktopSmCxVirtualScreen)
+	h, _, _ := desktopProcGetSystemMetrics.Call(desktopSmCyVirtualScreen)
+	return DesktopRect{X: int(int32(x)), Y: int(int32(y)), W: int(int32(w)), H: int(int32(h))}
+}
+
+func (p *desktopWindowsPlatform) CaptureScreen() (*image.RGBA, DesktopRect, error) {
+	vs := p.VirtualScreen()
+	if vs.W <= 0 || vs.H <= 0 || vs.W > 8192 || vs.H > 8192 {
+		return nil, DesktopRect{}, errors.New("invalid virtual screen")
+	}
+	screenDC, _, _ := desktopProcGetDC.Call(0)
+	if screenDC == 0 {
+		return nil, DesktopRect{}, errors.New("screen dc unavailable")
+	}
+	defer desktopProcReleaseDC.Call(0, screenDC)
+	memDC, _, _ := desktopProcCreateCompatibleDC.Call(screenDC)
+	if memDC == 0 {
+		return nil, DesktopRect{}, errors.New("memory dc unavailable")
+	}
+	defer desktopProcDeleteDC.Call(memDC)
+	bmi := desktopBitmapInfo{Header: desktopBitmapInfoHeader{Size: uint32(unsafe.Sizeof(desktopBitmapInfoHeader{})), Width: int32(vs.W), Height: -int32(vs.H), Planes: 1, BitCount: 32, Compression: 0}}
+	var bits unsafe.Pointer
+	bmp, _, _ := desktopProcCreateDIBSection.Call(screenDC, uintptr(unsafe.Pointer(&bmi)), desktopDibRgbColors, uintptr(unsafe.Pointer(&bits)), 0, 0)
+	if bmp == 0 || bits == nil {
+		return nil, DesktopRect{}, errors.New("dib section unavailable")
+	}
+	defer desktopProcDeleteObject.Call(bmp)
+	old, _, _ := desktopProcSelectObject.Call(memDC, bmp)
+	blt, _, _ := desktopProcBitBlt.Call(memDC, 0, 0, uintptr(vs.W), uintptr(vs.H), screenDC, uintptr(int(vs.X)), uintptr(int(vs.Y)), uintptr(desktopSrcCopy|desktopCaptureBlt))
+	_, _, _ = desktopProcSelectObject.Call(memDC, old)
+	if blt == 0 {
+		return nil, DesktopRect{}, errors.New("bitblt failed")
+	}
+	total := vs.W * vs.H * 4
+	raw := unsafe.Slice((*byte)(bits), total)
+	img := image.NewRGBA(image.Rect(0, 0, vs.W, vs.H))
+	for i := 0; i < vs.W*vs.H; i++ {
+		img.Pix[i*4] = raw[i*4+2]
+		img.Pix[i*4+1] = raw[i*4+1]
+		img.Pix[i*4+2] = raw[i*4]
+		img.Pix[i*4+3] = 255
+	}
+	return img, vs, nil
+}
+
+func (p *desktopWindowsPlatform) SecureDesktop() bool {
+	h, _, _ := desktopProcOpenInputDesktop.Call(0, 0, desktopReadObjects|desktopSwitchDesktop)
+	if h == 0 {
+		return true
+	}
+	defer desktopProcCloseDesktop.Call(h)
+	buf := make([]uint16, 128)
+	var needed uint32
+	ok, _, _ := desktopProcGetUserObjectInfoW.Call(h, desktopUoiName, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)*2), uintptr(unsafe.Pointer(&needed)))
+	if ok == 0 {
+		return true
+	}
+	name := syscall.UTF16ToString(buf)
+	return !strings.EqualFold(name, "Default")
+}
+
+type desktopMonitorEnumCtx struct {
+	monitors []DesktopRect
+}
+
+var (
+	desktopEnumMonitorMu  sync.Mutex
+	desktopEnumMonitorAcc desktopMonitorEnumCtx
+)
+
+var desktopEnumMonitorsCB = syscall.NewCallback(func(hmon uintptr, hdc uintptr, lprect uintptr, lparam uintptr) uintptr {
+	mi := desktopMonitorInfo{Size: uint32(unsafe.Sizeof(desktopMonitorInfo{}))}
+	ok, _, _ := desktopProcGetMonitorInfoW.Call(hmon, uintptr(unsafe.Pointer(&mi)))
+	if ok != 0 {
+		desktopEnumMonitorAcc.monitors = append(desktopEnumMonitorAcc.monitors, mi.Monitor.toRect())
+	}
+	return 1
+})
+
+func (p *desktopWindowsPlatform) DisplayIndex(r DesktopRect) int {
+	if r.Empty() {
+		return 0
+	}
+	desktopEnumMonitorMu.Lock()
+	desktopEnumMonitorAcc = desktopMonitorEnumCtx{}
+	_, _, _ = desktopProcEnumDisplayMonitors.Call(0, 0, desktopEnumMonitorsCB, 0)
+	monitors := append([]DesktopRect(nil), desktopEnumMonitorAcc.monitors...)
+	desktopEnumMonitorMu.Unlock()
+	cx, cy := r.Center()
+	for i, m := range monitors {
+		if m.Contains(cx, cy) {
+			return i + 1
+		}
+	}
+	if len(monitors) > 0 {
+		return 1
+	}
+	return 0
+}
+`

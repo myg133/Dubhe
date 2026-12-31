@@ -1,0 +1,99 @@
+package scaffold
+
+const uiDesktopGlueGo = `package anchor
+
+import (
+	"encoding/json"
+	"os"
+	"sync"
+	"time"
+)
+
+var (
+	desktopSvcMu       sync.Mutex
+	desktopConfigFile  = "deploy/touchpoint.json"
+	desktopSvc         *DesktopService
+	desktopSvcErr      error
+	desktopSvcResolved bool
+)
+
+func SetDesktopConfig(path string) {
+	desktopSvcMu.Lock()
+	defer desktopSvcMu.Unlock()
+	desktopConfigFile = path
+	desktopSvc = nil
+	desktopSvcErr = nil
+	desktopSvcResolved = false
+}
+
+func (b *Backend) desktopService() (*DesktopService, error) {
+	desktopSvcMu.Lock()
+	defer desktopSvcMu.Unlock()
+	if desktopSvcResolved {
+		return desktopSvc, desktopSvcErr
+	}
+	path := desktopConfigFile
+	if env := os.Getenv("AGENTOS_ANCHOR_DESKTOP_CONFIG"); env != "" {
+		path = env
+	}
+	cfg, err := DesktopLoadConfig(path)
+	if err != nil {
+		desktopSvcErr = err
+		desktopSvcResolved = true
+		return nil, err
+	}
+	svc, err := NewDesktopService(cfg, DesktopOptions{Audit: NewDesktopAuditLog(cfg.AuditFile), Now: time.Now})
+	desktopSvc = svc
+	desktopSvcErr = err
+	desktopSvcResolved = true
+	return svc, err
+}
+
+func desktopToMap(v any) (map[string]any, error) {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]any{}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (b *Backend) CallDesktopWindowList(args map[string]any) (map[string]any, error) {
+	svc, err := b.desktopService()
+	if err != nil {
+		return nil, err
+	}
+	res, err := svc.WindowList(args)
+	if err != nil {
+		return nil, err
+	}
+	return desktopToMap(res)
+}
+
+func (b *Backend) CallDesktopProcessList(args map[string]any) (map[string]any, error) {
+	svc, err := b.desktopService()
+	if err != nil {
+		return nil, err
+	}
+	res, err := svc.ProcessList(args)
+	if err != nil {
+		return nil, err
+	}
+	return desktopToMap(res)
+}
+
+func (b *Backend) CallDesktopScreenshot(args map[string]any) (map[string]any, error) {
+	svc, err := b.desktopService()
+	if err != nil {
+		return nil, err
+	}
+	res, err := svc.Screenshot(args)
+	if err != nil {
+		return nil, err
+	}
+	return desktopToMap(res)
+}
+`

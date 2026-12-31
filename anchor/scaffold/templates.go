@@ -55,6 +55,12 @@ var templateSpecs = []TemplateSpec{
 		PolicyLists:   map[string][]string{"allowed_services": {}, "allowed_paths": {}, "allowed_commands": {}, "allowed_targets": {}, "sql_templates": {}, "allowed_hosts": {}},
 		DeployVariant: "service",
 	},
+	{
+		ID: "ui", Kind: "business", Description: "业务系统锚 UI 视觉锚（白名单进程领地 + 只读桌面工具 desktop.window_list/process_list/screenshot）",
+		Source:        SourceSpec{Kind: "alert-poll", Priority: "NORMAL", Sensitivity: "S1", QuotaPerMin: 30},
+		PolicyLists:   map[string][]string{"allowed_services": {}, "allowed_paths": {}, "allowed_commands": {}, "allowed_targets": {}, "sql_templates": {}, "allowed_hosts": {}},
+		DeployVariant: "service",
+	},
 }
 
 func TemplateList() []TemplateSpec {
@@ -226,6 +232,9 @@ func buildPlan(opts Options, tmpl TemplateSpec, port, healthPort int) (*plan, *E
 	}
 	if tmpl.ID == "cli" {
 		p.applyCLIImport()
+	}
+	if tmpl.ID == "ui" {
+		p.applyUI()
 	}
 	if p.importErr != nil {
 		return nil, p.importErr

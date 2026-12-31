@@ -45,6 +45,9 @@ func buildManifestMap(p *plan, d SkillDraft) map[string]any {
 		"tags":                  d.Tags,
 		"procedure_file":        "procedure.json",
 	}
+	if len(d.AllowedProcesses) > 0 {
+		m["allowed_processes"] = append([]string(nil), d.AllowedProcesses...)
+	}
 	if d.Draft {
 		m["status"] = "draft"
 	} else {

@@ -49,7 +49,7 @@ func buildTouchpointConfig(p *plan) map[string]any {
 	if len(src.Units) > 0 {
 		srcMap["units"] = src.Units
 	}
-	return map[string]any{
+	cfg := map[string]any{
 		"touchpoint_id":   p.opts.ID,
 		"owner_dept":      p.opts.Dept,
 		"scope":           "dept-private",
@@ -72,6 +72,10 @@ func buildTouchpointConfig(p *plan) map[string]any {
 		"health":      map[string]any{"enabled": true, "listen": fmt.Sprintf("127.0.0.1:%d", p.healthPort)},
 		"credentials": map[string]any{"provider": "env"},
 	}
+	if p.tmpl.ID == "ui" {
+		cfg["desktop"] = buildUIDesktopConfig(p)
+	}
+	return cfg
 }
 
 func buildCoreSnippet(p *plan) map[string]any {
@@ -110,7 +114,14 @@ func buildServiceFile(p *plan) string {
 	if p.tmpl.ID == "cli" {
 		b.WriteString("Environment=AGENTOS_ANCHOR_CLI_COMMANDS_DIR=/etc/agentos/" + p.opts.ID + "/cli_commands\n")
 	}
-	b.WriteString("ExecStart=/opt/agentos/bin/" + p.opts.ID + "-mcp -addr 127.0.0.1:" + fmt.Sprintf("%d", p.port) + " -policy /etc/agentos/" + p.opts.ID + "/anchor-policy.json\n")
+	if p.tmpl.ID == "ui" {
+		b.WriteString(buildUIServiceExtra(p))
+	}
+	uiArgs := ""
+	if p.tmpl.ID == "ui" {
+		uiArgs = buildUIServiceArgs(p)
+	}
+	b.WriteString("ExecStart=/opt/agentos/bin/" + p.opts.ID + "-mcp -addr 127.0.0.1:" + fmt.Sprintf("%d", p.port) + " -policy /etc/agentos/" + p.opts.ID + "/anchor-policy.json" + uiArgs + "\n")
 	b.WriteString("Restart=always\n")
 	b.WriteString("RestartSec=2\n\n")
 	b.WriteString("[Install]\n")
@@ -178,6 +189,9 @@ func buildReadme(p *plan) string {
 		if p.cliImport != nil {
 			b.WriteString("- 已生成 " + fmt.Sprintf("%d", len(p.drafts)) + " 个 draft skill（`sensitivity_confirmed=false`）：核对业务后果并把 `sensitivity_confirmed` 改为 `true`，再运行 `anchor skill lint` 通过后才加入 `skills.current`。\n")
 		}
+	}
+	if p.tmpl.ID == "ui" {
+		b.WriteString(buildUIReadmeSection(p))
 	}
 	b.WriteString("\n## 默认只读 / 写需审批 / 领地外拒绝\n\n")
 	b.WriteString("- 出厂基线 skill `health/status/list` 均为只读 S1、无审批、无副作用。\n")

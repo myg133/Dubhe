@@ -67,7 +67,7 @@ func run(args []string) int {
 
 func usage() {
 	fmt.Fprintln(os.Stderr, "usage:")
-	fmt.Fprintln(os.Stderr, "  anchor new --kind <os|middleware|business> --template <systemd|nonsystemd|redis|pgsql|openapi|sql|cli|blank> --id <id> --system <system> --dept <dept> --out <dir> [--module <go_module>] [--spec <file>] [--base-url <url>] [--aggregate-by-tag] [--response-whitelist] [--sql-templates <dir>] [--cli-commands <dir>] [--port <n>] [--with-desktop] [--shadow] [--force] [--dry-run] [--json]")
+	fmt.Fprintln(os.Stderr, "  anchor new --kind <os|middleware|business> --template <systemd|nonsystemd|redis|pgsql|openapi|sql|cli|ui|blank> --id <id> --system <system> --dept <dept> --out <dir> [--module <go_module>] [--spec <file>] [--base-url <url>] [--aggregate-by-tag] [--response-whitelist] [--sql-templates <dir>] [--cli-commands <dir>] [--port <n>] [--with-desktop] [--shadow] [--force] [--dry-run] [--json]")
 	fmt.Fprintln(os.Stderr, "  anchor template list [--json]")
 	fmt.Fprintln(os.Stderr, "  anchor template show <template> [--json]")
 	fmt.Fprintln(os.Stderr, "  anchor skill lint <skill_dir> [--strict] [--json] [--with-desktop] [--anchor-config <file>] [--digest-store <dir>]")

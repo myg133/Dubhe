@@ -153,8 +153,12 @@ func buildFiles(p *plan) (map[string][]byte, *ExitError) {
 		backendSrc = whitelistBackend
 		toolsSrc = whitelistTools
 	}
+	mainSrc := generatedMainGo(p)
+	if p.tmpl.ID == "ui" {
+		mainSrc = generatedUIMainGo(p)
+	}
 	goFiles := map[string]string{
-		"cmd/" + p.opts.ID + "-mcp/main.go": generatedMainGo(p),
+		"cmd/" + p.opts.ID + "-mcp/main.go": mainSrc,
 		"internal/anchor/meta_gen.go":       meta,
 		"internal/anchor/tools_gen.go":      toolsGen,
 		"internal/anchor/tools.go":          toolsSrc,
@@ -175,6 +179,11 @@ func buildFiles(p *plan) (map[string][]byte, *ExitError) {
 		goFiles["internal/anchor/cli_exec.go"] = restoreGeneratedSource(generatedCLIExecGo)
 		goFiles["internal/anchor/cli_exec_test.go"] = restoreGeneratedSource(generatedCLIExecTestGo)
 		goFiles["internal/anchor/cli_glue.go"] = cliGlueTemplate
+	}
+	if p.tmpl.ID == "ui" {
+		for name, src := range uiDesktopFileTemplates() {
+			goFiles[name] = src
+		}
 	}
 	for name, src := range goFiles {
 		formatted, ferr := format.Source([]byte(src))
@@ -227,7 +236,7 @@ func selfCheck(p *plan, dir string) (string, *ExitError) {
 	passedBaseline := 0
 	for _, d := range p.baseline {
 		skillDir := filepath.Join(dir, "skills", d.SkillID, d.Version)
-		rep, err := lint.Lint(skillDir, lint.Options{ConfigPath: cfgPath})
+		rep, err := lint.Lint(skillDir, lint.Options{ConfigPath: cfgPath, WithDesktop: p.tmpl.ID == "ui"})
 		if err != nil {
 			return "", &ExitError{Code: 5, Message: "self-check baseline lint error: " + err.Error()}
 		}
