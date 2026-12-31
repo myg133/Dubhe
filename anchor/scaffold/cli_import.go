@@ -544,14 +544,115 @@ func cliImportValidateSudoArgToken(tok string) error {
 	if strings.ContainsAny(tok, `/\`) && !cliImportPathCanonical(tok) {
 		return errors.New("sudo rule path token must be canonical")
 	}
-	if cliImportForbiddenSudoExe(cliImportBase(tok)) {
+	if cliImportForbiddenSudoArgToken(cliImportBase(tok)) {
 		return errors.New("sudo rule forbids shell, interpreter or wrapper token")
 	}
 	return nil
 }
 
+func cliImportSudoExeBase(base string) string {
+	return strings.TrimSuffix(strings.ToLower(base), ".exe")
+}
+
+var cliImportSudoArgExactNames = map[string]bool{
+	"sh": true, "bash": true, "zsh": true, "dash": true, "ksh": true, "mksh": true, "ash": true, "yash": true, "fish": true, "csh": true, "tcsh": true,
+	"xargs": true, "nice": true, "chrt": true, "setsid": true, "start-stop-daemon": true, "run-parts": true,
+	"systemd-inhibit": true, "systemd-run": true, "systemd-cat": true, "pkexec": true, "timeout": true, "nohup": true,
+	"env": true, "sudo": true, "su": true, "doas": true, "chroot": true, "setpriv": true, "runuser": true,
+	"nsenter": true, "unshare": true, "stdbuf": true, "ionice": true, "taskset": true, "flock": true, "watch": true,
+	"parallel": true, "find": true, "make": true, "gmake": true, "sed": true, "tar": true, "zip": true, "unzip": true,
+	"less": true, "more": true, "man": true, "vim": true, "vi": true, "nano": true, "emacs": true, "crontab": true,
+	"at": true, "batch": true, "screen": true, "tmux": true, "script": true, "expect": true, "socat": true, "nc": true,
+	"ncat": true, "netcat": true, "curl": true, "wget": true, "strace": true, "ltrace": true, "fakeroot": true,
+	"firejail": true, "bwrap": true, "proot": true, "uv": true, "uvx": true, "gradle": true, "mvn": true, "sbt": true,
+	"rake": true, "bundle": true, "emerge": true, "snap": true, "flatpak": true, "opkg": true, "zypper": true,
+	"pacman": true, "erl": true, "escript": true, "iex": true, "groovy": true, "ghci": true, "runghc": true,
+	"runhaskell": true,
+	"python":     true, "perl": true, "ruby": true, "php": true, "node": true, "lua": true, "rscript": true, "julia": true,
+	"tclsh": true, "wish": true, "pwsh": true, "powershell": true, "cmd": true, "deno": true, "bun": true, "awk": true,
+	"gawk": true, "mawk": true, "nawk": true, "java": true, "go": true, "dotnet": true, "pip": true, "npm": true,
+	"npx": true, "yarn": true, "pnpm": true, "poetry": true, "pdm": true, "composer": true, "cargo": true, "rustc": true,
+	"rustup": true, "swift": true, "gem": true, "dpkg": true, "rpm": true, "apt": true, "apt-get": true, "apt-cache": true,
+	"apt-mark": true, "apt-config": true, "apt-key": true, "yum": true, "dnf": true, "apk": true, "brew": true,
+	"conda": true, "mamba": true, "micromamba": true, "elixir": true, "erlang": true, "r": true, "busybox": true,
+	"toybox": true, "nix": true, "nix-shell": true, "nix-build": true, "nix-env": true, "nix-store": true, "guix": true,
+}
+
+func cliImportForbiddenSudoArgToken(base string) bool {
+	b := cliImportSudoExeBase(base)
+	if cliImportSudoArgExactNames[b] {
+		return true
+	}
+	if cliImportSudoArgVersionOrVariant(b) {
+		return true
+	}
+	return cliImportSudoArgShellVersion(b)
+}
+
+func cliImportSudoArgVersionOrVariant(b string) bool {
+	families := []string{
+		"busybox", "toybox", "python", "perl", "ruby", "php", "node", "lua", "rscript", "julia",
+		"tclsh", "wish", "pwsh", "powershell", "awk", "gawk", "mawk", "nawk", "java", "go", "pip",
+		"npm", "npx", "yarn", "pnpm", "dotnet", "dpkg", "rpm", "apt", "yum", "dnf", "apk", "gem",
+		"cargo", "composer", "conda", "mamba", "micromamba", "brew", "poetry", "pdm", "swift", "rustc",
+		"rustup", "nix", "guix", "snap", "flatpak", "opkg", "zypper", "pacman", "elixir", "erlang",
+		"groovy", "r",
+	}
+	for _, f := range families {
+		if !strings.HasPrefix(b, f) {
+			continue
+		}
+		rest := b[len(f):]
+		if cliImportSudoDigitsDots(rest) {
+			return true
+		}
+		if (f == "busybox" || f == "toybox") && cliImportSudoBusyboxVariant(rest) {
+			return true
+		}
+	}
+	return false
+}
+
+func cliImportSudoArgShellVersion(b string) bool {
+	shells := []string{"sh", "bash", "zsh", "dash", "ksh", "mksh", "ash", "yash", "fish", "csh", "tcsh"}
+	for _, s := range shells {
+		if strings.HasPrefix(b, s+"-") && cliImportSudoDigitsDots(b[len(s)+1:]) {
+			return true
+		}
+	}
+	return false
+}
+
+func cliImportSudoDigitsDots(s string) bool {
+	if s == "" {
+		return false
+	}
+	dot := false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c >= '0' && c <= '9' {
+			dot = false
+			continue
+		}
+		if c == '.' && i > 0 && i < len(s)-1 && !dot {
+			dot = true
+			continue
+		}
+		return false
+	}
+	return !dot
+}
+
+func cliImportSudoBusyboxVariant(rest string) bool {
+	switch rest {
+	case "-suid", "-nosuid", ".suid", ".nosuid", "-static", ".static", "-dynamic", "-musl", "-glibc":
+		return true
+	}
+	return false
+}
+
 func cliImportForbiddenSudoExe(base string) bool {
-	b := strings.ToLower(strings.TrimSuffix(base, ".exe"))
+	b := cliImportSudoExeBase(base)
 	switch b {
 	case "sh", "bash", "zsh", "dash", "ksh", "mksh", "ash", "yash", "fish", "csh", "tcsh",
 		"xargs", "nice", "chrt", "setsid", "start-stop-daemon", "run-parts", "systemd-inhibit",
@@ -745,8 +846,17 @@ func cliImportValidatePath(c *cliImportCommand) error {
 	return nil
 }
 
+func cliImportPathControlFree(p string) bool {
+	for i := 0; i < len(p); i++ {
+		if p[i] < 0x20 || p[i] == 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
 func cliImportPathValidChars(p string) bool {
-	if p == "" || len(p) > 1024 || strings.ContainsRune(p, 0) || strings.ContainsAny(p, "\r\n*?") || strings.Contains(p, "..") {
+	if p == "" || len(p) > 1024 || strings.ContainsRune(p, 0) || strings.ContainsAny(p, "\r\n*?") || strings.Contains(p, "..") || !cliImportPathControlFree(p) {
 		return false
 	}
 	return true

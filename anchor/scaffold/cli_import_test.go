@@ -496,15 +496,22 @@ func TestScaffoldCLISudoWrapperAndPathRejected(t *testing.T) {
 	sha := strings.Repeat("b", 64)
 	cmd := &cliImportCommand{Executable: "/usr/bin/systemctl"}
 	badRules := [][]string{
-		{"/usr/bin/systemctl", "chrt", "-r", "1", "/bin/sh"},
-		{"/usr/bin/systemctl", "setsid", "/bin/sh", "-c", "id"},
+		{"/usr/bin/systemctl", "chrt", "-r", "1", "/bin/sh", "-c", "id"},
+		{"/usr/bin/systemctl", "xargs", "sh", "-c", "id"},
+		{"/usr/bin/systemctl", "find", ".", "-exec", "sh"},
+		{"/usr/bin/systemctl", "env", "sh"},
+		{"/usr/bin/systemctl", "systemd-run", "sh"},
+		{"/usr/bin/systemctl", "nice", "sh"},
+		{"/usr/bin/systemctl", "timeout", "5", "sh"},
+		{"/usr/bin/systemctl", "setsid", "/bin/sh"},
+		{"/usr/bin/systemctl", "pkexec", "/bin/sh"},
 		{"/usr/bin/systemctl", "start-stop-daemon", "--start", "--exec", "/bin/sh"},
+		{"/usr/bin/systemctl", "nohup", "sh"},
 		{"/usr/bin/systemctl", "run-parts", "/tmp/x"},
 		{"/usr/bin/systemctl", "systemd-inhibit", "sleep", "1"},
-		{"/usr/bin/systemctl", "pkexec", "/bin/sh"},
-		{"/usr/bin/systemctl", "java", "-jar", "app.jar"},
-		{"/usr/bin/systemctl", "go", "version"},
-		{"/usr/bin/systemctl", "pip", "install", "pkg"},
+		{"/usr/bin/systemctl", "java", "-jar", "/tmp/x.jar"},
+		{"/usr/bin/systemctl", "go", "run", "/tmp/x.go"},
+		{"/usr/bin/systemctl", "pip", "install", "/tmp/x"},
 		{"/usr/bin/systemctl", "npm", "run", "build"},
 		{"/usr/bin/systemctl", "dotnet", "exec", "app.dll"},
 		{"/usr/bin/systemctl", "dpkg", "-i", "x.deb"},
@@ -516,6 +523,17 @@ func TestScaffoldCLISudoWrapperAndPathRejected(t *testing.T) {
 		{"/usr/bin/systemctl", "conda", "run", "x"},
 		{"/usr/bin/systemctl", "mamba", "run", "x"},
 		{"/usr/bin/systemctl", "brew", "install", "x"},
+		{"/usr/bin/systemctl", "restart", "/bin/bash"},
+		{"/usr/bin/systemctl", "restart", "/usr/bin/SH"},
+		{"/usr/bin/systemctl", "restart", "SH.EXE"},
+		{"/usr/bin/systemctl", "restart", "BASH.EXE"},
+		{"/usr/bin/systemctl", "restart", "python3.13"},
+		{"/usr/bin/systemctl", "restart", "perl5"},
+		{"/usr/bin/systemctl", "restart", "bash-5.1"},
+		{"/usr/bin/systemctl", "restart", "busybox"},
+		{"/usr/bin/systemctl", "restart", "busybox-suid"},
+		{"/usr/bin/systemctl", "restart", "busybox.nosuid"},
+		{"/usr/bin/systemctl", "restart", "busybox-static"},
 		{"/usr/bin/systemctl", "restart", "/usr/bin/sh/"},
 		{"/usr/bin/systemctl", "restart", "/usr/bin/xargs/."},
 		{"/usr/bin/systemctl", "restart", "//usr/bin/xargs"},
@@ -527,7 +545,37 @@ func TestScaffoldCLISudoWrapperAndPathRejected(t *testing.T) {
 			t.Fatalf("sudo rule must be rejected: %v", rule)
 		}
 	}
-	if !cliImportPathCanonical("/") || !cliImportPathCanonical("/usr/bin/systemctl") || cliImportPathCanonical("/usr/bin/systemctl/") || cliImportPathCanonical("/usr/bin/./systemctl") || cliImportPathCanonical("//usr/bin/systemctl") || cliImportPathCanonical("/usr/bin/../bin/systemctl") {
+	badExecutables := []string{
+		"/bin/sh", "/bin/bash", "/usr/bin/SH", "/usr/bin/SH.EXE", "/usr/bin/BASH.EXE",
+		"/usr/bin/chrt", "/usr/bin/setsid", "/usr/bin/start-stop-daemon", "/usr/bin/run-parts",
+		"/usr/bin/systemd-inhibit", "/usr/bin/systemd-run", "/usr/bin/pkexec", "/usr/bin/xargs",
+		"/usr/bin/find", "/usr/bin/env", "/usr/bin/nice", "/usr/bin/timeout", "/usr/bin/nohup",
+		"/usr/bin/java", "/usr/bin/java17", "/usr/bin/go", "/usr/bin/pip",
+		"/usr/bin/npm", "/usr/bin/dotnet", "/usr/bin/dpkg", "/usr/bin/rpm", "/usr/bin/apt-get",
+		"/usr/bin/yum", "/usr/bin/dnf", "/usr/bin/apk", "/usr/bin/gem", "/usr/bin/cargo",
+		"/usr/bin/composer", "/usr/bin/conda", "/usr/bin/mamba", "/usr/bin/brew",
+		"/usr/bin/python3.13", "/bin/busybox-suid",
+	}
+	for _, exe := range badExecutables {
+		badCmd := &cliImportCommand{Executable: exe}
+		if err := cliImportValidateSudoRule(badCmd, []string{exe}); err == nil {
+			t.Fatalf("sudo rule executable must be rejected: %s", exe)
+		}
+	}
+	goodArgs := []string{
+		"ssh", "sshd", "sshd.service", "docker", "docker.service", "docker-compose",
+		"snapd", "snapd.service", "node_exporter", "node_exporter.service",
+		"apt-daily.service", "apt-daily.timer", "dnf-makecache.service", "nix-daemon.service",
+		"pipenv", "gemini", "cron.service", "nginx.service", "postgresql.service",
+		"systemd-resolved.service", "/etc/systemd/system/x.service",
+	}
+	for _, arg := range goodArgs {
+		rule := []string{"/usr/bin/systemctl", "restart", arg}
+		if err := cliImportValidateSudoRule(cmd, rule); err != nil {
+			t.Fatalf("good rule rejected for arg %q: %v", arg, err)
+		}
+	}
+	if !cliImportPathCanonical("/") || !cliImportPathCanonical("/usr/bin/systemctl") || cliImportPathCanonical("/usr/bin/systemctl/") || cliImportPathCanonical("/usr/bin/./systemctl") || cliImportPathCanonical("//usr/bin/systemctl") || cliImportPathCanonical("/usr/bin/../bin/systemctl") || cliImportPathCanonical("/usr/bin/\tsystemctl") || cliImportPathCanonical("/usr/bin/systemctl\n") {
 		t.Fatalf("path canonicalization unexpected")
 	}
 	goodRule := []string{"/usr/bin/systemctl", "restart", "cron.service"}

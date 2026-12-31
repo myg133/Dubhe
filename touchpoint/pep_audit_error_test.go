@@ -58,13 +58,21 @@ func TestPEPLocalAuditFailureErrorClassification(t *testing.T) {
 	}
 }
 
-func TestPEPToolErrorJSONCodeClassification(t *testing.T) {
-	reason, sideEffect, desc := pepToolError(`{"error":"local_audit_failed_after_exec","message":"detail"}`)
-	if reason != "local_audit_failed_after_exec" || !sideEffect || !strings.Contains(desc, "may_have_side_effect") {
-		t.Fatalf("json code classification unexpected: %s %v %s", reason, sideEffect, desc)
+func TestPEPToolErrorFirstTokenOnly(t *testing.T) {
+	cases := []string{
+		`{"error":"local_audit_failed_after_exec","message":"detail"}`,
+		`{"code":"local_audit_failed"}`,
+		`prefix local_audit_failed_after_exec`,
+		`xlocal_audit_failed`,
 	}
-	reason, sideEffect, _ = pepToolError(`{"code":"local_audit_failed"}`)
-	if reason != "local_audit_failed" || sideEffect {
-		t.Fatalf("json pre-exec classification unexpected: %s %v", reason, sideEffect)
+	for _, raw := range cases {
+		reason, sideEffect, desc := pepToolError(raw)
+		if reason != "tool_error: "+raw || sideEffect || desc != "" {
+			t.Fatalf("non-leading code %q must not be classified: reason=%q side_effect=%v desc=%q", raw, reason, sideEffect, desc)
+		}
+	}
+	reason, sideEffect, desc := pepToolError("local_audit_failed_after_exec: detail")
+	if reason != "local_audit_failed_after_exec" || !sideEffect || !strings.Contains(desc, "may_have_side_effect") {
+		t.Fatalf("leading token classification unexpected: %s %v %s", reason, sideEffect, desc)
 	}
 }

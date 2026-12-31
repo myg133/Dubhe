@@ -510,7 +510,7 @@ func (t *Touchpoint) pepExecute(ctx context.Context, cmd *pb.Command) *pb.Receip
 }
 
 func pepToolError(raw string) (string, bool, string) {
-	code := pepToolErrorCode(raw)
+	code := pepToolErrorLeadingCode(raw)
 	switch code {
 	case "local_audit_failed":
 		return "local_audit_failed", false, "local_audit_failed:not_executed"
@@ -518,25 +518,6 @@ func pepToolError(raw string) (string, bool, string) {
 		return "local_audit_failed_after_exec", true, "local_audit_failed_after_exec:may_have_side_effect"
 	}
 	return "tool_error: " + truncate(raw, 300), false, ""
-}
-
-func pepToolErrorCode(raw string) string {
-	s := strings.TrimSpace(raw)
-	if strings.HasPrefix(s, "{") {
-		var v struct {
-			Error  string `json:"error"`
-			Code   string `json:"code"`
-			Reason string `json:"reason"`
-		}
-		if err := json.Unmarshal([]byte(s), &v); err == nil {
-			for _, c := range []string{v.Error, v.Code, v.Reason} {
-				if c != "" {
-					return pepToolErrorLeadingCode(c)
-				}
-			}
-		}
-	}
-	return pepToolErrorLeadingCode(s)
 }
 
 func pepToolErrorLeadingCode(s string) string {
