@@ -841,7 +841,7 @@ const responseWhitelistBackendTailNew = `	if resp.StatusCode >= 400 {
 
 func whitelistedResponseFields(raw []byte, allowed []string) map[string]any {
 	out := map[string]any{}
-	if len(allowed) == 0 {
+	if len(allowed) == 0 || !json.Valid(raw) {
 		return out
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
@@ -935,6 +935,14 @@ func TestResponseWhitelistFiltersBody(t *testing.T) {
 	}
 	if string(empty) != "{}" {
 		t.Fatalf("fail-closed whitelist must return empty fields, got %s", empty)
+	}
+	trailing := whitelistedResponseFields([]byte(` + "`" + `{"id":"x"} trailing` + "`" + `), []string{"id"})
+	if len(trailing) != 0 {
+		t.Fatalf("trailing garbage must fail closed, got %v", trailing)
+	}
+	notJSON := whitelistedResponseFields([]byte("not-json"), []string{"id"})
+	if len(notJSON) != 0 {
+		t.Fatalf("non-JSON body must fail closed, got %v", notJSON)
 	}
 }
 `

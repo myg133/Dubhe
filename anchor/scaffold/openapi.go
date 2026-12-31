@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"gopkg.in/yaml.v3"
 )
@@ -653,22 +654,28 @@ func rewritePathPlaceholders(rawPath string) string {
 	return strings.Join(parts, "/")
 }
 
-func derefSchema(src map[string]any, resolve func(string) (map[string]any, error)) (map[string]any, error) {
-	for depth := 0; depth < 8; depth++ {
+func derefResponseObject(src map[string]any, resolve func(string) (map[string]any, error)) (map[string]any, bool) {
+	for hops := 0; ; hops++ {
 		if src == nil {
-			return nil, nil
+			return nil, false
 		}
 		ref := mapString(src, "$ref")
 		if ref == "" {
-			return src, nil
+			return src, true
+		}
+		if hops >= 8 {
+			return nil, false
 		}
 		target, err := resolve(ref)
 		if err != nil {
-			return nil, err
+			return nil, false
 		}
 		src = target
 	}
-	return nil, fmt.Errorf("response schema $ref depth exceeded")
+}
+
+func isSuccessWildcard(code string) bool {
+	return strings.EqualFold(code, "2xx")
 }
 
 func isSuccessStatusCode(code string) bool {
@@ -678,78 +685,78 @@ func isSuccessStatusCode(code string) bool {
 	return code[1] >= '0' && code[1] <= '9' && code[2] >= '0' && code[2] <= '9'
 }
 
-func responseEntrySchema(entry map[string]any, resolve func(string) (map[string]any, error)) (map[string]any, error) {
-	if entry == nil {
-		return nil, nil
+func responseEntrySchema(entry map[string]any, resolve func(string) (map[string]any, error)) (map[string]any, bool) {
+	resolvedEntry, ok := derefResponseObject(entry, resolve)
+	if !ok {
+		return nil, false
 	}
-	if ref := mapString(entry, "$ref"); ref != "" {
-		target, err := resolve(ref)
-		if err != nil {
-			return nil, err
-		}
-		entry = target
-	}
-	if content := mapMap(entry, "content"); content != nil {
+	if content := mapMap(resolvedEntry, "content"); content != nil {
 		media, ok := content["application/json"].(map[string]any)
 		if !ok {
-			return nil, nil
+			return nil, false
 		}
-		sch, _ := media["schema"].(map[string]any)
-		return sch, nil
+		sch, ok := media["schema"].(map[string]any)
+		if !ok {
+			return nil, false
+		}
+		return sch, true
 	}
-	sch, _ := entry["schema"].(map[string]any)
-	return sch, nil
+	sch, ok := resolvedEntry["schema"].(map[string]any)
+	if !ok {
+		return nil, false
+	}
+	return sch, true
 }
 
-func responseScalarField(raw any, resolve func(string) (map[string]any, error)) (bool, error) {
+func responseScalarField(raw any, resolve func(string) (map[string]any, error)) (bool, bool) {
 	field, ok := raw.(map[string]any)
 	if !ok || field == nil {
-		return false, nil
+		return false, true
 	}
-	resolved, err := derefSchema(field, resolve)
-	if err != nil {
-		return false, err
+	resolved, ok := derefResponseObject(field, resolve)
+	if !ok || resolved == nil {
+		return false, false
 	}
-	if resolved == nil || len(mapSlice(resolved, "allOf")) > 0 {
-		return false, nil
+	if len(mapSlice(resolved, "allOf")) > 0 {
+		return false, true
 	}
 	switch schemaType(resolved) {
 	case "string", "integer", "number", "boolean":
-		return true, nil
+		return true, true
 	default:
-		return false, nil
+		return false, true
 	}
 }
 
-func responseFieldSet(schema map[string]any, resolve func(string) (map[string]any, error)) (map[string]bool, bool, error) {
-	resolved, err := derefSchema(schema, resolve)
-	if err != nil {
-		return nil, false, err
+func responseFieldSet(schema map[string]any, resolve func(string) (map[string]any, error)) (map[string]bool, bool) {
+	resolved, ok := derefResponseObject(schema, resolve)
+	if !ok || resolved == nil {
+		return nil, false
 	}
-	if resolved == nil || len(mapSlice(resolved, "allOf")) > 0 {
-		return nil, false, nil
+	if len(mapSlice(resolved, "allOf")) > 0 {
+		return nil, false
 	}
 	props := mapMap(resolved, "properties")
 	if props == nil {
 		if schemaType(resolved) == "object" {
-			return map[string]bool{}, true, nil
+			return map[string]bool{}, true
 		}
-		return nil, false, nil
+		return nil, false
 	}
 	out := map[string]bool{}
 	for name, raw := range props {
-		if name == "" || len(name) > 64 {
+		if name == "" || utf8.RuneCountInString(name) > 64 {
 			continue
 		}
-		ok, ferr := responseScalarField(raw, resolve)
-		if ferr != nil {
-			return nil, false, ferr
+		scalar, usable := responseScalarField(raw, resolve)
+		if !usable {
+			return nil, false
 		}
-		if ok {
+		if scalar {
 			out[name] = true
 		}
 	}
-	return out, true, nil
+	return out, true
 }
 
 func successResponseCodes(responses map[string]any) ([]string, bool) {
@@ -763,6 +770,9 @@ func successResponseCodes(responses map[string]any) ([]string, bool) {
 	sort.Strings(codes)
 	out := make([]string, 0, len(codes))
 	for _, code := range codes {
+		if isSuccessWildcard(code) {
+			return nil, false
+		}
 		if isSuccessStatusCode(code) {
 			out = append(out, code)
 		}
@@ -770,14 +780,14 @@ func successResponseCodes(responses map[string]any) ([]string, bool) {
 	return out, len(out) > 0
 }
 
-func responseEntryFieldSet(raw any, resolve func(string) (map[string]any, error)) (map[string]bool, bool, error) {
+func responseEntryFieldSet(raw any, resolve func(string) (map[string]any, error)) (map[string]bool, bool) {
 	entry, ok := raw.(map[string]any)
 	if !ok {
-		return nil, false, nil
+		return nil, false
 	}
-	schema, serr := responseEntrySchema(entry, resolve)
-	if serr != nil {
-		return nil, false, serr
+	schema, ok := responseEntrySchema(entry, resolve)
+	if !ok || schema == nil {
+		return nil, false
 	}
 	return responseFieldSet(schema, resolve)
 }
@@ -799,19 +809,16 @@ func sortedFieldSet(set map[string]bool) []string {
 	return out
 }
 
-func extractResponseWhitelist(responses map[string]any, resolve func(string) (map[string]any, error)) ([]string, error) {
+func extractResponseWhitelist(responses map[string]any, resolve func(string) (map[string]any, error)) []string {
 	codes, ok := successResponseCodes(responses)
 	if !ok {
-		return nil, nil
+		return nil
 	}
 	var set map[string]bool
 	for _, code := range codes {
-		fields, usable, ferr := responseEntryFieldSet(responses[code], resolve)
-		if ferr != nil {
-			return nil, ferr
-		}
+		fields, usable := responseEntryFieldSet(responses[code], resolve)
 		if !usable {
-			return nil, nil
+			return nil
 		}
 		if set == nil {
 			set = fields
@@ -820,13 +827,13 @@ func extractResponseWhitelist(responses map[string]any, resolve func(string) (ma
 		intersectFieldSets(set, fields)
 	}
 	if set == nil {
-		return nil, nil
+		return nil
 	}
 	out := sortedFieldSet(set)
 	if len(out) > 64 {
-		return nil, nil
+		return nil
 	}
-	return out, nil
+	return out
 }
 
 func parseOpenAPI(opts Options, port int) (*openAPIImport, error) {
@@ -870,11 +877,7 @@ func parseOpenAPI(opts Options, port int) (*openAPIImport, error) {
 	for i := range ops {
 		if opts.ResponseWhitelist {
 			ops[i].ResponseWhitelist = true
-			fields, werr := extractResponseWhitelist(ops[i].Responses, resolve)
-			if werr != nil {
-				return nil, werr
-			}
-			ops[i].ResponseFields = fields
+			ops[i].ResponseFields = extractResponseWhitelist(ops[i].Responses, resolve)
 		}
 		addOperation(imp, opts, ops[i], auth, used)
 	}
