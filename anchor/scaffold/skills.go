@@ -54,6 +54,20 @@ func buildManifestMap(p *plan, d SkillDraft) map[string]any {
 }
 
 func buildProcedureMap(p *plan, d SkillDraft) map[string]any {
+	if len(d.ProcedureSteps) > 0 {
+		steps := make([]any, 0, len(d.ProcedureSteps))
+		for _, s := range d.ProcedureSteps {
+			params := s.Params
+			if params == nil {
+				params = map[string]any{}
+			}
+			steps = append(steps, map[string]any{
+				"tool": s.Tool, "params": params,
+				"reason": s.Reason, "expected_impact": s.ExpectedImpact,
+			})
+		}
+		return map[string]any{"steps": steps}
+	}
 	tool := ""
 	if len(d.BoundTools) > 0 {
 		tool = d.BoundTools[0]

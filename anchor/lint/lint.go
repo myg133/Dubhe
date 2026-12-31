@@ -38,6 +38,7 @@ var ruleDefs = []ruleDef{
 	{ID: "LINT-26", Name: "model_ref digest binding", Level: "error", Check: rule26},
 	{ID: "LINT-27", Name: "function/internal tool declarations", Level: "error", Check: rule27},
 	{ID: "LINT-28", Name: "params schema and allowed actions", Level: "error", Check: rule28},
+	{ID: "LINT-29", Name: "step result references", Level: "error", Check: rule29},
 }
 
 func Lint(target string, opts Options) (*Report, error) {

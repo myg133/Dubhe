@@ -42,6 +42,7 @@ type fakeGateway struct {
 	loseReceiptAlways   map[string]bool
 	execCalls           map[string]int
 	reconcileInProgress bool
+	resultByTool        map[string]string
 }
 
 func (f *fakeGateway) setReconcileInProgress(v bool) {
@@ -169,13 +170,19 @@ func (f *fakeGateway) reconcile(cmd *pb.Command) (*pb.Receipt, error) {
 func (f *fakeGateway) makeReceipt(cmd *pb.Command, decision, outcome, reason string, sideEffect bool, _ int) *pb.Receipt {
 	now := time.Now().UnixMilli()
 	argsDigest, _ := sign.DigestJSON(cmd.Params)
-	resDigest, _ := sign.DigestJSON([]byte(`{"ok":true}`))
+	resJSON := `{"ok":true}`
+	if f.resultByTool != nil {
+		if custom, ok := f.resultByTool[cmd.ToolName]; ok {
+			resJSON = custom
+		}
+	}
+	resDigest, _ := sign.DigestJSON([]byte(resJSON))
 	r := &pb.Receipt{
 		ReceiptId: "rcpt-" + uuid.NewString()[:8], CommandId: cmd.CommandId, TaskId: cmd.TaskId, RunId: cmd.RunId, StepId: cmd.StepId,
 		IdempotencyKey: cmd.IdempotencyKey, Decision: decision, PolicyVersion: "pep.test",
 		ArgsDigest: argsDigest, ResultDigest: resDigest, SideEffect: sideEffect, Outcome: outcome,
 		StartedAtMs: now, FinishedAtMs: now, TraceId: cmd.TraceId, Reason: reason,
-		TouchpointId: "tp-1", Kind: "command", ToolName: cmd.ToolName, ResultJson: `{"ok":true}`,
+		TouchpointId: "tp-1", Kind: "command", ToolName: cmd.ToolName, ResultJson: resJSON,
 	}
 	_ = sign.SignReceipt(f.tpKP, r)
 	return r
@@ -193,6 +200,11 @@ type workflowFixture struct {
 }
 
 func newWorkflowFixture(t *testing.T, triggerSkillVersion string) *workflowFixture {
+	proc := `{"steps":[{"tool":"svc.read","params":{"id":"{{event.payload.id}}"},"reason":"读取当前值"},{"tool":"svc.write","params":{"id":"{{event.payload.id}}","v":"ok"},"reason":"写入新值","expected_impact":"更新 item"}]}`
+	return newWorkflowFixtureWithProcedure(t, proc)
+}
+
+func newWorkflowFixtureWithProcedure(t *testing.T, proc string) *workflowFixture {
 	t.Helper()
 	cfg := &config.Config{
 		Command:   config.CommandConfig{TimeoutMs: 1000, MaxAttempts: 3, ReconcileAttempts: 2, TokenTTLMs: 30000},
@@ -227,7 +239,6 @@ func newWorkflowFixture(t *testing.T, triggerSkillVersion string) *workflowFixtu
 	})
 
 	content := "# skill one\nread item, then write item\n"
-	proc := `{"steps":[{"tool":"svc.read","params":{"id":"{{event.payload.id}}"},"reason":"读取当前值"},{"tool":"svc.write","params":{"id":"{{event.payload.id}}","v":"ok"},"reason":"写入新值","expected_impact":"更新 item"}]}`
 	files := []*pb.FileDigest{
 		{Path: "SKILL.md", Sha256: sign.FileSHA256Hex([]byte(content)), Size: int64(len(content))},
 		{Path: "procedure.json", Sha256: sign.FileSHA256Hex([]byte(proc)), Size: int64(len(proc))},

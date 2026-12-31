@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+
+	"agentos/core/inference"
 )
 
 var templateVarPattern = regexp.MustCompile(`\{\{\s*([^{}]+?)\s*\}\}`)
@@ -264,6 +266,9 @@ func rule06(ctx *evalCtx, p *pkg) RuleOutcome {
 		return failOutcome(err.Error(), p.relPath(ctx, p.ProcedureRel), 0, "fix procedure variables")
 	}
 	for _, tok := range vars {
+		if strings.SplitN(tok, ".", 2)[0] == "step" {
+			continue
+		}
 		if !varDeclaredInInputs(p.Manifest.Inputs, tok) {
 			return failOutcome(fmt.Sprintf("template variable %q is not declared in manifest inputs", tok), p.relPath(ctx, p.ProcedureRel), 0, "declare variable in manifest inputs or mark optional")
 		}
@@ -314,6 +319,55 @@ func checkSensitiveParam(i int, key string, val any) error {
 		return fmt.Errorf("steps[%d]: field %q must be a single template variable, got %q", i, key, s)
 	}
 	return nil
+}
+
+func checkStepRefToken(stepIndex int, tok string, count *int) error {
+	ref, err := inference.ParseStepRefToken(tok)
+	if err != nil {
+		return fmt.Errorf("steps[%d]: %v", stepIndex, err)
+	}
+	if ref.Step < 1 || ref.Step > stepIndex {
+		return fmt.Errorf("steps[%d]: reference %q must target a preceding step 1..%d", stepIndex, tok, stepIndex)
+	}
+	*count++
+	if *count > inference.MaxStepRefsPerStep {
+		return fmt.Errorf("steps[%d]: more than %d step references", stepIndex, inference.MaxStepRefsPerStep)
+	}
+	return nil
+}
+
+func checkStepRefString(stepIndex int, s string, count *int) error {
+	matches := templateVarPattern.FindAllStringSubmatch(s, -1)
+	for _, m := range matches {
+		tok := strings.TrimSpace(m[1])
+		if strings.SplitN(tok, ".", 2)[0] != "step" {
+			continue
+		}
+		if err := checkStepRefToken(stepIndex, tok, count); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func rule29(ctx *evalCtx, p *pkg) RuleOutcome {
+	if failed := manifestProcedureReady(ctx, p); failed != nil {
+		return *failed
+	}
+	steps, err := extractSteps(p)
+	if err != nil {
+		return failOutcome("procedure structure invalid: "+err.Error(), p.relPath(ctx, p.ProcedureRel), 0, "use {\"steps\":[...]}")
+	}
+	for i, step := range steps {
+		count := 0
+		serr := scanParamTemplates(step["params"], func(s string) error {
+			return checkStepRefString(i, s, &count)
+		})
+		if serr != nil {
+			return failOutcome(serr.Error(), p.relPath(ctx, p.ProcedureRel), 0, "reference only preceding succeeded steps with {{step.<N>.result.<field>...}}, at most 4 field segments")
+		}
+	}
+	return okOutcome("step result references target preceding steps with bounded field paths")
 }
 
 func rule19(ctx *evalCtx, p *pkg) RuleOutcome {

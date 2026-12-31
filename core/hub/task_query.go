@@ -114,6 +114,7 @@ func (s *Service) taskView(ident Identity, t *orchestration.TaskState) map[strin
 					delete(m, "params")
 					delete(m, "plan_reason")
 					delete(m, "expected_impact")
+					delete(m, "result_excerpt")
 				}
 			}
 		}

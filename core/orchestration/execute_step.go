@@ -395,6 +395,7 @@ func (a *Activities) ExecuteStep(ctx context.Context, in StepExecuteInput) (out 
 			st.ArgsDigest = receipt.ArgsDigest
 			if receipt.Outcome == "succeeded" {
 				st.Status = StepSucceeded
+				st.ResultExcerpt = boundedResultExcerpt(receipt.ResultJson)
 				st.FinishedAtMs = a.nowMs()
 			} else if receipt.Outcome == "unknown" {
 				st.Status = StepReconciling

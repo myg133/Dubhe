@@ -182,6 +182,7 @@ type StepState struct {
 	EvidenceID       string          `json:"evidence_id,omitempty"`
 	Decision         string          `json:"decision,omitempty"`
 	Outcome          string          `json:"outcome,omitempty"`
+	ResultExcerpt    string          `json:"result_excerpt,omitempty"`
 	Reason           string          `json:"reason,omitempty"`
 	Attempts         int32           `json:"attempts"`
 	IdempotentReplay bool            `json:"idempotent_replay,omitempty"`

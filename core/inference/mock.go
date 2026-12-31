@@ -87,7 +87,7 @@ func (m *Mock) Decide(ctx context.Context, req *Request) (*Decision, error) {
 		}
 		rendered := map[string]any{}
 		for k, v := range s.Params {
-			rv, err := renderValue(v, vars)
+			rv, err := renderValue(v, vars, i)
 			if err != nil {
 				return nil, fmt.Errorf("mock inference: step %d param %s: %w", i+1, k, err)
 			}
@@ -112,14 +112,14 @@ func (m *Mock) Decide(ctx context.Context, req *Request) (*Decision, error) {
 	return dec, nil
 }
 
-func renderValue(v any, vars map[string]any) (any, error) {
+func renderValue(v any, vars map[string]any, priorSteps int) (any, error) {
 	switch t := v.(type) {
 	case string:
-		return renderString(t, vars)
+		return renderString(t, vars, priorSteps)
 	case map[string]any:
 		out := make(map[string]any, len(t))
 		for k, vv := range t {
-			rv, err := renderValue(vv, vars)
+			rv, err := renderValue(vv, vars, priorSteps)
 			if err != nil {
 				return nil, err
 			}
@@ -129,7 +129,7 @@ func renderValue(v any, vars map[string]any) (any, error) {
 	case []any:
 		out := make([]any, 0, len(t))
 		for i, vv := range t {
-			rv, err := renderValue(vv, vars)
+			rv, err := renderValue(vv, vars, priorSteps)
 			if err != nil {
 				return nil, fmt.Errorf("index %d: %w", i, err)
 			}
@@ -141,7 +141,7 @@ func renderValue(v any, vars map[string]any) (any, error) {
 	}
 }
 
-func renderString(s string, vars map[string]any) (any, error) {
+func renderString(s string, vars map[string]any, priorSteps int) (any, error) {
 	matches := placeholderRe.FindAllStringSubmatchIndex(s, -1)
 	if len(matches) == 0 {
 		return s, nil
@@ -149,26 +149,40 @@ func renderString(s string, vars map[string]any) (any, error) {
 
 	if len(matches) == 1 && matches[0][0] == 0 && matches[0][1] == len(s) {
 		path := strings.TrimSpace(s[matches[0][2]:matches[0][3]])
-		val, ok := lookupPath(vars, path)
-		if !ok {
-			return nil, fmt.Errorf("unresolved placeholder {{%s}}", path)
-		}
-		return val, nil
+		return renderPlaceholder(path, vars, priorSteps)
 	}
 	var b strings.Builder
 	last := 0
 	for _, m := range matches {
 		b.WriteString(s[last:m[0]])
 		path := strings.TrimSpace(s[m[2]:m[3]])
-		val, ok := lookupPath(vars, path)
-		if !ok {
-			return nil, fmt.Errorf("unresolved placeholder {{%s}}", path)
+		val, err := renderPlaceholder(path, vars, priorSteps)
+		if err != nil {
+			return nil, err
 		}
 		b.WriteString(stringify(val))
 		last = m[1]
 	}
 	b.WriteString(s[last:])
 	return b.String(), nil
+}
+
+func renderPlaceholder(path string, vars map[string]any, priorSteps int) (any, error) {
+	if path == "step" || strings.HasPrefix(path, "step.") {
+		ref, err := ParseStepRefToken(path)
+		if err != nil {
+			return nil, err
+		}
+		if ref.Step > priorSteps {
+			return nil, fmt.Errorf("step reference %q must target a preceding step 1..%d", path, priorSteps)
+		}
+		return CanonicalStepRef(ref), nil
+	}
+	val, ok := lookupPath(vars, path)
+	if !ok {
+		return nil, fmt.Errorf("unresolved placeholder {{%s}}", path)
+	}
+	return val, nil
 }
 
 func lookupPath(root map[string]any, path string) (any, bool) {

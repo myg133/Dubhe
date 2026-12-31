@@ -67,6 +67,9 @@ func validateTemplateOptions(opts *Options, tmpl TemplateSpec) *ExitError {
 	if strings.TrimSpace(opts.CLICommands) != "" && tmpl.ID != "cli" {
 		return &ExitError{Code: 2, Message: "--cli-commands only applies to the cli template"}
 	}
+	if opts.AggregateByTag && tmpl.ID != "openapi" {
+		return &ExitError{Code: 2, Message: "--aggregate-by-tag only applies to the openapi template"}
+	}
 	return nil
 }
 

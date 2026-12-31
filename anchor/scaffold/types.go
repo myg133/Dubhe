@@ -1,23 +1,24 @@
 package scaffold
 
 type Options struct {
-	Kind         string
-	Template     string
-	ID           string
-	System       string
-	Dept         string
-	Out          string
-	Module       string
-	Spec         string
-	BaseURL      string
-	SQLTemplates string
-	CLICommands  string
-	Port         int
-	WithDesktop  bool
-	Shadow       bool
-	Force        bool
-	DryRun       bool
-	JSON         bool
+	Kind           string
+	Template       string
+	ID             string
+	System         string
+	Dept           string
+	Out            string
+	Module         string
+	Spec           string
+	BaseURL        string
+	SQLTemplates   string
+	CLICommands    string
+	Port           int
+	WithDesktop    bool
+	AggregateByTag bool
+	Shadow         bool
+	Force          bool
+	DryRun         bool
+	JSON           bool
 }
 
 type ExitError struct {
@@ -63,6 +64,13 @@ type ToolContract struct {
 	Tags        []string
 }
 
+type SkillStep struct {
+	Tool           string
+	Params         map[string]any
+	Reason         string
+	ExpectedImpact string
+}
+
 type SkillDraft struct {
 	SkillID         string
 	Version         string
@@ -78,6 +86,7 @@ type SkillDraft struct {
 	Category        string
 	Tags            []string
 	ProcedureParams map[string]any
+	ProcedureSteps  []SkillStep
 	SkillMD         string
 	Confirmed       bool
 	Draft           bool

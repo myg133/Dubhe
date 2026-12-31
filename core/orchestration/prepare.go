@@ -661,9 +661,42 @@ func (a *Activities) stepInput(task *TaskState, step *StepState, approval *pb.Ap
 	}
 }
 
+func (a *Activities) applyStepReferences(task *TaskState, step *StepState) (*StepState, error) {
+	resolved, changed, err := resolveStepReferences(step.Params, task, step)
+	if err != nil {
+		return nil, fmt.Errorf("step_reference_invalid: %w", err)
+	}
+	if !changed {
+		return step, nil
+	}
+	if _, err := a.State.UpdateTask(task.TaskID, func(t *TaskState) error {
+		if st := t.FindStep(step.StepID); st != nil {
+			st.Params = resolved
+		}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	cp := *step
+	cp.Params = resolved
+	return &cp, nil
+}
+
+func (a *Activities) loadTaskStepForPrepare(taskID, stepID string) (*TaskState, *StepState, error) {
+	task, step, err := a.loadTaskStep(taskID, stepID)
+	if err != nil {
+		return nil, nil, err
+	}
+	step, err = a.applyStepReferences(task, step)
+	if err != nil {
+		return nil, nil, err
+	}
+	return task, step, nil
+}
+
 func (a *Activities) PrepareStep(ctx context.Context, in StepPrepareInput) (StepPrepareResult, error) {
 	var out StepPrepareResult
-	task, step, err := a.loadTaskStep(in.TaskID, in.StepID)
+	task, step, err := a.loadTaskStepForPrepare(in.TaskID, in.StepID)
 	if err != nil {
 		return out, err
 	}

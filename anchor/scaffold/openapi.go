@@ -22,6 +22,15 @@ type openAPIImport struct {
 	Drafts      []SkillDraft
 	Warnings    []string
 	CredEnv     []string
+	Ops         []builtOp
+}
+
+type builtOp struct {
+	Op       opSpec
+	ToolName string
+	BaseName string
+	Class    opClass
+	Schema   map[string]any
 }
 
 type opParam struct {
@@ -661,6 +670,7 @@ func parseOpenAPI(opts Options, port int) (*openAPIImport, error) {
 	}
 	imp.BaseURL = baseURL
 	imp.AllowedHost = host
+	opts.BaseURL = baseURL
 	resolve := resolverFor(doc)
 	ops, err := extractOperations(doc, resolve)
 	if err != nil {
@@ -679,6 +689,11 @@ func parseOpenAPI(opts Options, port int) (*openAPIImport, error) {
 	used := map[string]int{}
 	for _, op := range ops {
 		addOperation(imp, opts, op, auth, used)
+	}
+	if opts.AggregateByTag {
+		aggregates, aggWarnings := buildTagAggregateDrafts(opts, imp)
+		imp.Drafts = append(imp.Drafts, aggregates...)
+		imp.Warnings = append(imp.Warnings, aggWarnings...)
 	}
 	return imp, nil
 }
@@ -765,6 +780,7 @@ func addOperation(imp *openAPIImport, opts Options, op opSpec, auth authScheme, 
 	toolName, baseName := operationToolName(opts, op, used, imp)
 	cls := classifyOperation(opts, op)
 	schema := buildInputSchema(op.Params, op.BodyProps)
+	imp.Ops = append(imp.Ops, builtOp{Op: op, ToolName: toolName, BaseName: baseName, Class: cls, Schema: schema})
 	imp.Tools = append(imp.Tools, buildHTTPToolDef(opts, op, toolName, cls, schema, auth))
 	tag := "write"
 	if cls.ReadOnly {
