@@ -222,7 +222,7 @@ func (b *Bridge) resolveV2ManifestDigest(peerID string, grant hub.CapabilityGran
 		m, err := b.FetchCapabilityManifest(peerID, grant.SkillID, version)
 		if err == nil && m != nil && m.ManifestDigest != "" {
 			digest = m.ManifestDigest
-		} else if err != nil && manifestPullReason(err) != "capability_unavailable" {
+		} else if err != nil && !manifestPullHTTPError(err) {
 			return "", "manifest_unavailable"
 		}
 	}

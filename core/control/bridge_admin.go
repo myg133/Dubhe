@@ -37,7 +37,7 @@ type BridgeAdminController interface {
 	BatchDecideCapabilityGrants(actor, decision, comment string, items []hub.CapabilityGrantDecisionItem) ([]bridge.CapabilityGrant, error)
 	PullCapabilityManifestSummary(actor, peerID, skillID, version string) (map[string]any, error)
 	RenewCapabilityCard(actor, peerID string) (map[string]any, error)
-	RefreshPeerCapabilityCard(peerID string) (map[string]any, error)
+	RefreshPeerCapabilityCard(actor, peerID string) (map[string]any, error)
 	RequestKeyRotation(actor, reason string) (map[string]any, error)
 	DecideKeyRotation(actor, rotationID, decision, comment string) (map[string]any, error)
 	KeyRotationOverview() map[string]any

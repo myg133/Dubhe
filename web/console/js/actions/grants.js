@@ -371,20 +371,31 @@ export async function bridgeCardRenewSubmit() {
   }
 }
 
-export async function bridgeCardRefresh(peerId) {
-  if (readOnly()) return;
-  const key = "bridge-card-refresh:" + peerId;
-  if (state.busy[key]) return;
-  state.busy[key] = true;
+export function openCardRefresh(peerId) {
+  state.bridgeUi.cardRefresh = { peerId: peerId || "", confirm: false };
+  openGrantModal("bridge-card-refresh");
+}
+
+export async function bridgeCardRefreshSubmit() {
+  const u = state.bridgeUi;
+  const f = u.cardRefresh;
+  if (u.grantBusy) return;
+  if (!f.confirm) { grantFail("请勾选强确认后再刷新"); return; }
+  u.grantBusy = true;
+  u.grantError = "";
   try {
-    const res = await api("/hub/v1/bridge-admin/peers/" + encodeURIComponent(peerId) + "/capability-card/refresh", { method: "POST", body: {} });
+    const res = await api("/hub/v1/bridge-admin/peers/" + encodeURIComponent(f.peerId) + "/capability-card/refresh", {
+      method: "POST", body: { confirm: true },
+    });
+    u.grantBusy = false;
+    state.modal = null;
     const card = res && res.capability_card ? res.capability_card : null;
-    if (card && card.verified) showToast("已刷新对端能力卡", "ok");
+    if (card && card.verified) showToast("已刷新对端能力卡（验签通过，写审计）", "ok");
     else showToast("对端能力卡刷新未通过校验（未通过即拒绝）", "error");
     await refreshNow();
   } catch (err) {
-    if (err.status !== 401) showToast(nebulaErrorText(err && err.data && (err.data.message || err.data.error), "刷新对端能力卡失败"), "error");
-  } finally {
-    delete state.busy[key];
+    u.grantBusy = false;
+    if (err.status === 401) return;
+    u.grantError = nebulaErrorText(err && err.data && (err.data.message || err.data.error), "刷新对端能力卡失败");
   }
 }

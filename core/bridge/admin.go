@@ -112,19 +112,24 @@ func formatAuditFields(fields map[string]string) string {
 	return strings.Join(parts, " ")
 }
 
-func (b *Bridge) auditAdmin(actor, decision string, fields map[string]string) {
+func (b *Bridge) adminAuditRecord(actor, decision string, fields map[string]string) audit.Record {
 	if actor == "" {
 		actor = "admin"
 	}
-	if fields == nil {
-		fields = map[string]string{}
+	cp := make(map[string]string, len(fields)+1)
+	for k, v := range fields {
+		cp[k] = v
 	}
-	fields["actor"] = actor
-	_, _ = b.au.Append(audit.Record{
+	cp["actor"] = actor
+	return audit.Record{
 		EventType: audit.TypeAdmin, RequesterID: actor,
 		Principal:    &audit.Principal{UserID: actor, AgentID: "star-bridge"},
-		TouchpointID: b.bc.TouchpointID, Decision: decision, Detail: formatAuditFields(fields),
-	})
+		TouchpointID: b.bc.TouchpointID, Decision: decision, Detail: formatAuditFields(cp),
+	}
+}
+
+func (b *Bridge) auditAdmin(actor, decision string, fields map[string]string) {
+	_, _ = b.au.Append(b.adminAuditRecord(actor, decision, fields))
 }
 
 func (b *Bridge) initialPeerRecords() map[string]peerRecord {

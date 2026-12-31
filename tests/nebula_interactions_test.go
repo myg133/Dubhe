@@ -2,6 +2,7 @@ package tests
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -9,8 +10,11 @@ import (
 	"testing"
 	"time"
 
+	"agentos/core/audit"
+	"agentos/core/bridge"
 	"agentos/core/hub"
 	"agentos/core/orchestration"
+	"agentos/shared/sign"
 )
 
 func nebulaJSONMap(t *testing.T, v any) map[string]any {
@@ -325,13 +329,19 @@ func TestNebulaCapabilityCardDiffRenewalAndRenew(t *testing.T) {
 	if code, resp := r20Control(t, http.MethodPost, env.b.ControlAddr(), "/api/admin/bridge/peers/hub-a/capability-card/renew", opsToken, map[string]any{}); code != http.StatusBadRequest || resp["error"] != "confirmation_required" {
 		t.Fatalf("card renew without confirm should 400: %d %v", code, resp)
 	}
-	code, refreshed := r20Control(t, http.MethodPost, env.a.ControlAddr(), "/api/admin/bridge/peers/hub-b/capability-card/refresh", opsToken, map[string]any{})
+	if code, resp := r20Control(t, http.MethodPost, env.a.ControlAddr(), "/api/admin/bridge/peers/hub-b/capability-card/refresh", opsToken, map[string]any{}); code != http.StatusBadRequest || resp["error"] != "confirmation_required" {
+		t.Fatalf("card refresh without confirm should 400: %d %v", code, resp)
+	}
+	code, refreshed := r20Control(t, http.MethodPost, env.a.ControlAddr(), "/api/admin/bridge/peers/hub-b/capability-card/refresh", opsToken, map[string]any{"confirm": true})
 	if code != http.StatusOK {
 		t.Fatalf("refresh peer card failed: %d %v", code, refreshed)
 	}
 	rc, _ := refreshed["capability_card"].(map[string]any)
 	if rc == nil || rc["verified"] != true {
 		t.Fatalf("refreshed card view unexpected: %v", refreshed)
+	}
+	if detail := r20AuditDetail(env.a, "bridge_capability_card_refreshed", "peer_id=hub-b"); !strings.Contains(detail, "result=ok") || !strings.Contains(detail, "card_version=") || strings.Contains(detail, "private") || strings.Contains(detail, "token") {
+		t.Fatalf("card refresh audit missing result/version or leaked secret: %q", detail)
 	}
 	if v, err := env.a.Audit.Verify(); err != nil || !v.Valid {
 		t.Fatalf("hub-a audit chain invalid: %+v %v", v, err)
@@ -351,6 +361,20 @@ func TestNebulaBridgeIdentityKeyRotationGovernanceAndInterop(t *testing.T) {
 	oldKeyRaw, rerr := os.ReadFile(filepath.Join(env.dirB, "bridge.key"))
 	if rerr != nil {
 		t.Fatalf("read bridge key before rotation: %v", rerr)
+	}
+	oldCard, cerr := env.a.Bridge.FetchCapabilityCard("hub-b")
+	if cerr != nil || oldCard == nil {
+		t.Fatalf("fetch old capability card before rotation: card=%+v err=%v", oldCard, cerr)
+	}
+	if code, _ := r20Control(t, http.MethodGet, env.b.ControlAddr(), "/api/admin/bridge/key-rotation", "auditor-token-b", nil); code != http.StatusForbidden {
+		t.Fatalf("control key-rotation overview must reject auditor: %d", code)
+	}
+	auditorTok := env.mint("b", "auditor.li", []string{"auditor"}, []string{"*"}, "S3")
+	if code, _ := r20Hub(t, http.MethodGet, env.baseB, "/hub/v1/bridge-admin/key-rotation", auditorTok, nil); code != http.StatusForbidden {
+		t.Fatalf("northbound key-rotation overview must reject auditor: %d", code)
+	}
+	if code, ov := r20Control(t, http.MethodGet, env.b.ControlAddr(), "/api/admin/bridge/key-rotation", opsToken, nil); code != http.StatusOK || ov["current_fingerprint"] != oldFp {
+		t.Fatalf("control key-rotation overview for ops failed: %d %v", code, ov)
 	}
 	if code, resp := r20Control(t, http.MethodPost, env.b.ControlAddr(), "/api/admin/bridge/key-rotation", opsToken, map[string]any{"reason": "缺确认"}); code != http.StatusBadRequest || resp["error"] != "confirmation_required" {
 		t.Fatalf("rotation request without confirm should 400: %d %v", code, resp)
@@ -405,6 +429,36 @@ func TestNebulaBridgeIdentityKeyRotationGovernanceAndInterop(t *testing.T) {
 	if kr, _ := ovResp["key_rotation"].(map[string]any); kr == nil || kr["pending"] == nil {
 		t.Fatalf("overview key_rotation pending missing: %v", ovResp["key_rotation"])
 	}
+	env.b.Audit.SetFailureMode(audit.FailureBlock)
+	env.b.Audit.SetFailHook(func(rec audit.Record) error {
+		if rec.Decision == "bridge_identity_key_rotation_approved" || rec.Decision == "bridge_identity_key_rotation_rotated" {
+			return errors.New("injected rotation audit failure")
+		}
+		return nil
+	})
+	code, rolledBack := r20Control(t, http.MethodPost, env.b.ControlAddr(), "/api/admin/bridge/key-rotation/"+rotationID+"/decision", approverToken, map[string]any{"confirm": true, "decision": "approved", "comment": "审计失败回滚演练"})
+	if code != http.StatusInternalServerError {
+		t.Fatalf("rotation approval with audit failure should fail: %d %v", code, rolledBack)
+	}
+	env.b.Audit.SetFailHook(nil)
+	env.b.Audit.SetFailureMode(audit.FailureOutbox)
+	code, idnRolled := r20Control(t, http.MethodGet, env.b.ControlAddr(), "/api/admin/bridge/identity", opsToken, nil)
+	if code != http.StatusOK || r24String(idnRolled["fingerprint"]) != oldFp || r24String(idnRolled["public_key"]) != oldPub {
+		t.Fatalf("failed rotation must roll back identity: %v", idnRolled)
+	}
+	rolledKeyRaw, rerr := os.ReadFile(filepath.Join(env.dirB, "bridge.key"))
+	if rerr != nil || string(rolledKeyRaw) != string(oldKeyRaw) {
+		t.Fatalf("failed rotation must roll back key file: err=%v", rerr)
+	}
+	if regPubAfterFail, gerr := env.b.Registry.PublicKey("bridge"); gerr != nil || len(regPubAfterFail) != 32 || sign.EncodePublicKey(regPubAfterFail) != oldPub {
+		t.Fatalf("failed rotation must roll back gateway builtin key: %v", gerr)
+	}
+	if code, ovRolled := r20Control(t, http.MethodGet, env.b.ControlAddr(), "/api/admin/bridge/key-rotation", opsToken, nil); code != http.StatusOK || ovRolled["pending"] == nil {
+		t.Fatalf("failed rotation must keep request pending: %d %v", code, ovRolled)
+	}
+	if r19HasAudit(env.b, "bridge_identity_key_rotation_approved", "rotation_id="+rotationID) || r19HasAudit(env.b, "bridge_identity_key_rotated", "rotation_id="+rotationID) {
+		t.Fatalf("failed rotation must not leave approval/rotation audit records")
+	}
 	code, decided := r20Control(t, http.MethodPost, env.b.ControlAddr(), "/api/admin/bridge/key-rotation/"+rotationID+"/decision", approverToken, map[string]any{"confirm": true, "decision": "approved", "comment": "双人审批通过"})
 	if code != http.StatusOK {
 		t.Fatalf("approve rotation failed: %d %v", code, decided)
@@ -446,6 +500,58 @@ func TestNebulaBridgeIdentityKeyRotationGovernanceAndInterop(t *testing.T) {
 	regIdentityPub := env.b.Bridge.PublicKey()
 	if string(regPub) != string(regIdentityPub) || string(regIdentityPub) == oldPub {
 		t.Fatalf("gateway builtin public key should be rotated in place")
+	}
+	if _, ferr := env.a.Bridge.FetchCapabilityCard("hub-b"); ferr == nil {
+		t.Fatalf("peer with old pin must reject rotated capability card before pin update")
+	}
+	statusBeforePin := nebulaJSONMap(t, r19PeerStatus(env.a, "hub-b"))
+	ccBeforePin, _ := statusBeforePin["capability_card"].(map[string]any)
+	if ccBeforePin == nil || ccBeforePin["verified"] != false || ccBeforePin["error"] != "key_mismatch" {
+		t.Fatalf("old pin must leave peer card unverified fail-closed: %v", ccBeforePin)
+	}
+	code, failedRefresh := r20Control(t, http.MethodPost, env.a.ControlAddr(), "/api/admin/bridge/peers/hub-b/capability-card/refresh", opsToken, map[string]any{"confirm": true})
+	if code != http.StatusOK {
+		t.Fatalf("failed card refresh should still return card view: %d %v", code, failedRefresh)
+	}
+	if fr, _ := failedRefresh["capability_card"].(map[string]any); fr == nil || fr["verified"] != false {
+		t.Fatalf("refresh with old pin must report unverified card: %v", failedRefresh)
+	}
+	if detail := r20AuditDetail(env.a, "bridge_capability_card_refreshed", "peer_id=hub-b"); !strings.Contains(detail, "result=failed") || !strings.Contains(detail, "error=key_mismatch") {
+		t.Fatalf("failed refresh audit must record result and error: %q", detail)
+	}
+	newPubKey, derr := sign.DecodePublicKey(newPub)
+	if derr != nil {
+		t.Fatalf("decode rotated public key: %v", derr)
+	}
+	if _, reason := bridge.VerifyCapabilityCard(newPubKey, oldCard, oldCard.CoreID, oldCard.BridgeID, time.Now().UnixMilli()); reason != "key_mismatch" {
+		t.Fatalf("old capability card must fail under rotated key: reason=%s", reason)
+	}
+	oldPubKey, derr := sign.DecodePublicKey(oldPub)
+	if derr != nil {
+		t.Fatalf("decode old public key: %v", derr)
+	}
+	newKP, lerr := sign.LoadOrCreateKeyPair(filepath.Join(env.dirB, "bridge.key"))
+	if lerr != nil {
+		t.Fatalf("load rotated key file: %v", lerr)
+	}
+	nowMs := time.Now().UnixMilli()
+	newTok, terr := bridge.IssueToken(newKP, bridge.NewTokenClaims("hub-b", "hub-b", "hub-a", nowMs))
+	if terr != nil {
+		t.Fatalf("issue new token: %v", terr)
+	}
+	oldTok, terr := bridge.IssueToken(env.kpB, bridge.NewTokenClaims("hub-b", "hub-b", "hub-a", nowMs))
+	if terr != nil {
+		t.Fatalf("issue old token: %v", terr)
+	}
+	tokCheck := func(tok string, pub []byte) bool {
+		_, payload, sig, perr := bridge.ParseToken(tok)
+		return perr == nil && bridge.VerifyTokenSignature(pub, payload, sig)
+	}
+	if !tokCheck(oldTok, oldPubKey) || tokCheck(oldTok, newPubKey) {
+		t.Fatalf("old token must verify only with old key")
+	}
+	if tokCheck(newTok, oldPubKey) || !tokCheck(newTok, newPubKey) {
+		t.Fatalf("new token must fail under old pin and verify with rotated key")
 	}
 	code, patched := r20Control(t, http.MethodPatch, env.a.ControlAddr(), "/api/admin/bridge/peers/hub-b", opsToken, map[string]any{"public_key": newPub, "confirm": true})
 	if code != http.StatusOK {

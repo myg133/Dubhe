@@ -432,28 +432,24 @@ func (s *Server) handleBridgeCapabilityCardAction(w http.ResponseWriter, r *http
 		writeBridgeGrantForbidden(w, "ops, domain_owner or approver role is required")
 		return
 	}
-	if action == "renew" {
-		var req struct {
-			Confirm bool `json:"confirm"`
-		}
-		if herr := decodeJSONBody(w, r, s.maxMsg, &req); herr != nil {
-			s.writeHubError(w, herr)
-			return
-		}
-		if !req.Confirm {
-			writeBridgeGrantConfirmRequired(w)
-			return
-		}
-		view, err := admin.RenewCapabilityCard(ident.Subject, peerID)
-		if err != nil {
-			writeBridgeAdminHubError(w, err)
-			return
-		}
-		s.serveJSON(w, http.StatusOK, map[string]any{"ok": true, "capability_card": view})
+	var req struct {
+		Confirm bool `json:"confirm"`
+	}
+	if herr := decodeJSONBody(w, r, s.maxMsg, &req); herr != nil {
+		s.writeHubError(w, herr)
 		return
 	}
-	_ = decodeJSONBody(w, r, s.maxMsg, &struct{}{})
-	view, err := admin.RefreshPeerCapabilityCard(peerID)
+	if !req.Confirm {
+		writeBridgeGrantConfirmRequired(w)
+		return
+	}
+	var view map[string]any
+	var err error
+	if action == "renew" {
+		view, err = admin.RenewCapabilityCard(ident.Subject, peerID)
+	} else {
+		view, err = admin.RefreshPeerCapabilityCard(ident.Subject, peerID)
+	}
 	if err != nil {
 		writeBridgeAdminHubError(w, err)
 		return

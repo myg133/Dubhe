@@ -392,12 +392,20 @@ async function run() {
   assertNoRawEnums(await pageTextNoTech(), "card renewed");
   await shot("11-card-renewed.png");
   mark("本端能力卡续签（版本链延续）", "renewed local card for peer via governance action");
-  await click("[data-action='bridge-card-refresh'][data-peer-id='hub-a']");
-  await sleep(1200);
+  await click("[data-action='bridge-card-refresh-open'][data-peer-id='hub-a']");
+  await waitFor("document.querySelector('#bridge-card-refresh-confirm')", 8000, "card refresh modal");
+  const refreshModalText = await pageText();
+  assert.ok(refreshModalText.includes("强确认"), "card refresh confirm checkbox missing");
+  assert.ok(refreshModalText.includes("写审计"), "card refresh audit note missing");
+  await click("#bridge-card-refresh-confirm");
+  await shot("11b-card-refresh-modal.png");
+  await click("#bridge-card-refresh-submit-btn");
+  await waitFor("!document.querySelector('#bridge-card-refresh-confirm')", 15000, "card refresh modal closed");
+  await sleep(800);
   await waitAppIdle(8000, "card refresh idle");
   const refreshText = await pageText();
   assert.ok(refreshText.includes("验签通过"), "peer card not verified after refresh");
-  mark("刷新对端能力卡", "peer card refreshed and signature verified");
+  mark("刷新对端能力卡（强确认 + 审计）", "peer card refreshed via confirm dialog and audit; signature verified");
 
   await goto(BASE_B + "/console/");
   await login(TOKEN_OPS, "ops.zhang");

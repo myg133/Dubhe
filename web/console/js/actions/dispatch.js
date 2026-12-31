@@ -3,7 +3,7 @@ import { go, navigateRoute } from "../state/router.js";
 import { state } from "../state/store.js";
 import { showToast } from "../state/ui.js";
 import { bridgeDecideJoin, bridgeDeleteSubmit, bridgeEditSubmit, bridgeInviteCreate, bridgeJoinSubmit, bridgeKeyRotateDecisionSubmit, bridgeKeyRotateRequestSubmit, bridgeManualSubmit, bridgeQuarantineSubmit, bridgeToggleSubmit, openBridgeModal, openKeyRotateDecision, openKeyRotateRequest } from "./bridge.js";
-import { bridgeCardRefresh, bridgeCardRenewSubmit, bridgeGrantBatchCreateSubmit, bridgeGrantBatchDecisionSubmit, bridgeGrantCreateSubmit, bridgeGrantDecisionSubmit, bridgeGrantImportSubmit, bridgeGrantSelectPeer, bridgeGrantStateSubmit, bridgeManifestPullSubmit, bridgeManifestUseForGrant, bridgeTabSelect, grantBatchAddRow, grantBatchRemoveRow, openCardRenew, openGrantBatchCreate, openGrantBatchDecision, openGrantCreate, openGrantDecision, openGrantImport, openGrantState, openManifestPull } from "./grants.js";
+import { bridgeCardRefreshSubmit, bridgeCardRenewSubmit, bridgeGrantBatchCreateSubmit, bridgeGrantBatchDecisionSubmit, bridgeGrantCreateSubmit, bridgeGrantDecisionSubmit, bridgeGrantImportSubmit, bridgeGrantSelectPeer, bridgeGrantStateSubmit, bridgeManifestPullSubmit, bridgeManifestUseForGrant, bridgeTabSelect, grantBatchAddRow, grantBatchRemoveRow, openCardRefresh, openCardRenew, openGrantBatchCreate, openGrantBatchDecision, openGrantCreate, openGrantDecision, openGrantImport, openGrantState, openManifestPull } from "./grants.js";
 import { refreshNow } from "../state/refresh.js";
 import { engageEstop, estopTargetFor, openEstopModal, releaseEstop, scopeAllowed } from "./estop.js";
 import { cancelTask, decideApproval, engageTakeover, releaseTakeover, requestBreakGlass, resolveUnknownCombined, runReadonlyCheck } from "./tasks.js";
@@ -129,8 +129,12 @@ export function dispatchAction(act, ds, ev) {
     bridgeCardRenewSubmit();
     return;
   }
-  if (act === "bridge-card-refresh") {
-    bridgeCardRefresh(d.peerId || "");
+  if (act === "bridge-card-refresh-open") {
+    openCardRefresh(d.peerId || "");
+    return;
+  }
+  if (act === "bridge-card-refresh-submit") {
+    bridgeCardRefreshSubmit();
     return;
   }
   if (act === "bridge-key-rotate-open") {

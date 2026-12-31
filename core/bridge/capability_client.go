@@ -433,7 +433,11 @@ func (b *Bridge) RenewCapabilityCard(actor, peerID string) (map[string]any, erro
 	return b.peerCardStateView(peerID), nil
 }
 
-func (b *Bridge) RefreshPeerCapabilityCard(peerID string) (map[string]any, error) {
+func (b *Bridge) RefreshPeerCapabilityCard(actor, peerID string) (map[string]any, error) {
+	actor = strings.TrimSpace(actor)
+	if actor == "" {
+		actor = "admin"
+	}
 	peerID = strings.TrimSpace(peerID)
 	if !b.bc.Federation.Enabled {
 		return nil, adminErr(http.StatusNotFound, "not_found", "bridge federation is not enabled")
@@ -442,8 +446,27 @@ func (b *Bridge) RefreshPeerCapabilityCard(peerID string) (map[string]any, error
 	if pr == nil {
 		return nil, adminErr(http.StatusNotFound, "not_found", "bridge peer not found: "+peerID)
 	}
-	_, _ = b.FetchCapabilityCard(peerID)
-	return b.peerCardStateView(peerID), nil
+	card, ferr := b.FetchCapabilityCard(peerID)
+	view := b.peerCardStateView(peerID)
+	result := "ok"
+	errText := "none"
+	if ferr != nil || card == nil {
+		result = "failed"
+		errText = fmt.Sprint(view["error"])
+		if errText == "" || errText == "<nil>" {
+			errText = truncate(ferr.Error(), 160)
+		}
+	}
+	version := ""
+	if v, ok := view["version"].(int64); ok && v > 0 {
+		version = strconv.FormatInt(v, 10)
+	}
+	digest, _ := view["digest"].(string)
+	b.auditAdmin(actor, "bridge_capability_card_refreshed", map[string]string{
+		"peer_id": peerID, "result": result, "card_version": version,
+		"card_digest": digest, "error": errText,
+	})
+	return view, nil
 }
 
 func schemaFieldNames(raw json.RawMessage) ([]string, []string) {
@@ -503,12 +526,49 @@ func manifestSummaryView(peerID string, m *CapabilityManifest, cached bool, nowM
 func manifestPullReason(err error) string {
 	var re *remoteError
 	if errors.As(err, &re) {
-		return "capability_unavailable"
+		switch {
+		case re.Code == ErrCapabilityDenied || re.Status == http.StatusNotFound:
+			return "capability_unavailable"
+		case re.Status == http.StatusTooManyRequests || re.Code == ErrRateLimited:
+			return "rate_limited"
+		case re.Status >= http.StatusInternalServerError:
+			return "upstream_error"
+		default:
+			return "peer_rejected"
+		}
 	}
 	if strings.Contains(err.Error(), "capability manifest rejected") {
 		return "manifest_invalid"
 	}
-	return "peer_unavailable"
+	lower := strings.ToLower(err.Error())
+	if errors.Is(err, context.DeadlineExceeded) || strings.Contains(lower, "timeout") || strings.Contains(lower, "deadline exceeded") {
+		return "peer_timeout"
+	}
+	return "peer_unreachable"
+}
+
+func manifestPullHTTPError(err error) bool {
+	var re *remoteError
+	return errors.As(err, &re)
+}
+
+func manifestPullAdminError(reason string) error {
+	switch reason {
+	case "capability_unavailable":
+		return adminErr(http.StatusNotFound, "capability_unavailable", "capability manifest unavailable")
+	case "manifest_invalid":
+		return adminErr(http.StatusBadGateway, "capability_manifest_invalid", "capability manifest rejected")
+	case "rate_limited":
+		return adminErr(http.StatusTooManyRequests, "rate_limited", "peer rate limited capability manifest pull")
+	case "upstream_error":
+		return adminErr(http.StatusBadGateway, "upstream_error", "peer capability manifest request failed with server error")
+	case "peer_rejected":
+		return adminErr(http.StatusBadGateway, "peer_rejected", "peer rejected capability manifest pull")
+	case "peer_timeout":
+		return adminErr(http.StatusBadGateway, "upstream_unavailable", "peer capability manifest pull timed out")
+	default:
+		return adminErr(http.StatusBadGateway, "upstream_unavailable", "peer unreachable")
+	}
 }
 
 func (b *Bridge) PullCapabilityManifestSummary(actor, peerID, skillID, version string) (map[string]any, error) {
@@ -536,13 +596,7 @@ func (b *Bridge) PullCapabilityManifestSummary(actor, peerID, skillID, version s
 		b.auditAdmin(actor, "bridge_capability_manifest_pull_failed", map[string]string{
 			"peer_id": peerID, "skill_id": skillID, "version": version, "reason": reason,
 		})
-		if reason == "capability_unavailable" {
-			return nil, adminErr(http.StatusNotFound, "capability_unavailable", "capability manifest unavailable")
-		}
-		if reason == "manifest_invalid" {
-			return nil, adminErr(http.StatusBadGateway, "capability_manifest_invalid", "capability manifest rejected")
-		}
-		return nil, adminErr(http.StatusBadGateway, "upstream_unavailable", "capability manifest unavailable")
+		return nil, manifestPullAdminError(reason)
 	}
 	if m == nil || m.ManifestDigest == "" {
 		return nil, adminErr(http.StatusBadGateway, "capability_manifest_invalid", "capability manifest rejected")

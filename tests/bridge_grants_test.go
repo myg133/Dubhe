@@ -96,7 +96,10 @@ func r23StartEnv(t *testing.T) *r20Env {
 		},
 		TokenExchange: config.TokenExchangeSecurity{Mode: "local"},
 	}
-	cfgB.Security.Control.Tokens = []config.ControlTokenSecurity{{Env: "AGENTOS_TEST_APPROVER_B_TOKEN", Subject: "approver-b", Roles: []string{"approver"}}}
+	cfgB.Security.Control.Tokens = []config.ControlTokenSecurity{
+		{Env: "AGENTOS_TEST_APPROVER_B_TOKEN", Subject: "approver-b", Roles: []string{"approver"}},
+		{Env: "AGENTOS_TEST_AUDITOR_B_TOKEN", Subject: "auditor-li", Roles: []string{"auditor"}},
+	}
 	bridgeB := r20BridgeCfg("hub-b", filepath.Join(dirB, "bridge.key"), true)
 	bridgeB.Federation = config.BridgeFederationConfig{Enabled: true}
 	bridgeB.Peers = []config.BridgePeerConfig{{
@@ -114,6 +117,7 @@ func r23StartEnv(t *testing.T) *r20Env {
 	}
 	t.Setenv("AGENTOS_TEST_APPROVER_A_TOKEN", "approver-token-a")
 	t.Setenv("AGENTOS_TEST_APPROVER_B_TOKEN", "approver-token-b")
+	t.Setenv("AGENTOS_TEST_AUDITOR_B_TOKEN", "auditor-token-b")
 	bApp, err := app.New(cfgB, app.Options{TemporalDisabled: false, ControlDisabled: false})
 	if err != nil {
 		t.Fatalf("start hub-b: %v", err)

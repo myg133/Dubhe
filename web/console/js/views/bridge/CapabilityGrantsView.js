@@ -115,7 +115,7 @@ function cardDiffView(cs, peerId) {
     ...children,
     e("div", { class: "row wrap mt8" },
       e("span", { class: "tiny muted mono" }, "旧摘要 " + shortHash(diff.from_digest || "—") + " → 新摘要 " + shortHash(diff.to_digest || "—")),
-      actionButton("刷新对端能力卡", "bridge-card-refresh", { peerId: peerId }, { sm: true })
+      actionButton("刷新对端能力卡", "bridge-card-refresh-open", { peerId: peerId }, { sm: true })
     )
   );
 }
@@ -270,7 +270,7 @@ export function renderCapabilityGrants(ba) {
     canRequest && mode === "legacy" ? actionButton("从既有白名单导入", "bridge-grant-import-open", { peerId: peerId }, { sm: true }) : null
   );
   const cardActions = e("div", { class: "row wrap mt8" },
-    canManage ? actionButton("刷新对端能力卡", "bridge-card-refresh", { peerId: peerId }, { sm: true }) : null,
+    canManage ? actionButton("刷新对端能力卡", "bridge-card-refresh-open", { peerId: peerId }, { sm: true }) : null,
     canManage ? actionButton("续签本端能力卡", "bridge-card-renew-open", { peerId: peerId }, { sm: true }) : null,
     e("span", { class: "tiny muted" }, "根据对端/本端能力卡有效期与版本变化触发续签告警与差异高亮")
   );

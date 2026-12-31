@@ -1,5 +1,6 @@
 import { state } from "../state/store.js";
 import { e, h } from "./html.js";
+import { capabilityCardErrorText } from "./grantsFormat.js";
 
 export function uid() {
   return "console-" + Math.random().toString(36).slice(2) + "-" + Date.now();
@@ -130,6 +131,7 @@ export function auditPhrase(r) {
     "admin/bridge_capability_manifest_pull_failed": "拉取对端细清单摘要失败",
     "admin/bridge_capability_card_issued": "星核级能力卡已签发",
     "admin/bridge_capability_card_renewed": "星核级能力卡已续签",
+    "admin/bridge_capability_card_refreshed": "对端能力卡已刷新",
     "admin/bridge_capability_denied": "跨核能力被拒绝",
     "admin/bridge_delegation_hop_rejected": "跨核多跳被拒绝",
     "admin/bridge_task_capability_revoked_canceled": "能力吊销取消在途任务",
@@ -352,6 +354,9 @@ export function humanText(v) {
   t = t.replace(/\bcard_digest=/g, "能力卡摘要=");
   t = t.replace(/\bmanifest_digest=/g, "细清单摘要=");
   t = t.replace(/\bcached=(true|false)/g, (m, x) => "缓存=" + (x === "true" ? "是" : "否"));
+  t = t.replace(/\bresult=(ok|failed)/g, (m, x) => "结果=" + (x === "ok" ? "成功" : "失败"));
+  t = t.replace(/\berror=none\b/g, "错误=无");
+  t = t.replace(/\berror=([a-z_:]+)/g, (m, x) => "错误=" + capabilityCardErrorText(x));
   t = t.replace(/\bactor=/g, "操作者=");
   t = t.replace(/\bstatus=([a-z_]+)/g, (m, x) => "状态=" + humanStatus(x));
   t = t.replace(/outcome=([a-z_]+)/g, (m, x) => "结果=" + humanStatus(x));

@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"google.golang.org/protobuf/proto"
 
+	"agentos/core/store"
 	"agentos/shared/sign"
 	pb "agentos/var/gen/proto/touchpoint/v1"
 )
@@ -149,13 +150,25 @@ func (b *Bridge) RequestKeyRotation(actor, reason string) (map[string]any, error
 	return b.keyRotationView(rec), nil
 }
 
+func writeKeyFileAtomic(path string, data []byte, mode os.FileMode) error {
+	tmp := path + ".new"
+	if err := os.WriteFile(tmp, data, mode); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
 func saveRotatedKeyFile(path string, kp *sign.KeyPair) error {
 	path = strings.TrimSpace(path)
 	if path == "" {
 		return errors.New("bridge key_file is required")
 	}
 	if raw, err := os.ReadFile(path); err == nil {
-		if werr := os.WriteFile(path+".prev", raw, 0o600); werr != nil {
+		if werr := writeKeyFileAtomic(path+".prev", raw, 0o600); werr != nil {
 			return werr
 		}
 	} else if !os.IsNotExist(err) {
@@ -163,9 +176,6 @@ func saveRotatedKeyFile(path string, kp *sign.KeyPair) error {
 	}
 	tmp := path + ".new"
 	if err := kp.Save(tmp); err != nil {
-		return err
-	}
-	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 		_ = os.Remove(tmp)
 		return err
 	}
@@ -174,6 +184,25 @@ func saveRotatedKeyFile(path string, kp *sign.KeyPair) error {
 		return err
 	}
 	return nil
+}
+
+func restoreRotatedKeyFiles(path string, oldKey, oldPrev []byte, hadKey, hadPrev bool) error {
+	var firstErr error
+	if hadPrev {
+		if err := writeKeyFileAtomic(path+".prev", oldPrev, 0o600); err != nil {
+			firstErr = err
+		}
+	} else if err := os.Remove(path + ".prev"); err != nil && !os.IsNotExist(err) {
+		firstErr = err
+	}
+	if hadKey {
+		if err := writeKeyFileAtomic(path, oldKey, 0o600); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	} else if err := os.Remove(path); err != nil && !os.IsNotExist(err) && firstErr == nil {
+		firstErr = err
+	}
+	return firstErr
 }
 
 func (b *Bridge) resignManifestForRotation(kp *sign.KeyPair) (*pb.CapabilityManifest, error) {
@@ -190,7 +219,8 @@ func (b *Bridge) resignManifestForRotation(kp *sign.KeyPair) (*pb.CapabilityMani
 	return cp, nil
 }
 
-func (b *Bridge) invalidateLocalCardPointersLocked() {
+func (b *Bridge) snapshotLocalCardPointersLocked() map[string]capabilityCardPointer {
+	out := map[string]capabilityCardPointer{}
 	b.mu.Lock()
 	ids := make([]string, 0, len(b.peers))
 	for id := range b.peers {
@@ -204,9 +234,22 @@ func (b *Bridge) invalidateLocalCardPointersLocked() {
 		}
 		var cur capabilityCardPointer
 		if json.Unmarshal([]byte(raw), &cur) == nil && cur.Version > 0 {
-			cur.ExpiresAtMs = 0
-			_ = b.kvPutJSON(cardCurrentKey(id), cur)
+			out[id] = cur
 		}
+	}
+	return out
+}
+
+func (b *Bridge) restoreLocalCardPointersLocked(snapshot map[string]capabilityCardPointer) {
+	for id, cur := range snapshot {
+		_ = b.kvPutJSON(cardCurrentKey(id), cur)
+	}
+}
+
+func (b *Bridge) invalidateLocalCardPointersLocked() {
+	for id, cur := range b.snapshotLocalCardPointersLocked() {
+		cur.ExpiresAtMs = 0
+		_ = b.kvPutJSON(cardCurrentKey(id), cur)
 	}
 }
 
@@ -239,6 +282,100 @@ func (b *Bridge) rejectKeyRotationLocked(rec keyRotationRecord, actor, comment s
 	return b.keyRotationView(rec), nil
 }
 
+type keyRotationRollback struct {
+	path        string
+	oldKP       *sign.KeyPair
+	oldManifest *pb.CapabilityManifest
+	oldKeyRaw   []byte
+	oldPrevRaw  []byte
+	hadKey      bool
+	hadPrev     bool
+	pointers    map[string]capabilityCardPointer
+	gwRotated   bool
+}
+
+func (b *Bridge) restoreKeyRotationLocked(rb keyRotationRollback) error {
+	var firstErr error
+	if err := restoreRotatedKeyFiles(rb.path, rb.oldKeyRaw, rb.oldPrevRaw, rb.hadKey, rb.hadPrev); err != nil {
+		firstErr = err
+	}
+	b.setKeyPair(rb.oldKP)
+	b.mu.Lock()
+	b.manifest = rb.oldManifest
+	b.mu.Unlock()
+	if rb.gwRotated {
+		if err := b.gw.RotateBuiltinKey(b.bc.TouchpointID, rb.oldKP.Public, rb.oldManifest); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	b.restoreLocalCardPointersLocked(rb.pointers)
+	return firstErr
+}
+
+func (b *Bridge) persistKeyRotationCompletionLocked(rec keyRotationRecord, actor, oldFingerprint string) error {
+	raw, err := json.Marshal(rec)
+	if err != nil {
+		return err
+	}
+	approved := b.adminAuditRecord(actor, "bridge_identity_key_rotation_approved", map[string]string{
+		"rotation_id": rec.RotationID, "requested_by": rec.RequestedBy, "approved_by": actor,
+		"old_fingerprint": oldFingerprint, "new_fingerprint": rec.NewFingerprint, "status": rec.Status,
+	})
+	rotated := b.adminAuditRecord(actor, "bridge_identity_key_rotated", map[string]string{
+		"rotation_id": rec.RotationID, "old_fingerprint": oldFingerprint, "new_fingerprint": rec.NewFingerprint,
+		"reason": truncate(rec.Reason, 160),
+	})
+	return b.st.Update(func(tx *store.Tx) error {
+		bk := tx.Bucket([]byte(store.BKv))
+		if bk == nil {
+			return errors.New("bridge: kv bucket missing")
+		}
+		if err := bk.Put([]byte(keyRotationKey(rec.RotationID)), raw); err != nil {
+			return err
+		}
+		if _, err := b.au.AppendTx(tx, approved); err != nil {
+			return err
+		}
+		if _, err := b.au.AppendTx(tx, rotated); err != nil {
+			return err
+		}
+		return nil
+	})
+}
+
+func (b *Bridge) prepareKeyRotationRollbackLocked() (keyRotationRollback, error) {
+	path := strings.TrimSpace(b.bc.KeyFile)
+	if path == "" {
+		return keyRotationRollback{}, errors.New("bridge key_file is required")
+	}
+	rb := keyRotationRollback{path: path, oldKP: b.keyPair()}
+	b.mu.Lock()
+	rb.oldManifest = b.manifest
+	b.mu.Unlock()
+	oldKey, kerr := os.ReadFile(path)
+	if kerr == nil {
+		rb.hadKey = true
+		rb.oldKeyRaw = oldKey
+	} else if !os.IsNotExist(kerr) {
+		return keyRotationRollback{}, kerr
+	}
+	oldPrev, perr := os.ReadFile(path + ".prev")
+	if perr == nil {
+		rb.hadPrev = true
+		rb.oldPrevRaw = oldPrev
+	} else if !os.IsNotExist(perr) {
+		return keyRotationRollback{}, perr
+	}
+	return rb, nil
+}
+
+func (b *Bridge) failKeyRotationLocked(rb keyRotationRollback, msg string) (map[string]any, error) {
+	if rerr := b.restoreKeyRotationLocked(rb); rerr != nil {
+		return nil, adminErr(http.StatusInternalServerError, "internal", msg+" (rollback failed: "+rerr.Error()+")")
+	}
+	return nil, adminErr(http.StatusInternalServerError, "internal", msg)
+}
+
 func (b *Bridge) completeKeyRotationLocked(rec keyRotationRecord, actor string) (map[string]any, error) {
 	if b.gw == nil || !b.gw.BuiltinAvailable(b.bc.TouchpointID) {
 		return nil, adminErr(http.StatusConflict, "conflict", "bridge builtin touchpoint unavailable for key rotation")
@@ -251,32 +388,30 @@ func (b *Bridge) completeKeyRotationLocked(rec keyRotationRecord, actor string) 
 	if merr != nil {
 		return nil, adminErr(http.StatusInternalServerError, "internal", "sign bridge manifest: "+merr.Error())
 	}
-	if serr := saveRotatedKeyFile(b.bc.KeyFile, newKP); serr != nil {
+	rb, rerr := b.prepareKeyRotationRollbackLocked()
+	if rerr != nil {
+		return nil, adminErr(http.StatusInternalServerError, "internal", "snapshot bridge key state: "+rerr.Error())
+	}
+	if serr := saveRotatedKeyFile(rb.path, newKP); serr != nil {
 		return nil, adminErr(http.StatusInternalServerError, "internal", "persist bridge key: "+serr.Error())
 	}
-	oldFingerprint := KeyFingerprint(b.PublicKey())
+	rb.pointers = b.snapshotLocalCardPointersLocked()
+	oldFingerprint := KeyFingerprint(rb.oldKP.Public)
 	b.setKeyPair(newKP)
 	b.mu.Lock()
 	b.manifest = newManifest
 	b.mu.Unlock()
-	if rerr := b.gw.RotateBuiltinKey(b.bc.TouchpointID, newKP.Public, newManifest); rerr != nil {
-		return nil, adminErr(http.StatusInternalServerError, "internal", "sync bridge builtin key: "+rerr.Error())
+	if syncErr := b.gw.RotateBuiltinKey(b.bc.TouchpointID, newKP.Public, newManifest); syncErr != nil {
+		return b.failKeyRotationLocked(rb, "sync bridge builtin key: "+syncErr.Error())
 	}
+	rb.gwRotated = true
 	b.invalidateLocalCardPointersLocked()
 	rec.NewFingerprint = KeyFingerprint(newKP.Public)
 	rec.Status = KeyRotationStatusCompleted
 	rec.CompletedAtMs = b.nowMs()
-	if perr := b.kvPutJSON(keyRotationKey(rec.RotationID), rec); perr != nil {
-		return nil, adminErr(http.StatusInternalServerError, "internal", "persist key rotation completion: "+perr.Error())
+	if perr := b.persistKeyRotationCompletionLocked(rec, actor, oldFingerprint); perr != nil {
+		return b.failKeyRotationLocked(rb, "persist key rotation completion: "+perr.Error())
 	}
-	b.auditAdmin(actor, "bridge_identity_key_rotation_approved", map[string]string{
-		"rotation_id": rec.RotationID, "requested_by": rec.RequestedBy, "approved_by": actor,
-		"old_fingerprint": oldFingerprint, "new_fingerprint": rec.NewFingerprint, "status": rec.Status,
-	})
-	b.auditAdmin(actor, "bridge_identity_key_rotated", map[string]string{
-		"rotation_id": rec.RotationID, "old_fingerprint": oldFingerprint, "new_fingerprint": rec.NewFingerprint,
-		"reason": truncate(rec.Reason, 160),
-	})
 	return b.keyRotationView(rec), nil
 }
 

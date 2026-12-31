@@ -10,7 +10,7 @@ import { renderGrantModal } from "./GrantModals.js";
 export function renderBridgeModal() {
   const m = state.modal || {};
   if (String(m.type || "").startsWith("bridge-grant")) return renderGrantModal(m);
-  if (String(m.type || "").startsWith("bridge-manifest") || m.type === "bridge-card-renew") return renderGrantModal(m);
+  if (String(m.type || "").startsWith("bridge-manifest") || m.type === "bridge-card-renew" || m.type === "bridge-card-refresh") return renderGrantModal(m);
   const closeBtn = actionButton("×", "close-modal", null, { cls: "modal-close plain", title: "关闭" });
   if (m.type === "bridge-key-rotate-request" || m.type === "bridge-key-rotate-decision") {
     const u = state.bridgeUi;

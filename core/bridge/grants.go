@@ -938,30 +938,42 @@ func normalizeGrantDecision(decision, comment string) (string, string, error) {
 	return decision, comment, nil
 }
 
-func (b *Bridge) applyGrantDecisionLocked(actor string, g hub.CapabilityGrant, decision, comment string, now int64) (hub.CapabilityGrant, error) {
+func buildGrantDecision(g hub.CapabilityGrant, actor, decision, comment string, now int64) hub.CapabilityGrant {
 	entry := hub.CapabilityGrantApproval{Subject: actor, Decision: decision, DecidedAtMs: now, ApprovalRef: newApprovalRef(), Revision: g.Revision, Comment: comment}
 	g.Approvals = append(append([]hub.CapabilityGrantApproval(nil), g.Approvals...), entry)
 	g.UpdatedAtMs = now
-	action := "bridge_capability_grant_approved"
 	if decision == "approved" {
 		g.State = GrantStateActive
 		g.EffectiveAtMs = now
 	} else {
 		g.State = GrantStateRejected
+	}
+	return g
+}
+
+func grantDecisionAudit(actor string, g hub.CapabilityGrant, decision, comment string) (string, map[string]string) {
+	action := "bridge_capability_grant_approved"
+	if decision != "approved" {
 		action = "bridge_capability_grant_rejected"
 	}
-	if perr := b.persistGrantLocked(g); perr != nil {
-		return hub.CapabilityGrant{}, adminErr(http.StatusInternalServerError, "internal", "persist capability grant: "+perr.Error())
-	}
-	b.grants[g.GrantID] = g
 	extra := map[string]string{"approver": actor}
 	if decision == "rejected" {
 		extra["reason"] = comment
 	} else if comment != "" {
 		extra["comment"] = comment
 	}
-	b.auditGrant(action, actor, g, extra)
-	return g, nil
+	return action, extra
+}
+
+func (b *Bridge) applyGrantDecisionLocked(actor string, g hub.CapabilityGrant, decision, comment string, now int64) (hub.CapabilityGrant, error) {
+	next := buildGrantDecision(g, actor, decision, comment, now)
+	if perr := b.persistGrantLocked(next); perr != nil {
+		return hub.CapabilityGrant{}, adminErr(http.StatusInternalServerError, "internal", "persist capability grant: "+perr.Error())
+	}
+	b.grants[next.GrantID] = next
+	action, extra := grantDecisionAudit(actor, next, decision, comment)
+	b.auditGrant(action, actor, next, extra)
+	return next, nil
 }
 
 func (b *Bridge) checkGrantDecisionLocked(actor, peerID, grantID, decision, comment string, now int64) (hub.CapabilityGrant, string, string, error) {
@@ -1045,11 +1057,15 @@ func (b *Bridge) BatchDecideCapabilityGrants(actor, decision, comment string, it
 	}
 	out := make([]hub.CapabilityGrant, 0, len(checked))
 	for _, cg := range checked {
-		g, err := b.applyGrantDecisionLocked(actor, cg.g, cg.decision, cg.comment, now)
-		if err != nil {
-			return out, err
-		}
-		out = append(out, g)
+		out = append(out, buildGrantDecision(cg.g, actor, cg.decision, cg.comment, now))
+	}
+	if perr := b.persistGrantsLocked(out...); perr != nil {
+		return nil, adminErr(http.StatusInternalServerError, "internal", "persist capability grants: "+perr.Error())
+	}
+	for i, g := range out {
+		b.grants[g.GrantID] = g
+		action, extra := grantDecisionAudit(actor, g, checked[i].decision, checked[i].comment)
+		b.auditGrant(action, actor, g, extra)
 	}
 	return out, nil
 }

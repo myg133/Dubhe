@@ -408,7 +408,17 @@ func (s *Server) handleBridgeCapabilityCardRefresh(w http.ResponseWriter, r *htt
 	if !ok {
 		return
 	}
-	view, err := adm.RefreshPeerCapabilityCard(strings.TrimSpace(r.PathValue("id")))
+	var req struct {
+		Confirm bool `json:"confirm"`
+	}
+	if err := decodeBody(r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
+	if !requireConfirmFlag(w, req.Confirm) {
+		return
+	}
+	view, err := adm.RefreshPeerCapabilityCard(p.Subject, strings.TrimSpace(r.PathValue("id")))
 	if err != nil {
 		writeBridgeAdminError(w, err)
 		return
@@ -417,6 +427,9 @@ func (s *Server) handleBridgeCapabilityCardRefresh(w http.ResponseWriter, r *htt
 }
 
 func (s *Server) handleBridgeKeyRotationGet(w http.ResponseWriter, r *http.Request) {
+	if !s.requireRoles(w, r, s.rolePolicy().Ops) {
+		return
+	}
 	adm, ok := s.bridgeAdmin(w)
 	if !ok {
 		return

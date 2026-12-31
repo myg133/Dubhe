@@ -307,6 +307,22 @@ function renderCardRenew(u, f) {
   return modalShell("续签星核级能力卡", "续签能力卡 · " + (f.peerId || ""), "版本链延续 · 写审计", body, foot);
 }
 
+function renderCardRefresh(u, f) {
+  const body = [
+    e("div", { class: "tiny muted" }, "立即向对端拉取并验签最新星核级能力卡，更新本端缓存的版本与差异视图。刷新会写入本端状态并记录结构化审计（含对端、结果、版本与错误原因，不记录密钥或令牌）。"),
+    e("label", { class: "ack-line" },
+      e("input", { id: "bridge-card-refresh-confirm", type: "checkbox", checked: f.confirm, onChange: (ev) => { f.confirm = ev.target.checked; } }),
+      e("span", null, "强确认：刷新对端 " + (f.peerId || "") + " 的能力卡（写审计）")
+    )
+  ];
+  if (u.grantError) body.push(e("div", { class: "alert error" }, u.grantError));
+  const foot = [
+    actionButton("取消", "close-modal", null, { sm: true }),
+    actionButton("刷新能力卡", "bridge-card-refresh-submit", null, { id: "bridge-card-refresh-submit-btn", cls: "primary", sm: true, disabled: Boolean(u.grantBusy) }),
+  ];
+  return modalShell("刷新对端能力卡", "刷新能力卡 · " + (f.peerId || ""), "强确认 · 写审计", body, foot);
+}
+
 export function renderGrantModal(m) {
   const u = state.bridgeUi;
   if (m.type === "bridge-grant-create") return renderGrantCreate(u, u.create);
@@ -317,5 +333,6 @@ export function renderGrantModal(m) {
   if (m.type === "bridge-grant-batch-decision") return renderGrantBatchDecision(u, u.batchDecision);
   if (m.type === "bridge-manifest-pull") return renderManifestPull(u, u.manifestPull);
   if (m.type === "bridge-card-renew") return renderCardRenew(u, u.cardRenew);
+  if (m.type === "bridge-card-refresh") return renderCardRefresh(u, u.cardRefresh);
   return null;
 }

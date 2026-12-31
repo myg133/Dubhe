@@ -304,7 +304,7 @@ func TestNebulaConsoleUIInteractionsEndToEnd(t *testing.T) {
 		"01-manifest-summary.png", "02-batch-apply-modal.png", "03-batch-pending-aggregate.png",
 		"04-batch-approve-modal.png", "05-batch-active-aggregate.png", "06-grant-single-revoked.png",
 		"07-card-diff-removed.png", "08-card-diff-added.png", "09-card-renewal-warning.png",
-		"10-card-renew-modal.png", "11-card-renewed.png", "12-audit-correlation-chain.png",
+		"10-card-renew-modal.png", "11-card-renewed.png", "11b-card-refresh-modal.png", "12-audit-correlation-chain.png",
 		"13-correlation-jump-from-timeline.png", "14-key-rotate-request-modal.png",
 		"15-key-rotate-pending-ops.png", "16-key-rotate-pending-approver.png",
 		"17-key-rotate-approve-modal.png", "18-key-rotate-completed.png",
@@ -410,6 +410,7 @@ func TestNebulaConsoleUIInteractionsEndToEnd(t *testing.T) {
 		"bridge_capability_manifest_pulled",
 		"bridge_capability_grant_requested", "bridge_capability_grant_approved",
 		"bridge_capability_grant_revoked", "bridge_capability_card_renewed",
+		"bridge_capability_card_refreshed",
 		"bridge_identity_key_rotation_requested", "bridge_identity_key_rotation_approved",
 		"bridge_identity_key_rotated",
 	} {
@@ -419,6 +420,9 @@ func TestNebulaConsoleUIInteractionsEndToEnd(t *testing.T) {
 	}
 	if detail := r20AuditDetail(env.b, "bridge_capability_manifest_pulled", "skill_id=alert-triage"); detail == "" {
 		t.Fatalf("manifest pull audit detail missing")
+	}
+	if detail := r20AuditDetail(env.b, "bridge_capability_card_refreshed", "peer_id=hub-a"); !strings.Contains(detail, "result=") || strings.Contains(detail, "private") || strings.Contains(detail, "token") {
+		t.Fatalf("card refresh audit detail missing result or leaked secret: %q", detail)
 	}
 	code, ov := r20Control(t, http.MethodGet, env.b.ControlAddr(), "/api/admin/bridge/peers", opsToken, nil)
 	if code != http.StatusOK {

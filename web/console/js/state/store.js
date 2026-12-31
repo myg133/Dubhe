@@ -94,6 +94,7 @@ const rawState = {
     batchDecision: { action: "approve", items: [], comment: "", confirm: false },
     manifestPull: { peerId: "", skill: "", version: "", summary: null, error: "", busy: false },
     cardRenew: { peerId: "", confirm: false },
+    cardRefresh: { peerId: "", confirm: false },
     keyRotate: { reason: "", confirm: false },
     keyRotateDecide: { rotationId: "", action: "approve", comment: "", confirm: false },
   },
@@ -264,6 +265,7 @@ export function resetDataState() {
     batchDecision: { action: "approve", items: [], comment: "", confirm: false },
     manifestPull: { peerId: "", skill: "", version: "", summary: null, error: "", busy: false },
     cardRenew: { peerId: "", confirm: false },
+    cardRefresh: { peerId: "", confirm: false },
     keyRotate: { reason: "", confirm: false },
     keyRotateDecide: { rotationId: "", action: "approve", comment: "", confirm: false },
   };
