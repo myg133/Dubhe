@@ -73,6 +73,18 @@ func buildTouchpointConfig(p *plan) map[string]any {
 		"credentials": map[string]any{"provider": "env"},
 	}
 	if p.tmpl.ID == "ui" {
+		base := uiInstallRoot(p)
+		cfg["data_dir"] = base
+		cfg["key_file"] = base + `\touchpoint.key`
+		skills["source_dir"] = base + `\skills-src`
+		skills["store_dir"] = base + `\skills`
+		cfg["transport"] = map[string]any{
+			"mode": "mtls", "ca_file": base + `\certs\ca.crt`,
+			"cert_file":    base + `\certs\` + p.opts.ID + `.crt`,
+			"key_file":     base + `\certs\` + p.opts.ID + `.key`,
+			"server_name":  "localhost",
+			"trust_domain": "agentos.local",
+		}
 		cfg["desktop"] = buildUIDesktopConfig(p)
 	}
 	return cfg
@@ -114,14 +126,7 @@ func buildServiceFile(p *plan) string {
 	if p.tmpl.ID == "cli" {
 		b.WriteString("Environment=AGENTOS_ANCHOR_CLI_COMMANDS_DIR=/etc/agentos/" + p.opts.ID + "/cli_commands\n")
 	}
-	if p.tmpl.ID == "ui" {
-		b.WriteString(buildUIServiceExtra(p))
-	}
-	uiArgs := ""
-	if p.tmpl.ID == "ui" {
-		uiArgs = buildUIServiceArgs(p)
-	}
-	b.WriteString("ExecStart=/opt/agentos/bin/" + p.opts.ID + "-mcp -addr 127.0.0.1:" + fmt.Sprintf("%d", p.port) + " -policy /etc/agentos/" + p.opts.ID + "/anchor-policy.json" + uiArgs + "\n")
+	b.WriteString("ExecStart=/opt/agentos/bin/" + p.opts.ID + "-mcp -addr 127.0.0.1:" + fmt.Sprintf("%d", p.port) + " -policy /etc/agentos/" + p.opts.ID + "/anchor-policy.json\n")
 	b.WriteString("Restart=always\n")
 	b.WriteString("RestartSec=2\n\n")
 	b.WriteString("[Install]\n")
@@ -160,9 +165,15 @@ func buildReadme(p *plan) string {
 	b.WriteString("# 星锚 " + p.opts.ID + "（" + p.tmpl.ID + " 模板）\n\n")
 	b.WriteString("- 系统前缀：`" + p.system + ".*`\n- 归属部门：`" + p.opts.Dept + "`\n- MCP server：`" + p.opts.ID + "-mcp`，默认监听 `127.0.0.1:" + fmt.Sprintf("%d", p.port) + "`\n- 健康检查端口：`127.0.0.1:" + fmt.Sprintf("%d", p.healthPort) + "`\n\n")
 	b.WriteString("## 安装与运行\n\n")
-	b.WriteString("1. 构建：`go build ./...`\n2. 本地运行：`go run ./cmd/" + p.opts.ID + "-mcp -addr 127.0.0.1:" + fmt.Sprintf("%d", p.port) + " -policy deploy/anchor-policy.json`\n")
-	b.WriteString("3. MCP 端点：`POST /mcp`（`server/discover` 2026-07-28、`tools/list`、`tools/call`），健康端点：`GET /healthz`、`GET /readyz`。\n")
-	b.WriteString("4. 部署：把二进制装到 `/opt/agentos/bin/" + p.opts.ID + "-mcp`，配置装到 `/etc/agentos/" + p.opts.ID + "/`，skill 目录放到 `/opt/agentos/anchors/" + p.opts.ID + "/skills`；用非 root 账号 `agentos-tp` 运行，systemd 单元已带加固项（无 NewPrivileges/ProtectSystem/CapabilityBoundingSet 空）。\n\n")
+	if p.tmpl.ID == "ui" {
+		b.WriteString("1. 构建：`go build ./...`\n2. 本地运行：`go run ./cmd/" + p.opts.ID + "-mcp -addr 127.0.0.1:" + fmt.Sprintf("%d", p.port) + " -policy deploy/anchor-policy.json -config deploy/touchpoint.json`\n")
+		b.WriteString("3. MCP 端点：`POST /mcp`（`server/discover` 2026-07-28、`tools/list`、`tools/call`），健康端点：`GET /healthz`、`GET /readyz`。\n")
+		b.WriteString("4. 部署（Windows 宿主）：以交互式普通用户运行 `powershell -ExecutionPolicy Bypass -File deploy\\install.ps1 -ProjectRoot <工程目录>`，脚本构建 `" + p.opts.ID + "-mcp.exe` 并安装到 `" + uiInstallRoot(p) + "`，复制配置与 skill，并以 `LogonType Interactive`、`RunLevel Limited` 计划任务启动；不使用管理员令牌或 Linux 服务单元。\n\n")
+	} else {
+		b.WriteString("1. 构建：`go build ./...`\n2. 本地运行：`go run ./cmd/" + p.opts.ID + "-mcp -addr 127.0.0.1:" + fmt.Sprintf("%d", p.port) + " -policy deploy/anchor-policy.json`\n")
+		b.WriteString("3. MCP 端点：`POST /mcp`（`server/discover` 2026-07-28、`tools/list`、`tools/call`），健康端点：`GET /healthz`、`GET /readyz`。\n")
+		b.WriteString("4. 部署：把二进制装到 `/opt/agentos/bin/" + p.opts.ID + "-mcp`，配置装到 `/etc/agentos/" + p.opts.ID + "/`，skill 目录放到 `/opt/agentos/anchors/" + p.opts.ID + "/skills`；用非 root 账号 `agentos-tp` 运行，systemd 单元已带加固项（无 NewPrivileges/ProtectSystem/CapabilityBoundingSet 空）。\n\n")
+	}
 	b.WriteString("## 领地与白名单\n\n")
 	b.WriteString("- 编辑 `deploy/anchor-policy.json` 填写允许的服务/路径/目标/SQL 模板/命令白名单与主机白名单；空白名单 fail-closed，领地外一律拒绝。\n")
 	b.WriteString("- 所有工具在锚侧独立校验来源、参数与领地；星核不能远程改写本地策略。\n")
@@ -229,7 +240,11 @@ func addDeployFiles(files map[string][]byte, p *plan) error {
 	}
 	files["deploy/anchor-policy.json"] = polRaw
 	files["testdata/sample_policy.json"] = polRaw
-	files["deploy/"+p.opts.ID+"-mcp.service"] = []byte(buildServiceFile(p))
+	if p.tmpl.ID == "ui" {
+		files["deploy/install.ps1"] = []byte(buildUIInstallScript(p))
+	} else {
+		files["deploy/"+p.opts.ID+"-mcp.service"] = []byte(buildServiceFile(p))
+	}
 	if p.tmpl.DeployVariant == "nonsystemd" {
 		files["deploy/run.sh"] = []byte(buildRunSh(p))
 		files["deploy/"+p.opts.ID+"-supervisor.conf"] = []byte(buildSupervisorConf(p))

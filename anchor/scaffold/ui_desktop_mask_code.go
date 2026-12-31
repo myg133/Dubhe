@@ -200,6 +200,42 @@ func desktopCountMask(allowed []bool) DesktopMaskStats {
 	}
 	return stats
 }
+
+func desktopDisplayMask(width, height int, origin DesktopRect, displays []DesktopRect) []bool {
+	mask := make([]bool, width*height)
+	for _, d := range displays {
+		r := d.Intersect(origin)
+		if r.Empty() {
+			continue
+		}
+		x0 := r.X - origin.X
+		y0 := r.Y - origin.Y
+		for y := 0; y < r.H; y++ {
+			row := (y0 + y) * width
+			for x := 0; x < r.W; x++ {
+				mask[row+x0+x] = true
+			}
+		}
+	}
+	return mask
+}
+
+func desktopAndMask(a, b []bool) []bool {
+	out := make([]bool, len(a))
+	for i := range a {
+		out[i] = a[i] && i < len(b) && b[i]
+	}
+	return out
+}
+
+func desktopRectIntersectsAny(r DesktopRect, list []DesktopRect) bool {
+	for _, item := range list {
+		if !r.Intersect(item).Empty() {
+			return true
+		}
+	}
+	return false
+}
 `
 
 const uiDesktopArgsGo = `package anchor
@@ -221,7 +257,9 @@ type desktopProcessListArgs struct {
 
 type desktopScreenshotArgs struct {
 	WindowID string {{BT}}json:"window_id,omitempty"{{BT}}
+	Display  int    {{BT}}json:"display,omitempty"{{BT}}
 	Format   string {{BT}}json:"format,omitempty"{{BT}}
+	Scale    int    {{BT}}json:"scale,omitempty"{{BT}}
 }
 
 func desktopDecodeStrictArgs(raw map[string]any, out any) error {
@@ -271,6 +309,15 @@ func desktopParseScreenshotArgs(raw map[string]any) (desktopScreenshotArgs, erro
 		if _, err := DesktopParseWindowID(a.WindowID); err != nil {
 			return a, desktopErr(DesktopReasonInvalidParams, err.Error())
 		}
+	}
+	if a.Display < 0 || a.Display > 16 {
+		return a, desktopErr(DesktopReasonInvalidParams, "display must be 1..16")
+	}
+	if a.Scale == 0 {
+		a.Scale = 1
+	}
+	if a.Scale < 1 || a.Scale > 4 {
+		return a, desktopErr(DesktopReasonInvalidParams, "scale must be 1..4")
 	}
 	if a.Format == "" {
 		a.Format = "png"

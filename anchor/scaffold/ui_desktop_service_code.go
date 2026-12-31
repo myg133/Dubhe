@@ -25,29 +25,35 @@ const (
 	DesktopDefaultProcessListLimit = 50
 	DesktopMaxProcessListLimit     = 200
 	DesktopMaxMaskedRegions        = 24
+	desktopScreenshotMaxAttempts   = 2
 )
 
 type DesktopOptions struct {
-	Platform DesktopPlatform
-	HashFile func(string) (string, error)
-	Now      func() time.Time
-	Audit    *DesktopAuditLog
+	Platform        DesktopPlatform
+	HashFile        func(string) (string, error)
+	Now             func() time.Time
+	Audit           *DesktopAuditLog
+	VerifySignature func(path, subject string) error
 }
 
 type DesktopService struct {
-	cfg      DesktopConfig
-	plat     DesktopPlatform
-	hashFile func(string) (string, error)
-	now      func() time.Time
-	verified []DesktopVerifiedProcess
-	audit    *DesktopAuditLog
-	mu       sync.Mutex
+	cfg             DesktopConfig
+	plat            DesktopPlatform
+	hashFile        func(string) (string, error)
+	verifySignature func(path, subject string) error
+	now             func() time.Time
+	verified        []DesktopVerifiedProcess
+	audit           *DesktopAuditLog
+	rateHits        []time.Time
+	rootPinned      map[int]int64
+	mu              sync.Mutex
 }
 
 type desktopProcResolver struct {
-	plat   DesktopPlatform
-	basics map[int]DesktopProcessBasic
-	infos  map[int]DesktopProcessInfo
+	plat          DesktopPlatform
+	basics        map[int]DesktopProcessBasic
+	infos         map[int]DesktopProcessInfo
+	anchorSession int
 }
 
 func NewDesktopService(cfg DesktopConfig, opts DesktopOptions) (*DesktopService, error) {
@@ -66,6 +72,10 @@ func NewDesktopService(cfg DesktopConfig, opts DesktopOptions) (*DesktopService,
 	if hashFile == nil {
 		hashFile = DesktopHashFile
 	}
+	verify := opts.VerifySignature
+	if verify == nil {
+		verify = desktopDefaultSignatureVerifier
+	}
 	nowFn := opts.Now
 	if nowFn == nil {
 		nowFn = time.Now
@@ -74,9 +84,14 @@ func NewDesktopService(cfg DesktopConfig, opts DesktopOptions) (*DesktopService,
 	if err != nil {
 		return nil, err
 	}
-	return &DesktopService{
-		cfg: norm, plat: plat, hashFile: hashFile, now: nowFn, verified: verified, audit: opts.Audit,
-	}, nil
+	svc := &DesktopService{
+		cfg: norm, plat: plat, hashFile: hashFile, verifySignature: verify,
+		now: nowFn, verified: verified, audit: opts.Audit, rootPinned: map[int]int64{},
+	}
+	if _, err := svc.currentHashes(); err != nil {
+		return nil, err
+	}
+	return svc, nil
 }
 
 func (s *DesktopService) Config() DesktopConfig {
@@ -90,18 +105,60 @@ func (s *DesktopService) CheckEstop() error {
 	return nil
 }
 
-func (s *DesktopService) auditRec(tool, decision, outcome, reason string, extra map[string]any) {
-	if s.audit == nil {
-		return
+func (s *DesktopService) rateAllow(now time.Time) bool {
+	limit := s.cfg.LocalRateLimit.PerMinute
+	if limit <= 0 {
+		limit = DesktopDefaultRatePerMinute
 	}
+	cutoff := now.Add(-time.Minute)
+	kept := s.rateHits[:0]
+	for _, t := range s.rateHits {
+		if t.After(cutoff) {
+			kept = append(kept, t)
+		}
+	}
+	s.rateHits = kept
+	if len(s.rateHits) >= limit {
+		return false
+	}
+	s.rateHits = append(s.rateHits, now)
+	return true
+}
+
+func (s *DesktopService) appendAudit(rec map[string]any) error {
+	if s.audit == nil {
+		return nil
+	}
+	if err := s.audit.Append(rec); err != nil {
+		return desktopErr(DesktopReasonLocalAuditFailed, "")
+	}
+	return nil
+}
+
+func (s *DesktopService) auditResult(tool string, err error, extra map[string]any) error {
 	rec := map[string]any{
-		"component": "anchor-mcp", "tool": tool, "decision": decision,
-		"outcome": outcome, "reason": reason, "ts_ms": s.now().UnixMilli(),
+		"component": "anchor-mcp", "tool": tool, "ts_ms": s.now().UnixMilli(),
 	}
 	for k, v := range extra {
 		rec[k] = v
 	}
-	_ = s.audit.Append(rec)
+	if err != nil {
+		reason := desktopReasonCode(err)
+		if reason == "" {
+			reason = "error"
+		}
+		rec["decision"] = "denied"
+		rec["outcome"] = "denied"
+		rec["reason"] = reason
+		if aerr := s.appendAudit(rec); aerr != nil {
+			return aerr
+		}
+		return err
+	}
+	rec["decision"] = "allowed"
+	rec["outcome"] = "succeeded"
+	rec["reason"] = ""
+	return s.appendAudit(rec)
 }
 
 func (s *DesktopService) currentHashes() (map[string]string, error) {
@@ -114,15 +171,19 @@ func (s *DesktopService) currentHashes() (map[string]string, error) {
 		if !strings.EqualFold(h, v.Allowed.SHA256) {
 			return nil, desktopErr(DesktopReasonProcessNotAllowed, "whitelist exe hash mismatch")
 		}
+		if err := desktopVerifyOneSignature(v.Allowed.ExePath, v.Allowed.Signature, s.verifySignature); err != nil {
+			return nil, desktopErr(DesktopReasonProcessNotAllowed, "")
+		}
 		hashes[v.CanonicalPath] = strings.ToLower(h)
 		for _, ch := range v.CanonicalChildren {
-			if _, ok := hashes[ch.CanonicalPath]; ok {
-				continue
-			}
 			hc, cerr := s.hashFile(ch.Child.ExePath)
-			if cerr == nil && strings.EqualFold(hc, ch.Child.SHA256) {
-				hashes[ch.CanonicalPath] = strings.ToLower(hc)
+			if cerr != nil || !strings.EqualFold(hc, ch.Child.SHA256) {
+				return nil, desktopErr(DesktopReasonProcessNotAllowed, "")
 			}
+			if err := desktopVerifyOneSignature(ch.Child.ExePath, ch.Child.Signature, s.verifySignature); err != nil {
+				return nil, desktopErr(DesktopReasonProcessNotAllowed, "")
+			}
+			hashes[ch.CanonicalPath] = strings.ToLower(hc)
 		}
 	}
 	return hashes, nil
@@ -133,11 +194,15 @@ func (s *DesktopService) newResolver() (*desktopProcResolver, error) {
 	if err != nil {
 		return nil, desktopErr(DesktopReasonDesktopUnavailable, "process snapshot failed")
 	}
+	session, err := s.plat.CurrentSessionID()
+	if err != nil || session <= 0 {
+		return nil, desktopErr(DesktopReasonDesktopUnavailable, "session query failed")
+	}
 	basics := make(map[int]DesktopProcessBasic, len(procs))
 	for _, p := range procs {
 		basics[p.PID] = p
 	}
-	return &desktopProcResolver{plat: s.plat, basics: basics, infos: map[int]DesktopProcessInfo{}}, nil
+	return &desktopProcResolver{plat: s.plat, basics: basics, infos: map[int]DesktopProcessInfo{}, anchorSession: session}, nil
 }
 
 func (r *desktopProcResolver) info(pid int) (DesktopProcessInfo, bool) {
@@ -182,8 +247,36 @@ func (s *DesktopService) ownerOf(pid int, res *desktopProcResolver, hashes map[s
 	if len(chain) == 0 {
 		return "", nil, false
 	}
-	owner, ok := desktopResolveOwnerChain(s.verified, chain, hashes)
-	return owner, chain, ok
+	owner, ok := desktopResolveOwnerChain(s.verified, chain, hashes, res.anchorSession)
+	if !ok {
+		return "", chain, false
+	}
+	if !s.pinRootInstances(chain) {
+		return "", chain, false
+	}
+	return owner, chain, true
+}
+
+func (s *DesktopService) pinRootInstances(chain []DesktopProcessInfo) bool {
+	for _, node := range chain {
+		if desktopMatchRoot(s.verified, node.ExePath) == nil {
+			continue
+		}
+		if node.StartTimeMs <= 0 {
+			return false
+		}
+		if pinned, ok := s.rootPinned[node.PID]; ok {
+			if pinned != node.StartTimeMs {
+				return false
+			}
+			continue
+		}
+		if len(s.rootPinned) >= 256 {
+			return false
+		}
+		s.rootPinned[node.PID] = node.StartTimeMs
+	}
+	return true
 }
 
 func (s *DesktopService) rawWindows() ([]DesktopRawWindow, error) {
@@ -194,17 +287,46 @@ func (s *DesktopService) rawWindows() ([]DesktopRawWindow, error) {
 	return raws, nil
 }
 
-func (s *DesktopService) displayAllowed(rect DesktopRect) bool {
+func (s *DesktopService) effectiveAllowedDisplays() []int {
 	if len(s.cfg.RegionLock.AllowDisplays) == 0 {
-		return true
+		return []int{1}
 	}
-	idx := s.plat.DisplayIndex(rect)
-	for _, d := range s.cfg.RegionLock.AllowDisplays {
-		if d == idx {
-			return true
+	return append([]int(nil), s.cfg.RegionLock.AllowDisplays...)
+}
+
+func (s *DesktopService) allowedDisplayRects() []DesktopRect {
+	all := s.plat.Displays()
+	allowed := s.effectiveAllowedDisplays()
+	out := make([]DesktopRect, 0, len(allowed))
+	for _, id := range allowed {
+		if id >= 1 && id <= len(all) && !all[id-1].Empty() {
+			out = append(out, all[id-1])
 		}
 	}
-	return false
+	return out
+}
+
+func (s *DesktopService) displayAllowed(rect DesktopRect) bool {
+	if rect.Empty() {
+		return false
+	}
+	return desktopRectIntersectsAny(rect, s.allowedDisplayRects())
+}
+
+func desktopDisplayIndex(displays []DesktopRect, r DesktopRect) int {
+	if r.Empty() {
+		return 0
+	}
+	cx, cy := r.Center()
+	for i, d := range displays {
+		if d.Contains(cx, cy) {
+			return i + 1
+		}
+	}
+	if len(displays) > 0 {
+		return 1
+	}
+	return 0
 }
 
 func (s *DesktopService) resolveWindow(windowID string, raw []DesktopRawWindow, res *desktopProcResolver, hashes map[string]string) (DesktopRawWindow, string, string, int64, string, error) {
@@ -229,6 +351,9 @@ func (s *DesktopService) resolveWindow(windowID string, raw []DesktopRawWindow, 
 	if found.Minimized || !found.Visible || found.Cloaked {
 		return DesktopRawWindow{}, "", "", 0, "", desktopErr(DesktopReasonWindowNotVisible, "")
 	}
+	if !s.displayAllowed(found.Rect) {
+		return DesktopRawWindow{}, "", "", 0, "", desktopErr(DesktopReasonRegionViolation, "window outside allowed displays")
+	}
 	top := chain[0]
 	return *found, owner, hashes[top.ExePath], top.StartTimeMs, top.Name, nil
 }
@@ -237,19 +362,37 @@ func (s *DesktopService) snapshotOf(handle uint64, pid int, startMs int64, exeHa
 	return DesktopWindowSnapshotDigest(DesktopFormatWindowID(handle), pid, startMs, exeHash, w.Title, w.Rect, w.ClientRect)
 }
 
-func (s *DesktopService) WindowList(rawArgs map[string]any) (DesktopWindowListResult, error) {
+func (s *DesktopService) WindowList(rawArgs map[string]any) (out DesktopWindowListResult, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.CheckEstop(); err != nil {
-		return DesktopWindowListResult{}, err
+	extra := map[string]any{}
+	if rawArgs != nil {
+		if id, ok := rawArgs["window_id"].(string); ok && id != "" {
+			extra["window_id"] = id
+		}
+	}
+	defer func() {
+		if aerr := s.auditResult("desktop.window_list", err, extra); aerr != nil {
+			out = DesktopWindowListResult{}
+			err = aerr
+		}
+	}()
+	if err = s.CheckEstop(); err != nil {
+		return out, err
+	}
+	if !s.rateAllow(s.now()) {
+		return out, desktopErr(DesktopReasonLocalRateLimited, "")
+	}
+	if s.plat.SecureDesktop() {
+		return out, desktopErr(DesktopReasonSecureDesktopActive, "")
 	}
 	args, err := desktopParseWindowListArgs(rawArgs)
 	if err != nil {
-		return DesktopWindowListResult{}, err
+		return out, err
 	}
 	hashes, err := s.currentHashes()
 	if err != nil {
-		return DesktopWindowListResult{}, err
+		return out, err
 	}
 	limit := args.Limit
 	if limit == 0 {
@@ -260,20 +403,24 @@ func (s *DesktopService) WindowList(rawArgs map[string]any) (DesktopWindowListRe
 	}
 	res, err := s.newResolver()
 	if err != nil {
-		return DesktopWindowListResult{}, err
+		return out, err
 	}
 	raws, err := s.rawWindows()
 	if err != nil {
-		return DesktopWindowListResult{}, err
+		return out, err
 	}
+	displays := s.plat.Displays()
 	fg, _ := s.plat.ForegroundWindow()
-	out := DesktopWindowListResult{Windows: []DesktopWindowInfo{}}
+	out = DesktopWindowListResult{Windows: []DesktopWindowInfo{}}
 	for _, w := range raws {
 		if !w.Visible && !w.Minimized {
 			continue
 		}
 		owner, chain, ok := s.ownerOf(w.PID, res, hashes)
 		if !ok {
+			continue
+		}
+		if !s.displayAllowed(w.Rect) {
 			continue
 		}
 		out.Count++
@@ -283,32 +430,46 @@ func (s *DesktopService) WindowList(rawArgs map[string]any) (DesktopWindowListRe
 		}
 		top := chain[0]
 		exeHash := hashes[top.ExePath]
-		title := DesktopTruncateTitle(w.Title, 120)
 		out.Windows = append(out.Windows, DesktopWindowInfo{
-			WindowID: DesktopFormatWindowID(w.Handle), PID: w.PID, ProcessName: top.Name, ExePath: top.ExePath,
+			WindowID: DesktopFormatWindowID(w.Handle), PID: w.PID, ProcessName: top.Name,
+			ExeName: DesktopBaseName(top.ExePath), ExePathDigest: DesktopPathDigest(top.ExePath),
 			ExeSHA256: exeHash, ProcessStartTimeMs: top.StartTimeMs, OwnerID: owner,
-			Title: title, TitleDigest: DesktopTitleDigest(w.Title), Rect: w.Rect.Array(), ClientRect: w.ClientRect.Array(),
-			Display: s.plat.DisplayIndex(w.Rect), Foreground: w.Handle == fg, Minimized: w.Minimized,
+			TitleSummary: DesktopTruncateTitle(w.Title, 48), TitleDigest: DesktopTitleDigest(w.Title),
+			Rect: w.Rect.Array(), ClientRect: w.ClientRect.Array(),
+			Display: desktopDisplayIndex(displays, w.Rect), Foreground: w.Handle == fg, Minimized: w.Minimized,
 			SnapshotDigest: s.snapshotOf(w.Handle, w.PID, top.StartTimeMs, exeHash, w),
 		})
 	}
-	s.auditRec("desktop.window_list", "allowed", "succeeded", "", map[string]any{"count": out.Count})
+	extra["count"] = out.Count
 	return out, nil
 }
 
-func (s *DesktopService) ProcessList(rawArgs map[string]any) (DesktopProcessListResult, error) {
+func (s *DesktopService) ProcessList(rawArgs map[string]any) (out DesktopProcessListResult, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.CheckEstop(); err != nil {
-		return DesktopProcessListResult{}, err
+	extra := map[string]any{}
+	defer func() {
+		if aerr := s.auditResult("desktop.process_list", err, extra); aerr != nil {
+			out = DesktopProcessListResult{}
+			err = aerr
+		}
+	}()
+	if err = s.CheckEstop(); err != nil {
+		return out, err
+	}
+	if !s.rateAllow(s.now()) {
+		return out, desktopErr(DesktopReasonLocalRateLimited, "")
+	}
+	if s.plat.SecureDesktop() {
+		return out, desktopErr(DesktopReasonSecureDesktopActive, "")
 	}
 	args, err := desktopParseProcessListArgs(rawArgs)
 	if err != nil {
-		return DesktopProcessListResult{}, err
+		return out, err
 	}
 	hashes, err := s.currentHashes()
 	if err != nil {
-		return DesktopProcessListResult{}, err
+		return out, err
 	}
 	limit := args.Limit
 	if limit == 0 {
@@ -319,9 +480,9 @@ func (s *DesktopService) ProcessList(rawArgs map[string]any) (DesktopProcessList
 	}
 	res, err := s.newResolver()
 	if err != nil {
-		return DesktopProcessListResult{}, err
+		return out, err
 	}
-	out := DesktopProcessListResult{Processes: []DesktopProcessEntry{}}
+	out = DesktopProcessListResult{Processes: []DesktopProcessEntry{}}
 	basics := make([]DesktopProcessBasic, 0, len(res.basics))
 	for _, b := range res.basics {
 		basics = append(basics, b)
@@ -346,92 +507,199 @@ func (s *DesktopService) ProcessList(rawArgs map[string]any) (DesktopProcessList
 			}
 		}
 		out.Processes = append(out.Processes, DesktopProcessEntry{
-			PID: b.PID, ParentPID: b.ParentPID, ProcessName: top.Name, ExePath: top.ExePath,
+			PID: b.PID, ParentPID: b.ParentPID, ProcessName: top.Name,
+			ExeName: DesktopBaseName(top.ExePath), ExePathDigest: DesktopPathDigest(top.ExePath),
 			ExeSHA256: hashes[top.ExePath], ProcessStartTimeMs: top.StartTimeMs, SessionID: top.SessionID,
 			OwnerID: owner, Role: role,
 		})
 	}
-	s.auditRec("desktop.process_list", "allowed", "succeeded", "", map[string]any{"count": out.Count})
+	extra["count"] = out.Count
 	return out, nil
 }
 
-func (s *DesktopService) Screenshot(rawArgs map[string]any) (DesktopScreenshotResult, error) {
+func desktopWindowLayoutSignature(raws []DesktopRawWindow) string {
+	var b strings.Builder
+	for _, w := range raws {
+		fmt.Fprintf(&b, "%d|%d|%d,%d,%d,%d|%d,%d,%d,%d|%t|%t|%t\n",
+			w.Handle, w.PID, w.Rect.X, w.Rect.Y, w.Rect.W, w.Rect.H,
+			w.ClientRect.X, w.ClientRect.Y, w.ClientRect.W, w.ClientRect.H,
+			w.Visible, w.Minimized, w.Cloaked)
+	}
+	sum := sha256.Sum256([]byte(b.String()))
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+func (s *DesktopService) Screenshot(rawArgs map[string]any) (out DesktopScreenshotResult, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.validateScreenshotRequest(rawArgs); err != nil {
-		return DesktopScreenshotResult{}, err
+	extra := map[string]any{}
+	savedPath := ""
+	if rawArgs != nil {
+		if id, ok := rawArgs["window_id"].(string); ok && id != "" {
+			extra["window_id"] = id
+		}
+	}
+	defer func() {
+		aerr := s.auditResult("desktop.screenshot", err, extra)
+		if aerr != nil {
+			if savedPath != "" {
+				_ = os.Remove(savedPath)
+			}
+			out = DesktopScreenshotResult{}
+			err = aerr
+		} else {
+			err = nil
+		}
+	}()
+	if err = s.CheckEstop(); err != nil {
+		return out, err
+	}
+	if !s.rateAllow(s.now()) {
+		return out, desktopErr(DesktopReasonLocalRateLimited, "")
+	}
+	if s.plat.SecureDesktop() {
+		return out, desktopErr(DesktopReasonSecureDesktopActive, "")
 	}
 	args, err := desktopParseScreenshotArgs(rawArgs)
 	if err != nil {
-		return DesktopScreenshotResult{}, err
+		return out, err
 	}
 	hashes, err := s.currentHashes()
 	if err != nil {
-		return DesktopScreenshotResult{}, err
+		return out, err
 	}
 	res, err := s.newResolver()
 	if err != nil {
-		return DesktopScreenshotResult{}, err
+		return out, err
 	}
-	raws, err := s.rawWindows()
-	if err != nil {
-		return DesktopScreenshotResult{}, err
-	}
-	var targetHandle uint64
-	targetSet := false
-	if args.WindowID != "" {
-		if _, _, _, _, _, err := s.resolveWindow(args.WindowID, raws, res, hashes); err != nil {
-			s.auditRec("desktop.screenshot", "denied", "denied", desktopReasonCode(err), map[string]any{"window_id": args.WindowID})
-			return DesktopScreenshotResult{}, err
+	displays := s.plat.Displays()
+	allowedDisplays := s.allowedDisplayRects()
+	if args.Display != 0 {
+		allowedSet := false
+		for _, id := range s.effectiveAllowedDisplays() {
+			if id == args.Display {
+				allowedSet = true
+				break
+			}
 		}
-		targetHandle, _ = DesktopParseWindowID(args.WindowID)
-		targetSet = true
+		if !allowedSet || args.Display > len(displays) {
+			return out, desktopErr(DesktopReasonRegionViolation, "display not allowed")
+		}
+		allowedDisplays = []DesktopRect{displays[args.Display-1]}
 	}
-	zw, visibleIDs, maskedRegions := s.classifyWindows(raws, res, hashes, targetHandle, targetSet)
-	img, origin, err := s.plat.CaptureScreen()
-	if err != nil || img == nil {
-		return DesktopScreenshotResult{}, desktopErr(DesktopReasonDesktopUnavailable, "screen capture failed")
+	var (
+		img           *image.RGBA
+		origin        DesktopRect
+		zw            []DesktopZWindow
+		visibleIDs    []string
+		maskedRegions []DesktopMaskedRegion
+		allowedPixels []bool
+		stable        bool
+		targetHandle  uint64
+		targetSet     bool
+	)
+	for attempt := 0; attempt < desktopScreenshotMaxAttempts; attempt++ {
+		raws, rerr := s.rawWindows()
+		if rerr != nil {
+			return out, rerr
+		}
+		if args.WindowID != "" {
+			target, _, _, _, _, werr := s.resolveWindow(args.WindowID, raws, res, hashes)
+			if werr != nil {
+				return out, werr
+			}
+			if !desktopRectIntersectsAny(target.Rect, allowedDisplays) {
+				return out, desktopErr(DesktopReasonRegionViolation, "window outside allowed displays")
+			}
+			targetHandle, _ = DesktopParseWindowID(args.WindowID)
+			targetSet = true
+		}
+		zw, visibleIDs, maskedRegions = s.classifyWindows(raws, res, hashes, allowedDisplays, targetHandle, targetSet)
+		maskedRegions = s.appendDisplayMaskedRegions(maskedRegions, displays, allowedDisplays)
+		img, origin, err = s.plat.CaptureScreen()
+		if err != nil || img == nil {
+			return out, desktopErr(DesktopReasonDesktopUnavailable, "screen capture failed")
+		}
+		rawsAfter, aerr := s.rawWindows()
+		if aerr != nil {
+			return out, aerr
+		}
+		if desktopWindowLayoutSignature(raws) != desktopWindowLayoutSignature(rawsAfter) {
+			continue
+		}
+		if _, herr := s.currentHashes(); herr != nil {
+			return out, herr
+		}
+		if s.plat.SecureDesktop() {
+			return out, desktopErr(DesktopReasonSecureDesktopActive, "")
+		}
+		width, height := img.Bounds().Dx(), img.Bounds().Dy()
+		allowedPixels = desktopAndMask(desktopAllowedMask(width, height, origin, zw), desktopDisplayMask(width, height, origin, allowedDisplays))
+		if desktopCountMask(allowedPixels).AllowedPixels == 0 {
+			return out, desktopErr(DesktopReasonWindowNotVisible, "no allowed window visible")
+		}
+		stable = true
+		break
 	}
-	width, height := img.Bounds().Dx(), img.Bounds().Dy()
-	allowed := desktopAllowedMask(width, height, origin, zw)
-	if desktopCountMask(allowed).AllowedPixels == 0 {
-		return DesktopScreenshotResult{}, desktopErr(DesktopReasonWindowNotVisible, "no allowed window visible")
+	if !stable {
+		return out, desktopErr(DesktopReasonWindowChanged, "")
 	}
 	policy := s.cfg.Screenshot.OutsidePolicy
-	img, stats, err := s.applyScreenshotPolicy(img, allowed, width, height, policy)
-	if err != nil {
-		return DesktopScreenshotResult{}, err
+	width, height := img.Bounds().Dx(), img.Bounds().Dy()
+	img, stats, perr := s.applyScreenshotPolicy(img, allowedPixels, width, height, policy)
+	if perr != nil {
+		return out, perr
 	}
-	img = desktopDownscale(img, s.cfg.Screenshot.MaxPixels)
-	path, digest, size, err := s.encodeAndStorePNG(img)
-	if err != nil {
-		return DesktopScreenshotResult{}, err
+	maxDim := s.cfg.Screenshot.MaxPixels / args.Scale
+	if maxDim < 64 {
+		maxDim = 64
 	}
-	out := DesktopScreenshotResult{
+	img = desktopDownscale(img, maxDim)
+	path, digest, size, serr := s.encodeAndStorePNG(img)
+	if serr != nil {
+		return out, serr
+	}
+	savedPath = path
+	out = DesktopScreenshotResult{
 		ImageRef: path, SHA256: digest,
 		Width: img.Bounds().Dx(), Height: img.Bounds().Dy(), Bytes: size, Format: "png",
 		Policy: policy, MaskStrength: s.cfg.Screenshot.MaskStrength,
 		VisibleWindowIDs: visibleIDs, MaskedRegions: maskedRegions,
 		MaskedRatio: desktopRound4(stats.MaskedRatio()), CapturedAtMs: s.now().UnixMilli(),
 	}
-	s.auditRec("desktop.screenshot", "allowed", "succeeded", "", map[string]any{
-		"sha256": out.SHA256, "width": out.Width, "height": out.Height, "masked_ratio": out.MaskedRatio,
-		"policy": policy, "visible_windows": len(visibleIDs),
-	})
+	ttl := time.Duration(s.cfg.Screenshot.TempTTLMs) * time.Millisecond
+	if ttl > 0 {
+		pathCopy := path
+		time.AfterFunc(ttl, func() { _ = os.Remove(pathCopy) })
+	}
+	extra["sha256"] = out.SHA256
+	extra["width"] = out.Width
+	extra["height"] = out.Height
+	extra["masked_ratio"] = out.MaskedRatio
+	extra["policy"] = policy
+	extra["visible_windows"] = len(visibleIDs)
 	return out, nil
 }
 
-func (s *DesktopService) validateScreenshotRequest(rawArgs map[string]any) error {
-	if err := s.CheckEstop(); err != nil {
-		return err
+func (s *DesktopService) appendDisplayMaskedRegions(masked []DesktopMaskedRegion, displays, allowed []DesktopRect) []DesktopMaskedRegion {
+	allowedSet := map[int]bool{}
+	for _, a := range allowed {
+		for i, d := range displays {
+			if d == a {
+				allowedSet[i] = true
+			}
+		}
 	}
-	if _, err := desktopParseScreenshotArgs(rawArgs); err != nil {
-		return err
+	for i, d := range displays {
+		if allowedSet[i] {
+			continue
+		}
+		if len(masked) >= DesktopMaxMaskedRegions {
+			break
+		}
+		masked = append(masked, DesktopMaskedRegion{Rect: d.Array()})
 	}
-	if s.plat.SecureDesktop() {
-		return desktopErr(DesktopReasonSecureDesktopActive, "")
-	}
-	return nil
+	return masked
 }
 
 func (s *DesktopService) applyScreenshotPolicy(img *image.RGBA, allowed []bool, width, height int, policy string) (*image.RGBA, DesktopMaskStats, error) {
@@ -464,7 +732,7 @@ func (s *DesktopService) encodeAndStorePNG(img *image.RGBA) (string, string, int
 	return path, "sha256:" + hex.EncodeToString(sum[:]), buf.Len(), nil
 }
 
-func (s *DesktopService) classifyWindows(raws []DesktopRawWindow, res *desktopProcResolver, hashes map[string]string, targetHandle uint64, targetSet bool) ([]DesktopZWindow, []string, []DesktopMaskedRegion) {
+func (s *DesktopService) classifyWindows(raws []DesktopRawWindow, res *desktopProcResolver, hashes map[string]string, allowedDisplays []DesktopRect, targetHandle uint64, targetSet bool) ([]DesktopZWindow, []string, []DesktopMaskedRegion) {
 	zw := make([]DesktopZWindow, 0, len(raws))
 	visibleIDs := []string{}
 	masked := []DesktopMaskedRegion{}
@@ -473,7 +741,8 @@ func (s *DesktopService) classifyWindows(raws []DesktopRawWindow, res *desktopPr
 			continue
 		}
 		_, _, ok := s.ownerOf(w.PID, res, hashes)
-		allowed := ok && s.displayAllowed(w.Rect) && (!targetSet || w.Handle == targetHandle)
+		inAllowedDisplay := desktopRectIntersectsAny(w.Rect, allowedDisplays)
+		allowed := ok && inAllowedDisplay && (!targetSet || w.Handle == targetHandle)
 		zw = append(zw, DesktopZWindow{Handle: w.Handle, Allowed: allowed, Rect: w.Rect})
 		if allowed {
 			visibleIDs = append(visibleIDs, DesktopFormatWindowID(w.Handle))

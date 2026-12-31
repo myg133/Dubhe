@@ -24,14 +24,19 @@ func (u desktopUnsupportedPlatform) ForegroundWindow() (uint64, error) { return 
 func (u desktopUnsupportedPlatform) CaptureScreen() (*image.RGBA, DesktopRect, error) {
 	return nil, DesktopRect{}, u.fail()
 }
-func (u desktopUnsupportedPlatform) SecureDesktop() bool       { return true }
-func (u desktopUnsupportedPlatform) DisplayIndex(DesktopRect) int { return 0 }
-func (u desktopUnsupportedPlatform) VirtualScreen() DesktopRect   { return DesktopRect{} }
+func (u desktopUnsupportedPlatform) SecureDesktop() bool         { return false }
+func (u desktopUnsupportedPlatform) Displays() []DesktopRect     { return nil }
+func (u desktopUnsupportedPlatform) CurrentSessionID() (int, error) { return 0, u.fail() }
+func (u desktopUnsupportedPlatform) VirtualScreen() DesktopRect  { return DesktopRect{} }
 
 var desktopPlatformFactory = func() DesktopPlatform { return desktopUnsupportedPlatform{} }
 
 func desktopNewPlatform() DesktopPlatform {
 	return desktopPlatformFactory()
+}
+
+var desktopDefaultSignatureVerifier = func(path, subject string) error {
+	return errors.New("desktop: signature verifier unavailable")
 }
 
 func DesktopCheckLeastPrivilege(elevated bool) error {
@@ -103,6 +108,8 @@ var (
 	desktopKernel32 = syscall.NewLazyDLL("kernel32.dll")
 	desktopDwmapi   = syscall.NewLazyDLL("dwmapi.dll")
 	desktopAdvapi32 = syscall.NewLazyDLL("advapi32.dll")
+	desktopWintrust = syscall.NewLazyDLL("wintrust.dll")
+	desktopCrypt32  = syscall.NewLazyDLL("crypt32.dll")
 
 	desktopProcSetDPIAwarenessContext = desktopUser32.NewProc("SetProcessDpiAwarenessContext")
 	desktopProcSetDPIAware            = desktopUser32.NewProc("SetProcessDPIAware")
@@ -142,7 +149,42 @@ var (
 	desktopProcCloseHandle            = desktopKernel32.NewProc("CloseHandle")
 	desktopProcOpenProcessToken       = desktopAdvapi32.NewProc("OpenProcessToken")
 	desktopProcGetTokenInformation    = desktopAdvapi32.NewProc("GetTokenInformation")
+	desktopProcWinVerifyTrust         = desktopWintrust.NewProc("WinVerifyTrust")
+	desktopProcProvDataFromStateData  = desktopWintrust.NewProc("WTHelperProvDataFromStateData")
+	desktopProcProvSignerFromChain    = desktopWintrust.NewProc("WTHelperGetProvSignerFromChain")
+	desktopProcProvCertFromChain      = desktopWintrust.NewProc("WTHelperGetProvCertFromChain")
+	desktopProcCertGetNameStringW     = desktopCrypt32.NewProc("CertGetNameStringW")
 )
+
+type desktopGUID struct {
+	Data1 uint32
+	Data2 uint16
+	Data3 uint16
+	Data4 [8]byte
+}
+
+type desktopWinTrustFileInfo struct {
+	StructSize     uint32
+	FilePath       *uint16
+	FileHandle     uintptr
+	KnownSubject   *desktopGUID
+}
+
+type desktopWinTrustData struct {
+	StructSize          uint32
+	PolicyCallbackData  uintptr
+	SIPClientData       uintptr
+	UIChoice            uint32
+	RevocationChecks    uint32
+	UnionChoice         uint32
+	FileInfo            uintptr
+	StateAction         uint32
+	StateData           uintptr
+	URLReference        *uint16
+	ProviderFlags       uint32
+	UIContext           uint32
+	SignatureSettings   uintptr
+}
 
 type desktopWinRect struct {
 	Left   int32
@@ -214,6 +256,71 @@ func newDesktopWindowsPlatform() DesktopPlatform {
 func init() {
 	desktopPlatformFactory = func() DesktopPlatform { return newDesktopWindowsPlatform() }
 	desktopElevationProbe = desktopWindowsElevated
+	desktopDefaultSignatureVerifier = desktopVerifyAuthenticode
+}
+
+func desktopVerifyAuthenticode(path, subject string) error {
+	pathPtr, err := syscall.UTF16PtrFromString(path)
+	if err != nil {
+		return errors.New("invalid authenticode path")
+	}
+	fileInfo := desktopWinTrustFileInfo{StructSize: uint32(unsafe.Sizeof(desktopWinTrustFileInfo{})), FilePath: pathPtr}
+	data := desktopWinTrustData{
+		StructSize: uint32(unsafe.Sizeof(desktopWinTrustData{})),
+		UIChoice: 2, RevocationChecks: 0, UnionChoice: 1,
+		FileInfo: uintptr(unsafe.Pointer(&fileInfo)), StateAction: 1,
+	}
+	action := desktopGUID{Data1: 0x00aac56b, Data2: 0xcd44, Data3: 0x11d0, Data4: [8]byte{0x8c, 0xc2, 0x00, 0xc0, 0x4f, 0xc2, 0x95, 0xee}}
+	r1, _, _ := desktopProcWinVerifyTrust.Call(0, uintptr(unsafe.Pointer(&action)), uintptr(unsafe.Pointer(&data)))
+	stateData := data.StateData
+	var verifyErr error
+	if int32(r1) != 0 {
+		verifyErr = errors.New("authenticode verification failed")
+	} else if strings.TrimSpace(subject) != "" {
+		if err := desktopCheckSignerSubject(stateData, subject); err != nil {
+			verifyErr = err
+		}
+	}
+	data.StateAction = 2
+	_, _, _ = desktopProcWinVerifyTrust.Call(0, uintptr(unsafe.Pointer(&action)), uintptr(unsafe.Pointer(&data)))
+	return verifyErr
+}
+
+func desktopCheckSignerSubject(stateData uintptr, want string) error {
+	if stateData == 0 {
+		return errors.New("authenticode signer state missing")
+	}
+	prov, _, _ := desktopProcProvDataFromStateData.Call(stateData)
+	if prov == 0 {
+		return errors.New("authenticode provider data missing")
+	}
+	sgnr, _, _ := desktopProcProvSignerFromChain.Call(prov, 0, 0, 0)
+	if sgnr == 0 {
+		return errors.New("authenticode signer missing")
+	}
+	provCert, _, _ := desktopProcProvCertFromChain.Call(sgnr, 0)
+	if provCert == 0 {
+		return errors.New("authenticode certificate missing")
+	}
+	certBase := *(*unsafe.Pointer)(unsafe.Pointer(&provCert))
+	certContext := *(*uintptr)(unsafe.Add(certBase, unsafe.Sizeof(uintptr(0))))
+	if certContext == 0 {
+		return errors.New("authenticode certificate context missing")
+	}
+	n, _, _ := desktopProcCertGetNameStringW.Call(certContext, 2, 0, 0, 0, 0)
+	if n <= 1 {
+		return errors.New("authenticode subject unavailable")
+	}
+	buf := make([]uint16, n)
+	written, _, _ := desktopProcCertGetNameStringW.Call(certContext, 2, 0, 0, uintptr(unsafe.Pointer(&buf[0])), uintptr(n))
+	if written <= 1 {
+		return errors.New("authenticode subject unavailable")
+	}
+	name := syscall.UTF16ToString(buf[:written-1])
+	if !strings.Contains(strings.ToLower(name), strings.ToLower(strings.TrimSpace(want))) {
+		return errors.New("authenticode subject mismatch")
+	}
+	return nil
 }
 
 func desktopSetDPIAwareness() {
@@ -367,8 +474,21 @@ func (p *desktopWindowsPlatform) ProcessDetail(pid int) (DesktopProcessDetail, e
 		return DesktopProcessDetail{}, errors.New("process times unavailable")
 	}
 	var sid uint32
-	_, _, _ = desktopProcProcessIDToSessionID.Call(uintptr(uint32(pid)), uintptr(unsafe.Pointer(&sid)))
+	sidOK, _, _ := desktopProcProcessIDToSessionID.Call(uintptr(uint32(pid)), uintptr(unsafe.Pointer(&sid)))
+	if sidOK == 0 || sid == 0 {
+		return DesktopProcessDetail{}, errors.New("process session unavailable")
+	}
 	return DesktopProcessDetail{ExePath: syscall.UTF16ToString(buf[:size]), StartTimeMs: desktopFiletimeToUnixMs(creation), SessionID: int(sid)}, nil
+}
+
+func (p *desktopWindowsPlatform) CurrentSessionID() (int, error) {
+	proc, _ := syscall.GetCurrentProcess()
+	var sid uint32
+	r, _, _ := desktopProcProcessIDToSessionID.Call(uintptr(proc), uintptr(unsafe.Pointer(&sid)))
+	if r == 0 || sid == 0 {
+		return 0, errors.New("current session unavailable")
+	}
+	return int(sid), nil
 }
 
 func (p *desktopWindowsPlatform) ForegroundWindow() (uint64, error) {
@@ -440,8 +560,13 @@ func (p *desktopWindowsPlatform) SecureDesktop() bool {
 	return !strings.EqualFold(name, "Default")
 }
 
+type desktopMonitorEntry struct {
+	rect    DesktopRect
+	primary bool
+}
+
 type desktopMonitorEnumCtx struct {
-	monitors []DesktopRect
+	monitors []desktopMonitorEntry
 }
 
 var (
@@ -453,29 +578,28 @@ var desktopEnumMonitorsCB = syscall.NewCallback(func(hmon uintptr, hdc uintptr, 
 	mi := desktopMonitorInfo{Size: uint32(unsafe.Sizeof(desktopMonitorInfo{}))}
 	ok, _, _ := desktopProcGetMonitorInfoW.Call(hmon, uintptr(unsafe.Pointer(&mi)))
 	if ok != 0 {
-		desktopEnumMonitorAcc.monitors = append(desktopEnumMonitorAcc.monitors, mi.Monitor.toRect())
+		desktopEnumMonitorAcc.monitors = append(desktopEnumMonitorAcc.monitors, desktopMonitorEntry{rect: mi.Monitor.toRect(), primary: mi.Flags&1 != 0})
 	}
 	return 1
 })
 
-func (p *desktopWindowsPlatform) DisplayIndex(r DesktopRect) int {
-	if r.Empty() {
-		return 0
-	}
+func (p *desktopWindowsPlatform) Displays() []DesktopRect {
 	desktopEnumMonitorMu.Lock()
 	desktopEnumMonitorAcc = desktopMonitorEnumCtx{}
 	_, _, _ = desktopProcEnumDisplayMonitors.Call(0, 0, desktopEnumMonitorsCB, 0)
-	monitors := append([]DesktopRect(nil), desktopEnumMonitorAcc.monitors...)
+	monitors := append([]desktopMonitorEntry(nil), desktopEnumMonitorAcc.monitors...)
 	desktopEnumMonitorMu.Unlock()
-	cx, cy := r.Center()
-	for i, m := range monitors {
-		if m.Contains(cx, cy) {
-			return i + 1
+	out := make([]DesktopRect, 0, len(monitors))
+	for _, m := range monitors {
+		if m.primary {
+			out = append(out, m.rect)
 		}
 	}
-	if len(monitors) > 0 {
-		return 1
+	for _, m := range monitors {
+		if !m.primary {
+			out = append(out, m.rect)
+		}
 	}
-	return 0
+	return out
 }
 `

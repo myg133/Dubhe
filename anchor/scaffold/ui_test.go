@@ -36,6 +36,7 @@ func TestScaffoldUIAnchor(t *testing.T) {
 		"internal/anchor/desktop_platform_darwin.go",
 		"internal/anchor/desktop_glue.go",
 		"internal/anchor/desktop_test.go",
+		"deploy/install.ps1",
 		"skills/desktop_sense/1.0.0/manifest.json",
 		"skills/desktop_sense/1.0.0/procedure.json",
 		"skills/desktop_sense/1.0.0/SKILL.md",
@@ -68,12 +69,33 @@ func TestScaffoldUIAnchor(t *testing.T) {
 	if entry["id"] != "erp-client" || !strings.HasPrefix(entry["sha256"].(string), "sha256:") {
 		t.Fatalf("allowed_processes entry unexpected: %v", entry)
 	}
+	if !strings.HasPrefix(entry["exe_path"].(string), `C:\Program Files\`) {
+		t.Fatalf("ui placeholder exe_path must target windows host: %v", entry["exe_path"])
+	}
+	sig, _ := entry["signature"].(map[string]any)
+	if sig["required"] != true || sig["type"] != "authenticode" || sig["subject"] == "" {
+		t.Fatalf("signature requirement unexpected: %v", entry["signature"])
+	}
 	region, _ := desktop["region_lock"].(map[string]any)
-	if region["mode"] != "window" {
+	displays, _ := region["allow_displays"].([]any)
+	if region["mode"] != "window" || len(displays) != 1 || displays[0] != float64(1) {
 		t.Fatalf("region_lock unexpected: %v", desktop["region_lock"])
 	}
 	if desktop["audit_file"] == "" || desktop["desktop_estop"] == nil || desktop["screenshot"] == nil {
 		t.Fatalf("desktop policy fields incomplete: %v", desktop)
+	}
+	if !strings.HasPrefix(desktop["audit_file"].(string), `C:\ProgramData\AgentOS\erp-ui-anchor\`) {
+		t.Fatalf("ui deployment paths must be windows host paths: %v", desktop["audit_file"])
+	}
+	if _, statErr := os.Stat(filepath.Join(res.Dir, "deploy", "erp-ui-anchor-mcp.service")); statErr == nil {
+		t.Fatal("ui template must not generate linux systemd unit")
+	}
+	readmeRaw, rerr := os.ReadFile(filepath.Join(res.Dir, "README.md"))
+	if rerr != nil {
+		t.Fatal(rerr)
+	}
+	if !strings.Contains(string(readmeRaw), "deploy\\install.ps1") || !strings.Contains(string(readmeRaw), "Windows 宿主") {
+		t.Fatalf("ui README missing windows deployment guidance: %s", string(readmeRaw))
 	}
 	contracts, _ := cfg["tool_contracts"].(map[string]any)
 	for _, tool := range []string{"desktop.window_list", "desktop.process_list", "desktop.screenshot"} {
@@ -92,6 +114,11 @@ func TestScaffoldUIAnchor(t *testing.T) {
 	for _, tool := range []string{"desktop.window_list", "desktop.process_list", "desktop.screenshot"} {
 		if !strings.Contains(string(toolsGen), tool) {
 			t.Errorf("tools_gen.go missing %s", tool)
+		}
+	}
+	for _, field := range []string{"display", "scale", "window_id", "desktop.screenshot"} {
+		if !strings.Contains(string(toolsGen), field) {
+			t.Errorf("screenshot input schema missing %s", field)
 		}
 	}
 	skillDir := filepath.Join(res.Dir, "skills", "desktop_sense", "1.0.0")

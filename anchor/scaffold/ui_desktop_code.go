@@ -19,6 +19,7 @@ const (
 	DesktopReasonInvalidParams       = "invalid_params"
 	DesktopReasonLocalEstop          = "local_estop"
 	DesktopReasonLocalAuditFailed    = "local_audit_failed"
+	DesktopReasonLocalRateLimited    = "local_rate_limited"
 )
 
 type DesktopToolError struct {
@@ -139,7 +140,8 @@ type DesktopPlatform interface {
 	ForegroundWindow() (uint64, error)
 	CaptureScreen() (*image.RGBA, DesktopRect, error)
 	SecureDesktop() bool
-	DisplayIndex(r DesktopRect) int
+	Displays() []DesktopRect
+	CurrentSessionID() (int, error)
 	VirtualScreen() DesktopRect
 }
 
@@ -147,11 +149,12 @@ type DesktopWindowInfo struct {
 	WindowID           string {{BT}}json:"window_id"{{BT}}
 	PID                int    {{BT}}json:"pid"{{BT}}
 	ProcessName        string {{BT}}json:"process_name"{{BT}}
-	ExePath            string {{BT}}json:"exe_path"{{BT}}
+	ExeName            string {{BT}}json:"exe_name"{{BT}}
+	ExePathDigest      string {{BT}}json:"exe_path_digest"{{BT}}
 	ExeSHA256          string {{BT}}json:"exe_sha256"{{BT}}
 	ProcessStartTimeMs int64  {{BT}}json:"process_start_time_ms"{{BT}}
 	OwnerID            string {{BT}}json:"owner_id"{{BT}}
-	Title              string {{BT}}json:"title"{{BT}}
+	TitleSummary       string {{BT}}json:"title_summary"{{BT}}
 	TitleDigest        string {{BT}}json:"title_digest"{{BT}}
 	Rect               [4]int {{BT}}json:"rect"{{BT}}
 	ClientRect         [4]int {{BT}}json:"client_rect"{{BT}}
@@ -171,7 +174,8 @@ type DesktopProcessEntry struct {
 	PID                int    {{BT}}json:"pid"{{BT}}
 	ParentPID          int    {{BT}}json:"ppid"{{BT}}
 	ProcessName        string {{BT}}json:"process_name"{{BT}}
-	ExePath            string {{BT}}json:"exe_path"{{BT}}
+	ExeName            string {{BT}}json:"exe_name"{{BT}}
+	ExePathDigest      string {{BT}}json:"exe_path_digest"{{BT}}
 	ExeSHA256          string {{BT}}json:"exe_sha256"{{BT}}
 	ProcessStartTimeMs int64  {{BT}}json:"process_start_time_ms"{{BT}}
 	SessionID          int    {{BT}}json:"session_id"{{BT}}
@@ -244,17 +248,25 @@ type DesktopConfig struct {
 }
 
 type DesktopAllowedProcess struct {
-	ID                string                  {{BT}}json:"id"{{BT}}
-	Name              string                  {{BT}}json:"name"{{BT}}
-	ExePath           string                  {{BT}}json:"exe_path"{{BT}}
-	SHA256            string                  {{BT}}json:"sha256"{{BT}}
-	MatchChildren     bool                    {{BT}}json:"match_children,omitempty"{{BT}}
-	ChildExeAllowlist []DesktopChildProcess   {{BT}}json:"child_exe_allowlist,omitempty"{{BT}}
+	ID                string                {{BT}}json:"id"{{BT}}
+	Name              string                {{BT}}json:"name"{{BT}}
+	ExePath           string                {{BT}}json:"exe_path"{{BT}}
+	SHA256            string                {{BT}}json:"sha256"{{BT}}
+	Signature         *DesktopSignature     {{BT}}json:"signature"{{BT}}
+	MatchChildren     bool                  {{BT}}json:"match_children,omitempty"{{BT}}
+	ChildExeAllowlist []DesktopChildProcess {{BT}}json:"child_exe_allowlist,omitempty"{{BT}}
 }
 
 type DesktopChildProcess struct {
-	ExePath string {{BT}}json:"exe_path"{{BT}}
-	SHA256  string {{BT}}json:"sha256"{{BT}}
+	ExePath   string            {{BT}}json:"exe_path"{{BT}}
+	SHA256    string            {{BT}}json:"sha256"{{BT}}
+	Signature *DesktopSignature {{BT}}json:"signature"{{BT}}
+}
+
+type DesktopSignature struct {
+	Required bool   {{BT}}json:"required"{{BT}}
+	Type     string {{BT}}json:"type"{{BT}}
+	Subject  string {{BT}}json:"subject,omitempty"{{BT}}
 }
 
 type DesktopRegionLockConfig struct {
@@ -367,8 +379,13 @@ func desktopNormalizeAllowedProcess(ap DesktopAllowedProcess) (DesktopAllowedPro
 	if err != nil {
 		return DesktopAllowedProcess{}, err
 	}
+	sig, err := desktopNormalizeSignature(ap.Signature)
+	if err != nil {
+		return DesktopAllowedProcess{}, err
+	}
 	ap.ExePath = filepath.Clean(ap.ExePath)
 	ap.SHA256 = hash
+	ap.Signature = sig
 	children := make([]DesktopChildProcess, 0, len(ap.ChildExeAllowlist))
 	if len(ap.ChildExeAllowlist) > 16 {
 		return DesktopAllowedProcess{}, errors.New("child_exe_allowlist exceeds 16 entries")
@@ -381,8 +398,13 @@ func desktopNormalizeAllowedProcess(ap DesktopAllowedProcess) (DesktopAllowedPro
 		if err != nil {
 			return DesktopAllowedProcess{}, fmt.Errorf("child_exe_allowlist[%d]: %w", j, err)
 		}
+		chSig, err := desktopNormalizeSignature(ch.Signature)
+		if err != nil {
+			return DesktopAllowedProcess{}, fmt.Errorf("child_exe_allowlist[%d]: %w", j, err)
+		}
 		ch.ExePath = filepath.Clean(ch.ExePath)
 		ch.SHA256 = chHash
+		ch.Signature = chSig
 		children = append(children, ch)
 	}
 	ap.ChildExeAllowlist = children
@@ -403,16 +425,44 @@ func DesktopValidateExePath(p string) error {
 	if strings.Contains(p, "..") {
 		return errors.New("exe_path must not contain ..")
 	}
-	if !filepath.IsAbs(p) {
+	if !desktopIsAbsExePath(p) {
 		return errors.New("exe_path must be absolute")
 	}
 	if strings.HasPrefix(p, "\\\\?\\") || strings.HasPrefix(p, "\\\\.\\") {
 		return errors.New("exe_path must not use device prefix")
 	}
-	if !strings.EqualFold(filepath.Ext(p), ".exe") {
+	if !strings.HasSuffix(strings.ToLower(p), ".exe") {
 		return errors.New("exe_path must end with .exe")
 	}
 	return nil
+}
+
+func desktopIsAbsExePath(p string) bool {
+	if filepath.IsAbs(p) {
+		return true
+	}
+	if len(p) >= 3 && ((p[0] >= 'A' && p[0] <= 'Z') || (p[0] >= 'a' && p[0] <= 'z')) && p[1] == ':' && (p[2] == '\\' || p[2] == '/') {
+		return true
+	}
+	return strings.HasPrefix(p, "\\\\")
+}
+
+func desktopNormalizeSignature(sig *DesktopSignature) (*DesktopSignature, error) {
+	if sig == nil {
+		return nil, errors.New("signature is required for windows target")
+	}
+	if !sig.Required {
+		return nil, errors.New("signature.required must be true for windows target")
+	}
+	if sig.Type != "authenticode" {
+		return nil, fmt.Errorf("signature.type %q must be authenticode", sig.Type)
+	}
+	if strings.TrimSpace(sig.Subject) == "" {
+		return nil, errors.New("signature.subject is required")
+	}
+	out := *sig
+	out.Subject = strings.TrimSpace(out.Subject)
+	return &out, nil
 }
 
 func DesktopNormalizeHash(h string) (string, error) {
@@ -486,191 +536,6 @@ func desktopNormalizeRateLimit(r DesktopLocalRateLimitConfig) (DesktopLocalRateL
 		return DesktopLocalRateLimitConfig{}, fmt.Errorf("desktop: local_rate_limit.max_concurrent must be 1..8, got %d", r.MaxConcurrent)
 	}
 	return r, nil
-}
-`
-
-const uiDesktopPolicyGo = `package anchor
-
-import (
-	"crypto/sha256"
-	"encoding/hex"
-	"errors"
-	"fmt"
-	"io"
-	"os"
-	"path/filepath"
-	"strings"
-)
-
-const desktopMaxTreeDepth = 12
-
-type DesktopVerifiedProcess struct {
-	Allowed           DesktopAllowedProcess
-	CanonicalPath     string
-	CanonicalChildren []DesktopVerifiedChild
-}
-
-type DesktopVerifiedChild struct {
-	Child         DesktopChildProcess
-	CanonicalPath string
-}
-
-func DesktopCanonicalPath(p string) string {
-	c := filepath.Clean(strings.TrimSpace(p))
-	if resolved, err := filepath.EvalSymlinks(c); err == nil {
-		c = resolved
-	}
-	return strings.ToLower(c)
-}
-
-func DesktopHashFile(path string) (string, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return "", err
-	}
-	defer f.Close()
-	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return "", err
-	}
-	return "sha256:" + hex.EncodeToString(h.Sum(nil)), nil
-}
-
-func desktopVerifyWhitelist(cfg DesktopConfig, hashFile func(string) (string, error)) ([]DesktopVerifiedProcess, error) {
-	out := make([]DesktopVerifiedProcess, 0, len(cfg.AllowedProcesses))
-	for _, ap := range cfg.AllowedProcesses {
-		computed, err := hashFile(ap.ExePath)
-		if err != nil {
-			return nil, fmt.Errorf("desktop: whitelist %s exe %s unreadable: %w", ap.ID, ap.ExePath, err)
-		}
-		if strings.ToLower(computed) != ap.SHA256 {
-			return nil, fmt.Errorf("desktop: whitelist %s exe hash mismatch", ap.ID)
-		}
-		children := make([]DesktopVerifiedChild, 0, len(ap.ChildExeAllowlist))
-		for _, ch := range ap.ChildExeAllowlist {
-			children = append(children, DesktopVerifiedChild{Child: ch, CanonicalPath: DesktopCanonicalPath(ch.ExePath)})
-		}
-		out = append(out, DesktopVerifiedProcess{
-			Allowed:           ap,
-			CanonicalPath:     DesktopCanonicalPath(ap.ExePath),
-			CanonicalChildren: children,
-		})
-	}
-	return out, nil
-}
-
-func desktopBuildChain(table map[int]DesktopProcessInfo, pid int) []DesktopProcessInfo {
-	chain := make([]DesktopProcessInfo, 0, 4)
-	seen := map[int]bool{}
-	cur := pid
-	for len(chain) < desktopMaxTreeDepth {
-		if seen[cur] {
-			break
-		}
-		info, ok := table[cur]
-		if !ok {
-			break
-		}
-		seen[cur] = true
-		chain = append(chain, info)
-		if info.ParentPID <= 0 || info.ParentPID == info.PID {
-			break
-		}
-		cur = info.ParentPID
-	}
-	return chain
-}
-
-func desktopResolveOwnerChain(vs []DesktopVerifiedProcess, chain []DesktopProcessInfo, hashes map[string]string) (string, bool) {
-	if len(chain) == 0 {
-		return "", false
-	}
-	if v := desktopMatchRoot(vs, chain[0].ExePath); v != nil && desktopNodeAllowed(*v, chain[0], hashes) {
-		return v.Allowed.ID, true
-	}
-	for depth := 1; depth < len(chain); depth++ {
-		v := desktopMatchRoot(vs, chain[depth].ExePath)
-		if v == nil || !v.Allowed.MatchChildren {
-			continue
-		}
-		if desktopChainAllowed(*v, chain[:depth], chain[depth].SessionID, hashes) {
-			return v.Allowed.ID, true
-		}
-	}
-	return "", false
-}
-
-func desktopMatchRoot(vs []DesktopVerifiedProcess, exe string) *DesktopVerifiedProcess {
-	for i := range vs {
-		if vs[i].CanonicalPath == exe {
-			return &vs[i]
-		}
-	}
-	return nil
-}
-
-func desktopNodeAllowed(v DesktopVerifiedProcess, node DesktopProcessInfo, hashes map[string]string) bool {
-	if node.ExePath == v.CanonicalPath {
-		return hashes[node.ExePath] == v.Allowed.SHA256
-	}
-	for _, ch := range v.CanonicalChildren {
-		if node.ExePath == ch.CanonicalPath {
-			return hashes[node.ExePath] == ch.Child.SHA256
-		}
-	}
-	return false
-}
-
-func desktopChainAllowed(v DesktopVerifiedProcess, descendants []DesktopProcessInfo, rootSession int, hashes map[string]string) bool {
-	for _, node := range descendants {
-		if node.SessionID != rootSession {
-			return false
-		}
-		if !desktopNodeAllowed(v, node, hashes) {
-			return false
-		}
-	}
-	return true
-}
-
-func DesktopWindowSnapshotDigest(windowID string, pid int, startMs int64, exeHash, title string, rect, client DesktopRect) string {
-	payload := fmt.Sprintf("%s|%d|%d|%s|%d,%d,%d,%d|%d,%d,%d,%d|%s",
-		windowID, pid, startMs, exeHash, rect.X, rect.Y, rect.W, rect.H, client.X, client.Y, client.W, client.H, title)
-	sum := sha256.Sum256([]byte(payload))
-	return "sha256:" + hex.EncodeToString(sum[:])
-}
-
-func DesktopTitleDigest(title string) string {
-	sum := sha256.Sum256([]byte(title))
-	return "sha256:" + hex.EncodeToString(sum[:])
-}
-
-func DesktopTruncateTitle(title string, maxRunes int) string {
-	runes := []rune(title)
-	if len(runes) <= maxRunes {
-		return title
-	}
-	return string(runes[:maxRunes])
-}
-
-func DesktopFormatWindowID(handle uint64) string {
-	return fmt.Sprintf("win-%016x", handle)
-}
-
-func DesktopParseWindowID(windowID string) (uint64, error) {
-	if len(windowID) != 20 || !strings.HasPrefix(windowID, "win-") {
-		return 0, errors.New("window_id must be win-<16 hex>")
-	}
-	var value uint64
-	if _, err := fmt.Sscanf(windowID[4:], "%016x", &value); err != nil {
-		return 0, errors.New("window_id must be win-<16 hex>")
-	}
-	for _, c := range windowID[4:] {
-		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
-			return 0, errors.New("window_id must be lowercase hex")
-		}
-	}
-	return value, nil
 }
 `
 

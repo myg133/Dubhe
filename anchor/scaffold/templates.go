@@ -283,8 +283,12 @@ func (p *plan) applyCLIImport() {
 }
 
 func buildPolicyMap(tmpl TemplateSpec, p *plan) map[string]any {
+	estopFile := "var/" + p.opts.ID + "-estop.latch"
+	if p.tmpl.ID == "ui" {
+		estopFile = uiInstallRoot(p) + `\anchor-estop.latch`
+	}
 	pol := map[string]any{
-		"estop_file":      "var/" + p.opts.ID + "-estop.latch",
+		"estop_file":      estopFile,
 		"rate_per_minute": 60,
 		"base_url":        p.baseURL,
 	}
