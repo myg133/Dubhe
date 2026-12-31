@@ -1,24 +1,25 @@
 package scaffold
 
 type Options struct {
-	Kind           string
-	Template       string
-	ID             string
-	System         string
-	Dept           string
-	Out            string
-	Module         string
-	Spec           string
-	BaseURL        string
-	SQLTemplates   string
-	CLICommands    string
-	Port           int
-	WithDesktop    bool
-	AggregateByTag bool
-	Shadow         bool
-	Force          bool
-	DryRun         bool
-	JSON           bool
+	Kind              string
+	Template          string
+	ID                string
+	System            string
+	Dept              string
+	Out               string
+	Module            string
+	Spec              string
+	BaseURL           string
+	SQLTemplates      string
+	CLICommands       string
+	Port              int
+	WithDesktop       bool
+	AggregateByTag    bool
+	ResponseWhitelist bool
+	Shadow            bool
+	Force             bool
+	DryRun            bool
+	JSON              bool
 }
 
 type ExitError struct {
@@ -31,20 +32,22 @@ func (e *ExitError) Error() string {
 }
 
 type ToolDef struct {
-	Name             string         `json:"name"`
-	Description      string         `json:"description"`
-	InputSchema      map[string]any `json:"inputSchema"`
-	Annotations      map[string]any `json:"annotations,omitempty"`
-	Kind             string         `json:"kind"`
-	Method           string         `json:"method,omitempty"`
-	Path             string         `json:"path,omitempty"`
-	Params           []ParamDef     `json:"params,omitempty"`
-	BodyFields       []string       `json:"body_fields,omitempty"`
-	RequiredBody     []string       `json:"required_body,omitempty"`
-	CredentialEnv    string         `json:"credential_env,omitempty"`
-	CredentialHeader string         `json:"credential_header,omitempty"`
-	CredentialPrefix string         `json:"credential_prefix,omitempty"`
-	ReadOnly         bool           `json:"read_only,omitempty"`
+	Name              string         `json:"name"`
+	Description       string         `json:"description"`
+	InputSchema       map[string]any `json:"inputSchema"`
+	Annotations       map[string]any `json:"annotations,omitempty"`
+	Kind              string         `json:"kind"`
+	Method            string         `json:"method,omitempty"`
+	Path              string         `json:"path,omitempty"`
+	Params            []ParamDef     `json:"params,omitempty"`
+	BodyFields        []string       `json:"body_fields,omitempty"`
+	RequiredBody      []string       `json:"required_body,omitempty"`
+	CredentialEnv     string         `json:"credential_env,omitempty"`
+	CredentialHeader  string         `json:"credential_header,omitempty"`
+	CredentialPrefix  string         `json:"credential_prefix,omitempty"`
+	ReadOnly          bool           `json:"read_only,omitempty"`
+	ResponseWhitelist bool           `json:"response_whitelist,omitempty"`
+	ResponseFields    []string       `json:"response_fields,omitempty"`
 }
 
 type ParamDef struct {

@@ -1,0 +1,96 @@
+{
+  "openapi": "3.0.3",
+  "info": {"title": "Petstore Responses", "version": "1.0.0"},
+  "servers": [{"url": "http://127.0.0.1:19999/api"}],
+  "paths": {
+    "/pets/{petId}": {
+      "get": {
+        "operationId": "getPet",
+        "summary": "读取单个宠物",
+        "tags": ["pets"],
+        "parameters": [
+          {"name": "petId", "in": "path", "required": true, "schema": {"type": "string"}}
+        ],
+        "responses": {
+          "200": {
+            "description": "ok",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/Pet"}
+              }
+            }
+          },
+          "404": {"description": "missing"}
+        }
+      }
+    },
+    "/pets": {
+      "post": {
+        "operationId": "createPet",
+        "summary": "创建宠物",
+        "tags": ["pets"],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["name"],
+                "properties": {
+                  "name": {"type": "string"},
+                  "age": {"type": "integer"}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {"type": "string"},
+                    "created": {"type": "boolean"},
+                    "audit": {"type": "object", "properties": {"by": {"type": "string"}}}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/health": {
+      "get": {
+        "operationId": "getHealth",
+        "summary": "健康检查",
+        "tags": ["ops"],
+        "responses": {"200": {"description": "ok"}}
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Pet": {
+        "type": "object",
+        "properties": {
+          "id": {"type": "string"},
+          "name": {"type": "string"},
+          "age": {"type": "integer"},
+          "score": {"type": "number"},
+          "active": {"type": "boolean"},
+          "secret_note": {"type": "string"},
+          "owner": {"type": "object", "properties": {"email": {"type": "string"}}},
+          "tags": {"type": "array", "items": {"type": "string"}}
+        }
+      }
+    },
+    "securitySchemes": {
+      "bearerAuth": {"type": "http", "scheme": "bearer"}
+    }
+  },
+  "security": [{"bearerAuth": []}]
+}

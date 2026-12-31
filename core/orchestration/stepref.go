@@ -23,6 +23,25 @@ func boundedResultExcerpt(raw string) string {
 	return trimmed
 }
 
+func reconcileResultExcerpt(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || !json.Valid([]byte(trimmed)) {
+		return ""
+	}
+	var doc map[string]any
+	if err := json.Unmarshal([]byte(trimmed), &doc); err != nil {
+		return ""
+	}
+	if kind, _ := doc["kind"].(string); kind == "command" {
+		inner, ok := doc["result_json"].(string)
+		if !ok {
+			return ""
+		}
+		return boundedResultExcerpt(inner)
+	}
+	return boundedResultExcerpt(trimmed)
+}
+
 func resolveStepReferences(params json.RawMessage, task *TaskState, current *StepState) (json.RawMessage, bool, error) {
 	if len(bytes.TrimSpace(params)) == 0 || !stepRefDetectPattern.Match(params) {
 		return params, false, nil

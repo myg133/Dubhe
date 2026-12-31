@@ -219,6 +219,7 @@ func (a *Activities) ReconcileStep(ctx context.Context, in ReconcileInput) (out 
 				st.Outcome = "succeeded"
 				st.Decision = "allowed"
 				st.ReceiptID = receipt.ReceiptId
+				st.ResultExcerpt = reconcileResultExcerpt(receipt.ResultJson)
 				st.Reason = "reconciled_executed"
 				st.FinishedAtMs = a.nowMs()
 			}

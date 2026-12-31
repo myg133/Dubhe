@@ -41,17 +41,20 @@ type opParam struct {
 }
 
 type opSpec struct {
-	Method      string
-	Path        string
-	OperationID string
-	Summary     string
-	Description string
-	Params      []opParam
-	BodyProps   map[string]map[string]any
-	BodyReq     []string
-	Security    []any
-	HasSecurity bool
-	Tags        []string
+	Method            string
+	Path              string
+	OperationID       string
+	Summary           string
+	Description       string
+	Params            []opParam
+	BodyProps         map[string]map[string]any
+	BodyReq           []string
+	Security          []any
+	HasSecurity       bool
+	Tags              []string
+	Responses         map[string]any
+	ResponseWhitelist bool
+	ResponseFields    []string
 }
 
 func loadSpecFile(path string) (map[string]any, error) {
@@ -473,7 +476,8 @@ func extractOneOperation(doc map[string]any, pathKey, method string, item, op ma
 		Summary:     mapString(op, "summary"),
 		Description: mapString(op, "description"),
 		Params:      params, BodyProps: bodyProps, BodyReq: reqBody,
-		Tags: stringList(mapSlice(op, "tags")),
+		Tags:      stringList(mapSlice(op, "tags")),
+		Responses: mapMap(op, "responses"),
 	}
 	applySecurity(doc, op, &spec)
 	return spec, nil
@@ -649,6 +653,182 @@ func rewritePathPlaceholders(rawPath string) string {
 	return strings.Join(parts, "/")
 }
 
+func derefSchema(src map[string]any, resolve func(string) (map[string]any, error)) (map[string]any, error) {
+	for depth := 0; depth < 8; depth++ {
+		if src == nil {
+			return nil, nil
+		}
+		ref := mapString(src, "$ref")
+		if ref == "" {
+			return src, nil
+		}
+		target, err := resolve(ref)
+		if err != nil {
+			return nil, err
+		}
+		src = target
+	}
+	return nil, fmt.Errorf("response schema $ref depth exceeded")
+}
+
+func isSuccessStatusCode(code string) bool {
+	if len(code) != 3 || code[0] != '2' {
+		return false
+	}
+	return code[1] >= '0' && code[1] <= '9' && code[2] >= '0' && code[2] <= '9'
+}
+
+func responseEntrySchema(entry map[string]any, resolve func(string) (map[string]any, error)) (map[string]any, error) {
+	if entry == nil {
+		return nil, nil
+	}
+	if ref := mapString(entry, "$ref"); ref != "" {
+		target, err := resolve(ref)
+		if err != nil {
+			return nil, err
+		}
+		entry = target
+	}
+	if content := mapMap(entry, "content"); content != nil {
+		media, ok := content["application/json"].(map[string]any)
+		if !ok {
+			return nil, nil
+		}
+		sch, _ := media["schema"].(map[string]any)
+		return sch, nil
+	}
+	sch, _ := entry["schema"].(map[string]any)
+	return sch, nil
+}
+
+func responseScalarField(raw any, resolve func(string) (map[string]any, error)) (bool, error) {
+	field, ok := raw.(map[string]any)
+	if !ok || field == nil {
+		return false, nil
+	}
+	resolved, err := derefSchema(field, resolve)
+	if err != nil {
+		return false, err
+	}
+	if resolved == nil || len(mapSlice(resolved, "allOf")) > 0 {
+		return false, nil
+	}
+	switch schemaType(resolved) {
+	case "string", "integer", "number", "boolean":
+		return true, nil
+	default:
+		return false, nil
+	}
+}
+
+func responseFieldSet(schema map[string]any, resolve func(string) (map[string]any, error)) (map[string]bool, bool, error) {
+	resolved, err := derefSchema(schema, resolve)
+	if err != nil {
+		return nil, false, err
+	}
+	if resolved == nil || len(mapSlice(resolved, "allOf")) > 0 {
+		return nil, false, nil
+	}
+	props := mapMap(resolved, "properties")
+	if props == nil {
+		if schemaType(resolved) == "object" {
+			return map[string]bool{}, true, nil
+		}
+		return nil, false, nil
+	}
+	out := map[string]bool{}
+	for name, raw := range props {
+		if name == "" || len(name) > 64 {
+			continue
+		}
+		ok, ferr := responseScalarField(raw, resolve)
+		if ferr != nil {
+			return nil, false, ferr
+		}
+		if ok {
+			out[name] = true
+		}
+	}
+	return out, true, nil
+}
+
+func successResponseCodes(responses map[string]any) ([]string, bool) {
+	if len(responses) == 0 {
+		return nil, false
+	}
+	codes := make([]string, 0, len(responses))
+	for code := range responses {
+		codes = append(codes, code)
+	}
+	sort.Strings(codes)
+	out := make([]string, 0, len(codes))
+	for _, code := range codes {
+		if isSuccessStatusCode(code) {
+			out = append(out, code)
+		}
+	}
+	return out, len(out) > 0
+}
+
+func responseEntryFieldSet(raw any, resolve func(string) (map[string]any, error)) (map[string]bool, bool, error) {
+	entry, ok := raw.(map[string]any)
+	if !ok {
+		return nil, false, nil
+	}
+	schema, serr := responseEntrySchema(entry, resolve)
+	if serr != nil {
+		return nil, false, serr
+	}
+	return responseFieldSet(schema, resolve)
+}
+
+func intersectFieldSets(dst, src map[string]bool) {
+	for name := range dst {
+		if !src[name] {
+			delete(dst, name)
+		}
+	}
+}
+
+func sortedFieldSet(set map[string]bool) []string {
+	out := make([]string, 0, len(set))
+	for name := range set {
+		out = append(out, name)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func extractResponseWhitelist(responses map[string]any, resolve func(string) (map[string]any, error)) ([]string, error) {
+	codes, ok := successResponseCodes(responses)
+	if !ok {
+		return nil, nil
+	}
+	var set map[string]bool
+	for _, code := range codes {
+		fields, usable, ferr := responseEntryFieldSet(responses[code], resolve)
+		if ferr != nil {
+			return nil, ferr
+		}
+		if !usable {
+			return nil, nil
+		}
+		if set == nil {
+			set = fields
+			continue
+		}
+		intersectFieldSets(set, fields)
+	}
+	if set == nil {
+		return nil, nil
+	}
+	out := sortedFieldSet(set)
+	if len(out) > 64 {
+		return nil, nil
+	}
+	return out, nil
+}
+
 func parseOpenAPI(opts Options, port int) (*openAPIImport, error) {
 	doc, err := loadSpecFile(opts.Spec)
 	if err != nil {
@@ -687,8 +867,16 @@ func parseOpenAPI(opts Options, port int) (*openAPIImport, error) {
 		imp.CredEnv = append(imp.CredEnv, auth.EnvName)
 	}
 	used := map[string]int{}
-	for _, op := range ops {
-		addOperation(imp, opts, op, auth, used)
+	for i := range ops {
+		if opts.ResponseWhitelist {
+			ops[i].ResponseWhitelist = true
+			fields, werr := extractResponseWhitelist(ops[i].Responses, resolve)
+			if werr != nil {
+				return nil, werr
+			}
+			ops[i].ResponseFields = fields
+		}
+		addOperation(imp, opts, ops[i], auth, used)
 	}
 	if opts.AggregateByTag {
 		aggregates, aggWarnings := buildTagAggregateDrafts(opts, imp)
@@ -757,6 +945,12 @@ func buildHTTPToolDef(opts Options, op opSpec, toolName string, cls opClass, sch
 		Params: paramDefsFrom(op.Params), BodyFields: bodyNames, RequiredBody: op.BodyReq,
 		ReadOnly: cls.ReadOnly,
 	}
+	if opts.ResponseWhitelist {
+		def.ResponseWhitelist = true
+		if len(op.ResponseFields) > 0 {
+			def.ResponseFields = append([]string(nil), op.ResponseFields...)
+		}
+	}
 	if op.HasSecurity && auth.Exists {
 		def.CredentialEnv = auth.EnvName
 		def.CredentialHeader = auth.Header
@@ -789,6 +983,9 @@ func addOperation(imp *openAPIImport, opts Options, op opSpec, auth authScheme, 
 	imp.Contracts[toolName] = ToolContract{
 		Permissions: []string{cls.Permission}, Sensitivity: cls.Sensitivity, Rollback: cls.Rollback,
 		SideEffect: cls.SideEffect, Idempotent: cls.Idempotent, Tags: []string{"openapi", tag},
+	}
+	if opts.ResponseWhitelist && len(op.ResponseFields) == 0 {
+		imp.Warnings = append(imp.Warnings, fmt.Sprintf("openapi response whitelist: operation %s has no derivable JSON response schema; responses are summary-only (fail-closed)", toolName))
 	}
 	imp.Drafts = append(imp.Drafts, buildDraftSkill(opts, op, toolName, baseName, cls.ReadOnly, cls.Sensitivity, cls.Permission, cls.SideEffect, false, schema))
 }
@@ -859,13 +1056,21 @@ func buildDraftSkill(opts Options, op opSpec, toolName, skillID string, readOnly
 	if len([]rune(name)) > 120 {
 		name = truncateRunes(name, 120)
 	}
-	skillMD := draftSkillMD(opts, toolName, summary, inputText, readOnly, sensitivity)
+	skillMD := draftSkillMD(opts, toolName, summary, inputText, readOnly, sensitivity, op.ResponseFields)
+	outputs := "上游 HTTP 响应摘要（status_code、body_sha256、body_bytes、截断后的 body）与 evidence 字段"
+	if opts.ResponseWhitelist {
+		fieldsText := "无（仅摘要）"
+		if len(op.ResponseFields) > 0 {
+			fieldsText = strings.Join(op.ResponseFields, "、")
+		}
+		outputs = "上游 HTTP 响应白名单字段（" + fieldsText + "；仅取响应 schema 顶层标量字段，原始响应体不回传、不入回执与审计）与 status_code、body_sha256、body_bytes、evidence 摘要"
+	}
 	return SkillDraft{
 		SkillID: skillID, Version: "1.0.0", Name: name,
 		Purpose:     truncateRunes(summary, 300),
 		Summary:     truncateRunes("OpenAPI 导入草稿："+summary+"；敏感度与权限需人工确认后方可发布（sensitivity_confirmed=false）。", 3500),
 		Inputs:      inputText,
-		Outputs:     "上游 HTTP 响应摘要（status_code、body_sha256、body_bytes、截断后的 body）与 evidence 字段",
+		Outputs:     outputs,
 		SideEffects: sideEffectsText, Permissions: []string{permission},
 		Sensitivity: sensitivity, BoundTools: []string{toolName},
 		Category: category, Tags: []string{"openapi", "draft", tag2},
@@ -873,13 +1078,21 @@ func buildDraftSkill(opts Options, op opSpec, toolName, skillID string, readOnly
 	}
 }
 
-func draftSkillMD(opts Options, toolName, summary, inputText string, readOnly bool, sensitivity string) string {
+func draftSkillMD(opts Options, toolName, summary, inputText string, readOnly bool, sensitivity string, responseFields []string) string {
 	var b strings.Builder
 	b.WriteString("# OpenAPI 导入草稿：" + toolName + "\n\n")
 	b.WriteString("## 何时使用\n\n" + summary + "。本技能为 OpenAPI 导入自动生成的草稿，人工确认前不得发布。\n\n")
 	b.WriteString("## 输入\n\n" + inputText + "\n\n")
 	b.WriteString("## 流程\n\n1. 调用 `" + toolName + "`，参数来自事件上下文。\n2. 读取响应摘要与证据字段。\n\n")
-	b.WriteString("## 边界\n\n- 仅访问已登记主机白名单 `" + opts.BaseURL + "` 下的路径，不代理任意 URL。\n- 请求超时、响应体上限与重定向禁止跨主机。\n- 敏感度候选为 " + sensitivity + "；请按业务后果调整并设置 `sensitivity_confirmed: true`。\n- 写操作必须经过审批与幂等键；无自由命令/脚本。\n\n")
+	b.WriteString("## 边界\n\n- 仅访问已登记主机白名单 `" + opts.BaseURL + "` 下的路径，不代理任意 URL。\n- 请求超时、响应体上限与重定向禁止跨主机。\n- 敏感度候选为 " + sensitivity + "；请按业务后果调整并设置 `sensitivity_confirmed: true`。\n- 写操作必须经过审批与幂等键；无自由命令/脚本。\n")
+	if opts.ResponseWhitelist {
+		fieldsText := "无（仅摘要，fail-closed）"
+		if len(responseFields) > 0 {
+			fieldsText = strings.Join(responseFields, "、")
+		}
+		b.WriteString("- 响应只取白名单字段（" + fieldsText + "）与摘要；原始响应体不整包入回执与审计。\n")
+	}
+	b.WriteString("\n")
 	if readOnly {
 		b.WriteString("## 只读说明\n\n- 只读操作：无审批、无副作用。\n")
 	} else {

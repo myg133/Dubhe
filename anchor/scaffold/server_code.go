@@ -779,3 +779,162 @@ func TestDiscoverAndToolCall(t *testing.T) {
 	}
 }
 `
+
+func generatedResponseWhitelistToolsGo() (string, error) {
+	marker := "\tReadOnly         bool           `json:\"read_only,omitempty\"`\n}"
+	replacement := "\tReadOnly          bool           `json:\"read_only,omitempty\"`\n\tResponseWhitelist bool           `json:\"response_whitelist,omitempty\"`\n\tResponseFields    []string       `json:\"response_fields,omitempty\"`\n}"
+	if !strings.Contains(generatedToolsGo, marker) {
+		return "", fmt.Errorf("tools template marker not found")
+	}
+	return strings.Replace(generatedToolsGo, marker, replacement, 1), nil
+}
+
+const responseWhitelistBackendTailOld = `	excerpt := string(raw)
+	truncated := false
+	if len(excerpt) > 2048 {
+		excerpt = excerpt[:2048]
+		truncated = true
+	}
+	if resp.StatusCode >= 400 {
+		return nil, fmt.Errorf("upstream_status_%d", resp.StatusCode)
+	}
+	return map[string]any{
+		"status_code": resp.StatusCode, "content_type": resp.Header.Get("Content-Type"),
+		"body_sha256": digest, "body_bytes": len(raw), "truncated": truncated, "body": excerpt,
+		"evidence": map[string]any{
+			"operation": def.Name, "method": def.Method, "status_code": resp.StatusCode,
+			"body_sha256": digest, "body_bytes": len(raw),
+		},
+	}, nil
+}
+`
+
+const responseWhitelistBackendTailNew = `	if resp.StatusCode >= 400 {
+		return nil, fmt.Errorf("upstream_status_%d", resp.StatusCode)
+	}
+	if def.ResponseWhitelist {
+		return map[string]any{
+			"status_code": resp.StatusCode, "content_type": resp.Header.Get("Content-Type"),
+			"body_sha256": digest, "body_bytes": len(raw),
+			"fields": whitelistedResponseFields(raw, def.ResponseFields),
+			"evidence": map[string]any{
+				"operation": def.Name, "method": def.Method, "status_code": resp.StatusCode,
+				"body_sha256": digest, "body_bytes": len(raw),
+			},
+		}, nil
+	}
+	excerpt := string(raw)
+	truncated := false
+	if len(excerpt) > 2048 {
+		excerpt = excerpt[:2048]
+		truncated = true
+	}
+	return map[string]any{
+		"status_code": resp.StatusCode, "content_type": resp.Header.Get("Content-Type"),
+		"body_sha256": digest, "body_bytes": len(raw), "truncated": truncated, "body": excerpt,
+		"evidence": map[string]any{
+			"operation": def.Name, "method": def.Method, "status_code": resp.StatusCode,
+			"body_sha256": digest, "body_bytes": len(raw),
+		},
+	}, nil
+}
+
+func whitelistedResponseFields(raw []byte, allowed []string) map[string]any {
+	out := map[string]any{}
+	if len(allowed) == 0 {
+		return out
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var doc map[string]any
+	if err := dec.Decode(&doc); err != nil || doc == nil {
+		return out
+	}
+	for _, name := range allowed {
+		v, ok := doc[name]
+		if !ok {
+			continue
+		}
+		switch v.(type) {
+		case string, bool, json.Number:
+			out[name] = v
+		}
+	}
+	return out
+}
+`
+
+func generatedResponseWhitelistBackendGo(p *plan) (string, error) {
+	src := generatedBackendGo(p)
+	if !strings.Contains(src, responseWhitelistBackendTailOld) {
+		return "", fmt.Errorf("backend template marker not found")
+	}
+	return strings.Replace(src, responseWhitelistBackendTailOld, responseWhitelistBackendTailNew, 1), nil
+}
+
+const generatedResponseWhitelistTestGo = `package anchor
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+func TestResponseWhitelistFiltersBody(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(` + "`" + `{"id":"A-1","count":3,"secret":"do-not-leak","nested":{"x":1},"list":[1,2]}` + "`" + `))
+	}))
+	defer srv.Close()
+	b := &Backend{
+		Policy:  Policy{BaseURL: srv.URL, AllowedHosts: []string{strings.TrimPrefix(srv.URL, "http://")}, RatePerMinute: 100},
+		limiter: newRateLimiter(),
+		client:  srv.Client(),
+	}
+	def := ToolDef{Name: "pet.getpet", Method: "GET", Path: "/pets/1", Kind: "http", ResponseWhitelist: true, ResponseFields: []string{"id", "count", "nested", "list"}}
+	out, err := b.CallHTTP(def, map[string]any{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, hasBody := out["body"]; hasBody {
+		t.Fatalf("raw body must not be returned in whitelist mode: %v", out)
+	}
+	rawFields, err := json.Marshal(out["fields"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]any
+	if err := json.Unmarshal(rawFields, &fields); err != nil {
+		t.Fatal(err)
+	}
+	if fields["id"] != "A-1" || fields["count"] != float64(3) {
+		t.Fatalf("whitelisted scalar fields missing: %v", fields)
+	}
+	if _, ok := fields["secret"]; ok {
+		t.Fatalf("non-whitelisted field leaked: %v", fields)
+	}
+	if _, ok := fields["nested"]; ok {
+		t.Fatalf("nested object must not be included: %v", fields)
+	}
+	if _, ok := fields["list"]; ok {
+		t.Fatalf("array field must not be included: %v", fields)
+	}
+	strict := ToolDef{Name: "pet.strict", Method: "GET", Path: "/pets/1", Kind: "http", ResponseWhitelist: true}
+	out, err = b.CallHTTP(strict, map[string]any{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, hasBody := out["body"]; hasBody {
+		t.Fatalf("fail-closed whitelist must omit body: %v", out)
+	}
+	empty, err := json.Marshal(out["fields"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(empty) != "{}" {
+		t.Fatalf("fail-closed whitelist must return empty fields, got %s", empty)
+	}
+}
+`

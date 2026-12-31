@@ -70,6 +70,9 @@ func validateTemplateOptions(opts *Options, tmpl TemplateSpec) *ExitError {
 	if opts.AggregateByTag && tmpl.ID != "openapi" {
 		return &ExitError{Code: 2, Message: "--aggregate-by-tag only applies to the openapi template"}
 	}
+	if opts.ResponseWhitelist && tmpl.ID != "openapi" {
+		return &ExitError{Code: 2, Message: "--response-whitelist only applies to the openapi template"}
+	}
 	return nil
 }
 
@@ -136,15 +139,32 @@ func buildFiles(p *plan) (map[string][]byte, *ExitError) {
 	if err != nil {
 		return nil, &ExitError{Code: 4, Message: "generate tools_gen.go: " + err.Error()}
 	}
+	backendSrc := generatedBackendGo(p)
+	toolsSrc := generatedToolsGo
+	if p.opts.ResponseWhitelist {
+		whitelistBackend, werr := generatedResponseWhitelistBackendGo(p)
+		if werr != nil {
+			return nil, &ExitError{Code: 4, Message: "generate response whitelist backend: " + werr.Error()}
+		}
+		whitelistTools, terr := generatedResponseWhitelistToolsGo()
+		if terr != nil {
+			return nil, &ExitError{Code: 4, Message: "generate response whitelist tools: " + terr.Error()}
+		}
+		backendSrc = whitelistBackend
+		toolsSrc = whitelistTools
+	}
 	goFiles := map[string]string{
 		"cmd/" + p.opts.ID + "-mcp/main.go": generatedMainGo(p),
 		"internal/anchor/meta_gen.go":       meta,
 		"internal/anchor/tools_gen.go":      toolsGen,
-		"internal/anchor/tools.go":          generatedToolsGo,
+		"internal/anchor/tools.go":          toolsSrc,
 		"internal/anchor/policy.go":         generatedPolicyGo,
-		"internal/anchor/backend.go":        generatedBackendGo(p),
+		"internal/anchor/backend.go":        backendSrc,
 		"internal/anchor/server.go":         generatedServerGo,
 		"internal/anchor/server_test.go":    generatedServerTestGo,
+	}
+	if p.opts.ResponseWhitelist {
+		goFiles["internal/anchor/response_whitelist_test.go"] = generatedResponseWhitelistTestGo
 	}
 	if p.tmpl.ID == "sql" {
 		goFiles["internal/anchor/sql_exec.go"] = restoreGeneratedSource(generatedSQLExecGo)
