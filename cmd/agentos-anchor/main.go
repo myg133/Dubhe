@@ -9,6 +9,7 @@ import (
 
 	"agentos/anchor/lint"
 	"agentos/anchor/scaffold"
+	"agentos/anchor/skillpack"
 )
 
 func splitFlagsAndPositional(args []string, valueFlags map[string]bool) ([]string, []string) {
@@ -71,6 +72,9 @@ func usage() {
 	fmt.Fprintln(os.Stderr, "  anchor template list [--json]")
 	fmt.Fprintln(os.Stderr, "  anchor template show <template> [--json]")
 	fmt.Fprintln(os.Stderr, "  anchor skill lint <skill_dir> [--strict] [--json] [--with-desktop] [--anchor-config <file>] [--digest-store <dir>]")
+	fmt.Fprintln(os.Stderr, "  anchor skill pack <skill_dir> [--out <dir>] (--tier <official|system-owner|shared> --key-file <file> --publisher-id <id> [--trust <file>] | --unsigned) [--reviewer <id> --reviewed-at-ms <n> --review-note <text>] [--created-at-ms <n>] [--previous-version-digest <digest>] [--digest-store <dir>] [--anchor-config <file>] [--with-desktop] [--json]")
+	fmt.Fprintln(os.Stderr, "  anchor skill verify <pack_dir|tar.gz> [--trust <file>] [--manifest <file>] [--allow-draft] [--json]")
+	fmt.Fprintln(os.Stderr, "  anchor skill keygen --out <key_file> [--json]")
 }
 
 func printJSON(v any) int {
@@ -177,10 +181,26 @@ func runTemplate(args []string) int {
 }
 
 func runSkill(args []string) int {
-	if len(args) == 0 || args[0] != "lint" {
-		fmt.Fprintln(os.Stderr, "anchor skill: expected subcommand lint")
+	if len(args) == 0 {
+		fmt.Fprintln(os.Stderr, "anchor skill: expected subcommand lint, pack, verify or keygen")
 		return 2
 	}
+	switch args[0] {
+	case "lint":
+		return runSkillLint(args[1:])
+	case "pack":
+		return runSkillPack(args[1:])
+	case "verify":
+		return runSkillVerify(args[1:])
+	case "keygen":
+		return runSkillKeygen(args[1:])
+	default:
+		fmt.Fprintln(os.Stderr, "anchor skill: unknown subcommand", args[0])
+		return 2
+	}
+}
+
+func runSkillLint(args []string) int {
 	fs := flag.NewFlagSet("skill lint", flag.ContinueOnError)
 	var opts lint.Options
 	fs.BoolVar(&opts.Strict, "strict", false, "treat warnings as errors")
@@ -188,7 +208,7 @@ func runSkill(args []string) int {
 	fs.StringVar(&opts.ConfigPath, "anchor-config", "", "path to touchpoint.json for tool contract checks")
 	fs.StringVar(&opts.DigestStore, "digest-store", "", "path to installed skill store for immutable digest check")
 	asJSON := fs.Bool("json", false, "print json report")
-	flagArgs, positional := splitFlagsAndPositional(args[1:], map[string]bool{"anchor-config": true, "digest-store": true})
+	flagArgs, positional := splitFlagsAndPositional(args, map[string]bool{"anchor-config": true, "digest-store": true})
 	if err := fs.Parse(flagArgs); err != nil {
 		return 2
 	}
@@ -209,5 +229,124 @@ func runSkill(args []string) int {
 	if !rep.Passed {
 		return 1
 	}
+	return 0
+}
+
+func printSkillError(prefix string, err error, asJSON bool) int {
+	code := skillpack.ErrorCode(err)
+	message := err.Error()
+	if asJSON {
+		raw, _ := json.MarshalIndent(map[string]any{
+			"ok":          false,
+			"reason_code": code,
+			"message":     message,
+		}, "", "  ")
+		fmt.Println(string(raw))
+		return 1
+	}
+	fmt.Fprintf(os.Stderr, "%s: %s\n", prefix, message)
+	return 1
+}
+
+func runSkillPack(args []string) int {
+	fs := flag.NewFlagSet("skill pack", flag.ContinueOnError)
+	var opts skillpack.PackOptions
+	fs.StringVar(&opts.OutDir, "out", ".", "output directory for archive and pack-manifest.json")
+	fs.StringVar(&opts.Tier, "tier", "", "trust tier: official, system-owner or shared")
+	fs.BoolVar(&opts.Unsigned, "unsigned", false, "produce an explicit unsigned draft package")
+	fs.StringVar(&opts.KeyFile, "key-file", "", "ed25519 publisher private key file")
+	fs.StringVar(&opts.PublisherID, "publisher-id", "", "publisher identity recorded in manifest")
+	fs.StringVar(&opts.TrustFile, "trust", "", "local trust store JSON for signer authorization")
+	fs.StringVar(&opts.Reviewer, "reviewer", "", "human reviewer for shared tier")
+	fs.Int64Var(&opts.ReviewedAtMs, "reviewed-at-ms", 0, "human review timestamp in unix milliseconds for shared tier")
+	fs.StringVar(&opts.ReviewNote, "review-note", "", "human review note for shared tier")
+	fs.Int64Var(&opts.CreatedAtMs, "created-at-ms", 0, "created_at_ms recorded in manifest (default 0 for reproducibility)")
+	fs.StringVar(&opts.PreviousVersionDigest, "previous-version-digest", "", "optional previous version digest")
+	fs.StringVar(&opts.DigestStore, "digest-store", "", "installed skill store for immutable version digest check")
+	fs.StringVar(&opts.AnchorConfig, "anchor-config", "", "optional touchpoint.json for tool contract lint checks")
+	fs.BoolVar(&opts.WithDesktop, "with-desktop", false, "enable desktop territory lint checks")
+	asJSON := fs.Bool("json", false, "print json result")
+	flagArgs, positional := splitFlagsAndPositional(args, map[string]bool{
+		"out": true, "tier": true, "key-file": true, "publisher-id": true, "trust": true,
+		"reviewer": true, "reviewed-at-ms": true, "review-note": true, "created-at-ms": true,
+		"previous-version-digest": true, "digest-store": true, "anchor-config": true,
+	})
+	if err := fs.Parse(flagArgs); err != nil {
+		return 2
+	}
+	if len(positional) != 1 {
+		fmt.Fprintln(os.Stderr, "anchor skill pack: exactly one skill directory required")
+		return 2
+	}
+	opts.SkillDir = positional[0]
+	res, err := skillpack.Pack(opts)
+	if err != nil {
+		return printSkillError("anchor skill pack", err, *asJSON)
+	}
+	if *asJSON {
+		return printJSON(res)
+	}
+	fmt.Printf("packed %s@%s tier=%s draft=%t package_digest=%s archive=%s manifest=%s\n",
+		res.SkillID, res.Version, res.TrustTier, res.Draft, res.PackageDigest, res.ArchivePath, res.ManifestPath)
+	return 0
+}
+
+func runSkillVerify(args []string) int {
+	fs := flag.NewFlagSet("skill verify", flag.ContinueOnError)
+	var opts skillpack.VerifyOptions
+	fs.StringVar(&opts.TrustFile, "trust", "", "local trust store JSON")
+	fs.StringVar(&opts.ManifestPath, "manifest", "", "override pack-manifest.json path")
+	fs.BoolVar(&opts.AllowDraft, "allow-draft", false, "allow structural verification of an explicit unsigned draft")
+	asJSON := fs.Bool("json", false, "print json result")
+	flagArgs, positional := splitFlagsAndPositional(args, map[string]bool{"trust": true, "manifest": true})
+	if err := fs.Parse(flagArgs); err != nil {
+		return 2
+	}
+	if len(positional) != 1 {
+		fmt.Fprintln(os.Stderr, "anchor skill verify: exactly one pack directory or .tar.gz archive required")
+		return 2
+	}
+	opts.Path = positional[0]
+	res, err := skillpack.Verify(opts)
+	if err != nil {
+		if *asJSON {
+			if res != nil {
+				printJSON(res)
+			} else {
+				printSkillError("anchor skill verify", err, true)
+			}
+			return 1
+		}
+		fmt.Fprintln(os.Stderr, "anchor skill verify:", err)
+		return 1
+	}
+	if *asJSON {
+		return printJSON(res)
+	}
+	fmt.Printf("verified %s@%s tier=%s draft=%t mode=%s package_digest=%s archive_verified=%t key_id=%s publisher_id=%s\n",
+		res.SkillID, res.Version, res.TrustTier, res.Draft, res.Mode, res.PackageDigest, res.ArchiveVerified, res.KeyID, res.PublisherID)
+	return 0
+}
+
+func runSkillKeygen(args []string) int {
+	fs := flag.NewFlagSet("skill keygen", flag.ContinueOnError)
+	out := fs.String("out", "", "output ed25519 publisher key file")
+	asJSON := fs.Bool("json", false, "print json result")
+	flagArgs, positional := splitFlagsAndPositional(args, map[string]bool{"out": true})
+	if err := fs.Parse(flagArgs); err != nil {
+		return 2
+	}
+	if len(positional) != 0 {
+		fmt.Fprintln(os.Stderr, "anchor skill keygen: unexpected positional arguments")
+		return 2
+	}
+	info, err := skillpack.GenerateKeyFile(*out)
+	if err != nil {
+		return printSkillError("anchor skill keygen", err, *asJSON)
+	}
+	if *asJSON {
+		return printJSON(info)
+	}
+	fmt.Printf("generated publisher key key_id=%s path=%s public_key=%s\n", info.KeyID, info.Path, info.PublicKey)
 	return 0
 }

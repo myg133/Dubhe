@@ -84,6 +84,10 @@ func rulesDigest(defs []ruleDef) string {
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
+func ComputeReportDigest(rep Report) string {
+	return reportDigest(rep)
+}
+
 func reportDigest(rep Report) string {
 	cp := rep
 	cp.ReportDigest = ""
