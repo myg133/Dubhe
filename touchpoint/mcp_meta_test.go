@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	pb "agentos/var/gen/proto/touchpoint/v1"
 )
 
 func TestMCPCallToolWithMeta(t *testing.T) {
@@ -46,5 +48,23 @@ func TestMCPCallToolWithMeta(t *testing.T) {
 	}
 	if _, exists := got["_meta"]; exists {
 		t.Fatalf("legacy CallTool must not send _meta: %v", got)
+	}
+}
+
+func TestToolCallMeta(t *testing.T) {
+	meta := toolCallMeta(&pb.Command{CommandId: "cmd-1", Approval: &pb.ApprovalCredential{ApprovalId: "apr-1"}})
+	if meta["command_ref"] != "cmd-1" || meta["approval_ref"] != "apr-1" {
+		t.Fatalf("toolCallMeta refs unexpected: %v", meta)
+	}
+	empty := toolCallMeta(&pb.Command{})
+	if len(empty) != 0 {
+		t.Fatalf("empty command must yield empty meta: %v", empty)
+	}
+	noApproval := toolCallMeta(&pb.Command{CommandId: "cmd-2"})
+	if noApproval["command_ref"] != "cmd-2" {
+		t.Fatalf("command ref missing: %v", noApproval)
+	}
+	if _, ok := noApproval["approval_ref"]; ok {
+		t.Fatalf("approval_ref must be omitted without approval: %v", noApproval)
 	}
 }

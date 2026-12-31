@@ -153,7 +153,7 @@ func TestScaffoldCLISudoAndCapabilityWhitelist(t *testing.T) {
 			SideEffect: "reversible_write", Sensitivity: "S2", Approval: "per_call", Confirm: true,
 			Rollback: "none",
 			Sudo: &cliImportSudo{
-				Enabled: true, Binary: "/usr/bin/sudo", User: "root",
+				Enabled: true, Binary: "/usr/bin/sudo", BinarySHA256: strings.Repeat("b", 64), User: "root",
 				Rules: [][]string{{"/usr/bin/systemctl", "restart", "{unit}"}},
 			},
 		},
@@ -210,32 +210,82 @@ func TestScaffoldCLISudoAndCapabilityWhitelist(t *testing.T) {
 	}
 }
 
+func TestBuildServiceFileElevationModes(t *testing.T) {
+	sha := strings.Repeat("b", 64)
+	base := func() *plan {
+		return &plan{opts: Options{ID: "svc-anchor"}, port: 18090, tmpl: TemplateSpec{ID: "cli"}}
+	}
+	plain := buildServiceFile(base())
+	if !strings.Contains(plain, "NoNewPrivileges=true\n") || !strings.Contains(plain, "CapabilityBoundingSet=\n") {
+		t.Fatalf("plain unit hardening unexpected: %s", plain)
+	}
+	sudoPlan := base()
+	sudoPlan.cliImport = &cliImportPlan{Manifest: cliImportManifest{CLICommands: []cliImportCommand{
+		{ID: "restart", Executable: "/usr/bin/systemctl", ExecutableSHA256: sha, Sudo: &cliImportSudo{Enabled: true, BinarySHA256: sha, Rules: [][]string{{"/usr/bin/systemctl", "restart", "cron.service"}}}},
+	}}}
+	sudoUnit := buildServiceFile(sudoPlan)
+	if !strings.Contains(sudoUnit, "NoNewPrivileges=false\n") || strings.Contains(sudoUnit, "CapabilityBoundingSet=\n") {
+		t.Fatalf("sudo unit must disable NNP and avoid empty bounding set: %s", sudoUnit)
+	}
+	capPlan := base()
+	capPlan.cliImport = &cliImportPlan{Manifest: cliImportManifest{CLICommands: []cliImportCommand{
+		{ID: "net", Executable: "/usr/bin/ss", ExecutableSHA256: sha, ArgTemplate: []string{"-lnt"}, Cwd: "/", TimeoutMs: 1000, MaxOutputBytes: 1024, SideEffect: "read_only", Sensitivity: "S1", Capabilities: []string{"CAP_NET_BIND_SERVICE"}},
+	}}}
+	capUnit := buildServiceFile(capPlan)
+	if !strings.Contains(capUnit, "NoNewPrivileges=true\n") || !strings.Contains(capUnit, "CapabilityBoundingSet=CAP_NET_BIND_SERVICE\n") || !strings.Contains(capUnit, "AmbientCapabilities=CAP_NET_BIND_SERVICE\n") {
+		t.Fatalf("capability unit must grant bounded/ambient cap: %s", capUnit)
+	}
+}
+
 func TestScaffoldCLIRejectsBadSudoAndCapabilities(t *testing.T) {
+	sha := strings.Repeat("b", 64)
 	cases := []struct {
 		name string
 		mod  func(*cliImportCommand)
 	}{
 		{"wildcard_rule", func(c *cliImportCommand) {
-			c.Sudo = &cliImportSudo{Enabled: true, Rules: [][]string{{"/usr/bin/systemctl", "restart", "*"}}}
+			c.Sudo = &cliImportSudo{Enabled: true, BinarySHA256: sha, Rules: [][]string{{"/usr/bin/systemctl", "restart", "*"}}}
 		}},
 		{"all_rule", func(c *cliImportCommand) {
-			c.Sudo = &cliImportSudo{Enabled: true, Rules: [][]string{{"/usr/bin/systemctl", "ALL"}}}
+			c.Sudo = &cliImportSudo{Enabled: true, BinarySHA256: sha, Rules: [][]string{{"/usr/bin/systemctl", "ALL"}}}
 		}},
 		{"shell_rule", func(c *cliImportCommand) {
 			c.Executable = "/bin/bash"
-			c.Sudo = &cliImportSudo{Enabled: true, Rules: [][]string{{"/bin/bash", "-c", "id"}}}
+			c.Sudo = &cliImportSudo{Enabled: true, BinarySHA256: sha, Rules: [][]string{{"/bin/bash", "-c", "id"}}}
+		}},
+		{"python312_rule", func(c *cliImportCommand) {
+			c.Executable = "/usr/bin/python3.12"
+			c.Sudo = &cliImportSudo{Enabled: true, BinarySHA256: sha, Rules: [][]string{{"/usr/bin/python3.12"}}}
+		}},
+		{"perl5_rule", func(c *cliImportCommand) {
+			c.Executable = "/usr/bin/perl5"
+			c.Sudo = &cliImportSudo{Enabled: true, BinarySHA256: sha, Rules: [][]string{{"/usr/bin/perl5"}}}
+		}},
+		{"awk_rule", func(c *cliImportCommand) {
+			c.Executable = "/usr/bin/awk"
+			c.Sudo = &cliImportSudo{Enabled: true, BinarySHA256: sha, Rules: [][]string{{"/usr/bin/awk"}}}
+		}},
+		{"busybox_rule", func(c *cliImportCommand) {
+			c.Executable = "/bin/busybox"
+			c.Sudo = &cliImportSudo{Enabled: true, BinarySHA256: sha, Rules: [][]string{{"/bin/busybox"}}}
 		}},
 		{"placeholder_without_enum", func(c *cliImportCommand) {
 			c.Params["arg"] = cliImportParam{Type: "string"}
 			c.ArgTemplate = append(c.ArgTemplate, "{arg}")
-			c.Sudo = &cliImportSudo{Enabled: true, Rules: [][]string{{"/usr/bin/systemctl", "restart", "{arg}"}}}
+			c.Sudo = &cliImportSudo{Enabled: true, BinarySHA256: sha, Rules: [][]string{{"/usr/bin/systemctl", "restart", "{arg}"}}}
+		}},
+		{"missing_binary_sha", func(c *cliImportCommand) {
+			c.Sudo = &cliImportSudo{Enabled: true, Rules: [][]string{{"/usr/bin/systemctl", "restart", "cron.service"}}}
+		}},
+		{"bad_binary_sha", func(c *cliImportCommand) {
+			c.Sudo = &cliImportSudo{Enabled: true, BinarySHA256: "abc", Rules: [][]string{{"/usr/bin/systemctl", "restart", "cron.service"}}}
 		}},
 		{"unknown_capability", func(c *cliImportCommand) {
 			c.Capabilities = []string{"CAP_UNKNOWN"}
 		}},
 		{"sudo_and_capability", func(c *cliImportCommand) {
 			c.Capabilities = []string{"CAP_KILL"}
-			c.Sudo = &cliImportSudo{Enabled: true, Rules: [][]string{{"/usr/bin/systemctl", "restart", "cron.service"}}}
+			c.Sudo = &cliImportSudo{Enabled: true, BinarySHA256: sha, Rules: [][]string{{"/usr/bin/systemctl", "restart", "cron.service"}}}
 		}},
 	}
 	for _, tc := range cases {
@@ -252,6 +302,28 @@ func TestScaffoldCLIRejectsBadSudoAndCapabilities(t *testing.T) {
 		}
 	}
 }
+
+func TestScaffoldCLISudoEnumInjectionRejected(t *testing.T) {
+	sha := strings.Repeat("b", 64)
+	badValues := []string{"cron.service\nALL", "cron.service,/bin/sh", "ALL", "all", "cron service", "a=b", "a:b", "a[b]", "a*b", "a?b", "{unit}"}
+	for _, bad := range badValues {
+		m := sampleCLIImportManifest()
+		c := &m.CLICommands[1]
+		c.Params["unit"] = cliImportParam{Type: "string", Enum: []string{"cron.service", bad}, MaxLength: intPtr(128)}
+		c.Sudo = &cliImportSudo{Enabled: true, Binary: "/usr/bin/sudo", BinarySHA256: sha, User: "root", Rules: [][]string{{"/usr/bin/systemctl", "restart", "{unit}"}}}
+		manifestDir := writeCLIManifestForTest(t, m)
+		opts := validBlankOpts(t)
+		opts.Template = "cli"
+		opts.ID = "bad-cli-anchor"
+		opts.System = "ops"
+		opts.CLICommands = manifestDir
+		if _, err := New(opts); err == nil || err.Code != 2 {
+			t.Fatalf("bad enum %q expected exit 2, got %+v", bad, err)
+		}
+	}
+}
+
+func intPtr(v int) *int { return &v }
 
 func TestScaffoldCLITemplateRejectsBadManifest(t *testing.T) {
 	m := sampleCLIImportManifest()

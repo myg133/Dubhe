@@ -21,10 +21,11 @@ type cliImportParam struct {
 }
 
 type cliImportSudo struct {
-	Enabled bool       `json:"enabled"`
-	Binary  string     `json:"binary,omitempty"`
-	User    string     `json:"user,omitempty"`
-	Rules   [][]string `json:"rules,omitempty"`
+	Enabled      bool       `json:"enabled"`
+	Binary       string     `json:"binary,omitempty"`
+	BinarySHA256 string     `json:"binary_sha256,omitempty"`
+	User         string     `json:"user,omitempty"`
+	Rules        [][]string `json:"rules,omitempty"`
 }
 
 type cliImportCommand struct {
@@ -429,6 +430,9 @@ func cliImportValidateSudoBinary(s *cliImportSudo) error {
 	if len(bin) > 1024 || strings.ContainsRune(bin, 0) || strings.ContainsAny(bin, "\r\n*?") || !isAbsManifestPath(bin) || strings.Contains(bin, "..") {
 		return errors.New("invalid sudo binary path")
 	}
+	if !cliImpSHA256Pattern.MatchString(strings.ToLower(s.BinarySHA256)) {
+		return errors.New("sudo binary_sha256 must be 64 lowercase hex characters")
+	}
 	return nil
 }
 
@@ -442,7 +446,13 @@ func cliImportValidateSudoRule(c *cliImportCommand, rule []string) error {
 	if cliImportForbiddenSudoExe(strings.ToLower(cliImportBase(rule[0]))) {
 		return errors.New("sudo rule forbids shell or interpreter executable")
 	}
-	for _, tok := range rule {
+	for i, tok := range rule {
+		if i == 0 {
+			if !cliImportSudoExecTokenValid(tok) {
+				return errors.New("invalid sudo rule token")
+			}
+			continue
+		}
 		if err := cliImportValidateSudoToken(c, tok); err != nil {
 			return err
 		}
@@ -461,8 +471,25 @@ func cliImportBase(p string) string {
 	return p[idx+1:]
 }
 
+func cliImportSudoExecTokenValid(tok string) bool {
+	if tok == "" || len(tok) > 1024 || strings.ContainsRune(tok, 0) || strings.ContainsAny(tok, "\r\n\t ,=[]{}*?") {
+		return false
+	}
+	return !strings.EqualFold(tok, "ALL")
+}
+
+func cliImportSudoValueTokenValid(tok string) bool {
+	if tok == "" || len(tok) > 256 || strings.ContainsRune(tok, 0) || strings.ContainsAny(tok, "\r\n\t ,:=[]{}*?") {
+		return false
+	}
+	if strings.EqualFold(tok, "ALL") {
+		return false
+	}
+	return true
+}
+
 func cliImportValidateSudoToken(c *cliImportCommand, tok string) error {
-	if tok == "" || len(tok) > 256 || strings.ContainsRune(tok, 0) || strings.ContainsAny(tok, "\r\n\t *?[]") {
+	if tok == "" || len(tok) > 256 || strings.ContainsRune(tok, 0) {
 		return errors.New("invalid sudo rule token")
 	}
 	if strings.EqualFold(tok, "ALL") {
@@ -473,19 +500,39 @@ func cliImportValidateSudoToken(c *cliImportCommand, tok string) error {
 			return errors.New("malformed sudo placeholder")
 		}
 		name := tok[1 : len(tok)-1]
+		if !cliImpParamPattern.MatchString(name) {
+			return errors.New("invalid sudo placeholder name")
+		}
 		p, ok := c.Params[name]
 		if !ok || len(p.Enum) == 0 {
 			return errors.New("sudo placeholder requires enum param")
 		}
+		return nil
+	}
+	if !cliImportSudoValueTokenValid(tok) {
+		return errors.New("invalid sudo rule token")
 	}
 	return nil
 }
 
 func cliImportForbiddenSudoExe(base string) bool {
-	switch base {
+	b := strings.ToLower(strings.TrimSuffix(base, ".exe"))
+	switch b {
 	case "sh", "bash", "zsh", "dash", "ksh", "fish", "csh", "tcsh", "env", "sudo", "su", "doas",
-		"python", "python3", "perl", "ruby", "php", "node", "cmd", "cmd.exe", "powershell", "powershell.exe", "pwsh", "pwsh.exe":
+		"awk", "gawk", "mawk", "nawk", "busybox", "nodejs", "deno", "bun", "tclsh", "wish", "luajit", "Rscript":
 		return true
+	}
+	prefixes := []string{"python", "perl", "ruby", "php", "node", "lua", "pwsh", "powershell", "cmd", "awk"}
+	for _, p := range prefixes {
+		if b == p {
+			return true
+		}
+		if strings.HasPrefix(b, p) && len(b) > len(p) {
+			c := b[len(p)]
+			if (c >= '0' && c <= '9') || c == '.' || c == '-' || c == '_' {
+				return true
+			}
+		}
 	}
 	return false
 }
@@ -505,21 +552,38 @@ func cliImportExpandSudoRules(c *cliImportCommand) ([][]string, error) {
 	return out, nil
 }
 
+func cliImportSudoTokenValues(c *cliImportCommand, tok string) ([]string, error) {
+	if !strings.HasPrefix(tok, "{") || !strings.HasSuffix(tok, "}") {
+		return []string{tok}, nil
+	}
+	name := tok[1 : len(tok)-1]
+	p, ok := c.Params[name]
+	if !ok || len(p.Enum) == 0 {
+		return nil, errors.New("sudo placeholder requires enum param")
+	}
+	return p.Enum, nil
+}
+
+func cliImportSudoExpandedValueValid(idx int, v string) bool {
+	if idx == 0 {
+		return cliImportSudoExecTokenValid(v)
+	}
+	return cliImportSudoValueTokenValid(v)
+}
+
 func cliImportExpandOneSudoRule(c *cliImportCommand, rule []string) ([][]string, error) {
 	acc := [][]string{{}}
-	for _, tok := range rule {
-		values := []string{tok}
-		if strings.HasPrefix(tok, "{") && strings.HasSuffix(tok, "}") {
-			name := tok[1 : len(tok)-1]
-			p, ok := c.Params[name]
-			if !ok || len(p.Enum) == 0 {
-				return nil, errors.New("sudo placeholder requires enum param")
-			}
-			values = p.Enum
+	for idx, tok := range rule {
+		values, err := cliImportSudoTokenValues(c, tok)
+		if err != nil {
+			return nil, err
 		}
 		next := make([][]string, 0, len(acc)*len(values))
 		for _, prefix := range acc {
 			for _, v := range values {
+				if !cliImportSudoExpandedValueValid(idx, v) {
+					return nil, errors.New("sudo rule expanded value invalid")
+				}
 				row := append([]string(nil), prefix...)
 				row = append(row, v)
 				next = append(next, row)
@@ -528,6 +592,21 @@ func cliImportExpandOneSudoRule(c *cliImportCommand, rule []string) ([][]string,
 		acc = next
 	}
 	return acc, nil
+}
+
+func cliImportSudoRuleTokensSafe(rule []string) bool {
+	for i, tok := range rule {
+		if i == 0 {
+			if !cliImportSudoExecTokenValid(tok) {
+				return false
+			}
+			continue
+		}
+		if !cliImportSudoValueTokenValid(tok) {
+			return false
+		}
+	}
+	return true
 }
 
 func cliImportSudoersContent(p *plan) string {
@@ -549,6 +628,9 @@ func cliImportSudoersContent(p *plan) string {
 			runas = "root"
 		}
 		for _, rule := range expanded {
+			if len(rule) == 0 || !cliImportSudoRuleTokensSafe(rule) {
+				return ""
+			}
 			line := "agentos-tp ALL=(" + runas + ") NOPASSWD: " + strings.Join(rule, " ")
 			if !seen[line] {
 				seen[line] = true

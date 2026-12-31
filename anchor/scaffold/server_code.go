@@ -372,11 +372,27 @@ func (b *Backend) Invoke(def ToolDef, args map[string]any) (map[string]any, erro
 }
 
 func (b *Backend) InvokeWithMeta(def ToolDef, args map[string]any, meta AuditMeta) (map[string]any, error) {
+	if aerr := b.auditIntent(def, args, meta); aerr != nil {
+		return nil, errors.New("local_audit_failed")
+	}
 	res, callErr := b.invokeTool(def, args)
 	if aerr := b.recordAudit(def, args, res, callErr, meta); aerr != nil {
 		return nil, errors.New("local_audit_failed")
 	}
 	return res, callErr
+}
+
+func (b *Backend) auditIntent(def ToolDef, args map[string]any, meta AuditMeta) error {
+	if b.audit == nil {
+		return nil
+	}
+	_, err := b.audit.Append(AuditRecord{
+		EventType: "tool_call", Tool: def.Name, ToolKind: def.Kind,
+		Decision: "pending", Outcome: "started",
+		ArgsDigest: auditDigestValue(args), CommandRef: meta.CommandRef,
+		ApprovalRef: meta.ApprovalRef, SessionRef: meta.SessionRef,
+	})
+	return err
 }
 
 func (b *Backend) invokeTool(def ToolDef, args map[string]any) (map[string]any, error) {
@@ -410,14 +426,11 @@ func (b *Backend) recordAudit(def ToolDef, args map[string]any, res map[string]a
 		ApprovalRef: meta.ApprovalRef, SessionRef: meta.SessionRef,
 	}
 	if callErr != nil {
-		reason := callErr.Error()
-		if len(reason) > 300 {
-			reason = reason[:300]
-		}
-		rec.Reason = reason
+		raw := callErr.Error()
+		rec.Reason = auditSafeReason(raw)
 		rec.Decision = "allowed"
 		rec.Outcome = "failed"
-		if auditIsDenial(reason) {
+		if auditIsDenial(raw) {
 			rec.Decision = "denied"
 			rec.Outcome = "denied"
 		}
@@ -622,6 +635,7 @@ const generatedServerGo = `package anchor
 import (
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"strconv"
 )
@@ -677,7 +691,21 @@ func (s *Server) Handler() http.Handler {
 	return mux
 }
 
+func auditLoopbackRemote(remoteAddr string) bool {
+	host, _, err := net.SplitHostPort(remoteAddr)
+	if err != nil {
+		return false
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
 func (s *Server) handleAuditExport(w http.ResponseWriter, r *http.Request) {
+	if !auditLoopbackRemote(r.RemoteAddr) {
+		w.WriteHeader(http.StatusForbidden)
+		writeJSON(w, map[string]any{"ok": false, "error": "loopback_only"})
+		return
+	}
 	afterSeq := uint64(0)
 	if raw := r.URL.Query().Get("after_seq"); raw != "" {
 		v, err := strconv.ParseUint(raw, 10, 64)

@@ -43,6 +43,7 @@ func TestAnchorAuditChainAndReconcile(t *testing.T) {
 	deniedArgs, _ := sign.DigestValue(map[string]any{"id": "bad"})
 	recs := buildAnchorRecords(t, []AnchorAuditRecord{
 		{TimestampMs: 1000, EventType: "anchor_init", Tool: "anchor.init", Decision: "allowed", Outcome: "started"},
+		{TimestampMs: 1050, EventType: "tool_call", Tool: "erp.order_lookup", Decision: "pending", Outcome: "started", ArgsDigest: argsDigest},
 		{TimestampMs: 1100, EventType: "tool_call", Tool: "erp.order_lookup", Decision: "allowed", Outcome: "succeeded", ArgsDigest: argsDigest, ResultDigest: resultDigest},
 		{TimestampMs: 1200, EventType: "tool_call", Tool: "erp.order_update", Decision: "denied", Outcome: "denied", Reason: "out_of_territory", ArgsDigest: deniedArgs},
 	})
@@ -122,5 +123,34 @@ func TestAnchorAuditJSONLParse(t *testing.T) {
 	parsed, err := ParseAnchorAuditJSONL(raw)
 	if err != nil || len(parsed) != 1 || parsed[0].Seq != 1 {
 		t.Fatalf("parse jsonl failed: %+v %v", parsed, err)
+	}
+	if _, err := ParseAnchorAuditJSONL([]byte(`{"seq":1} trailing`)); err == nil {
+		t.Fatalf("trailing bytes must be rejected")
+	}
+}
+
+func TestAnchorAuditZeroTimestampFailsReconcile(t *testing.T) {
+	argsDigest, _ := sign.DigestValue(map[string]any{"x": 1})
+	resultDigest, _ := sign.DigestValue(map[string]any{"ok": true})
+	zeroLocal := buildAnchorRecords(t, []AnchorAuditRecord{
+		{TimestampMs: 0, EventType: "tool_call", Tool: "sys.read", Decision: "allowed", Outcome: "succeeded", ArgsDigest: argsDigest, ResultDigest: resultDigest},
+	})
+	exp, err := AnchorExportFromRecords(zeroLocal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	core := []Record{{EventType: TypeReceipt, TouchpointID: "erp-anchor", ReceiptID: "rcpt-1", Decision: "allowed", ArgsDigest: argsDigest, ResultDigest: resultDigest, Detail: "outcome=succeeded reason=", TimestampMs: 5000}}
+	rep := ReconcileAnchorAudit(core, exp, AnchorReconcileOptions{MaxSkewMs: 1000})
+	if rep.OK || rep.Matched != 0 || len(rep.LocalOnlySeqs) != 1 {
+		t.Fatalf("zero local timestamp must fail reconciliation: %+v", rep)
+	}
+	positiveLocal := buildAnchorRecords(t, []AnchorAuditRecord{
+		{TimestampMs: 5000, EventType: "tool_call", Tool: "sys.read", Decision: "allowed", Outcome: "succeeded", ArgsDigest: argsDigest, ResultDigest: resultDigest},
+	})
+	exp2, _ := AnchorExportFromRecords(positiveLocal)
+	coreZero := []Record{{EventType: TypeReceipt, TouchpointID: "erp-anchor", ReceiptID: "rcpt-2", Decision: "allowed", ArgsDigest: argsDigest, ResultDigest: resultDigest, Detail: "outcome=succeeded reason=", TimestampMs: 0}}
+	rep2 := ReconcileAnchorAudit(coreZero, exp2, AnchorReconcileOptions{MaxSkewMs: 1000})
+	if rep2.OK || rep2.Matched != 0 || len(rep2.CoreOnlyReceiptID) != 1 {
+		t.Fatalf("zero core timestamp must fail reconciliation: %+v", rep2)
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"strings"
 )
 
@@ -101,6 +102,9 @@ func ParseAnchorAuditJSONL(raw []byte) ([]AnchorAuditRecord, error) {
 		if err := dec.Decode(&rec); err != nil {
 			return nil, err
 		}
+		if err := dec.Decode(&struct{}{}); err != io.EOF {
+			return nil, errors.New("anchor audit line has trailing data")
+		}
 		recs = append(recs, rec)
 	}
 	return recs, nil
@@ -195,7 +199,7 @@ func anchorCoreReceiptEntries(records []Record, anchorID string) []*coreReceiptE
 
 func anchorSkewOK(localMs, coreMs, maxSkew int64) bool {
 	if maxSkew <= 0 || localMs <= 0 || coreMs <= 0 {
-		return true
+		return false
 	}
 	diff := localMs - coreMs
 	if diff < 0 {
@@ -241,7 +245,7 @@ func ReconcileAnchorAudit(records []Record, export AnchorAuditExport, opts Ancho
 	entries := anchorCoreReceiptEntries(records, export.AnchorID)
 	report.CoreReceiptCount = len(entries)
 	for _, local := range export.Records {
-		if local.EventType != "tool_call" {
+		if local.EventType != "tool_call" || local.Outcome == "started" {
 			continue
 		}
 		report.LocalCount++

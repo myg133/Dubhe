@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -99,6 +100,9 @@ func decodeAuditLines(raw []byte) ([]AuditRecord, error) {
 		if err := dec.Decode(&rec); err != nil {
 			return nil, err
 		}
+		if err := dec.Decode(&struct{}{}); err != io.EOF {
+			return nil, errors.New("audit_line_trailing")
+		}
 		recs = append(recs, rec)
 	}
 	return recs, nil
@@ -125,6 +129,14 @@ func NewAuditLog(path string) (*AuditLog, error) {
 		return nil, errors.New("audit_path_empty")
 	}
 	a := &AuditLog{path: p, lastHash: auditGenesisHash()}
+	if info, statErr := os.Stat(p); statErr == nil {
+		if info.IsDir() {
+			return nil, errors.New("audit_path_invalid")
+		}
+		if chErr := os.Chmod(p, 0o600); chErr != nil {
+			return nil, chErr
+		}
+	}
 	raw, err := os.ReadFile(p)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -307,7 +319,7 @@ var auditDenialExact = map[string]bool{
 	"local_estop": true, "local_rate_limited": true, "out_of_territory": true,
 	"command_not_declared": true, "template_not_declared": true,
 	"executable_invalid": true, "executable_hash_mismatch": true,
-	"sudo_not_allowed": true, "sudo_unsupported": true, "sudo_unavailable": true,
+	"sudo_not_allowed": true, "sudo_unsupported": true, "sudo_unavailable": true, "sudo_hash_mismatch": true,
 	"capability_not_allowed": true, "capability_unsupported": true,
 	"invalid_path_parameter": true, "invalid_header_value": true, "invalid_request": true,
 	"invalid_request_body": true, "base_url_not_configured": true, "base_url_invalid": true,
@@ -332,6 +344,26 @@ func auditIsDenial(reason string) bool {
 		}
 	}
 	return false
+}
+
+func auditSafeReason(reason string) string {
+	r := strings.TrimSpace(reason)
+	if idx := strings.IndexByte(r, ':'); idx >= 0 {
+		r = r[:idx]
+	}
+	if r == "" {
+		return "tool_error"
+	}
+	for _, c := range r {
+		if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-' {
+			continue
+		}
+		return "tool_error"
+	}
+	if len(r) > 64 {
+		r = r[:64]
+	}
+	return r
 }
 
 func auditRefValue(v any) string {
@@ -374,7 +406,9 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -418,15 +452,15 @@ func TestAuditLocalChainExportAndRestart(t *testing.T) {
 	if err != nil || !export.OK || !export.Chain.Valid {
 		t.Fatalf("export invalid: %+v %v", export, err)
 	}
-	if export.Count != 2 || export.Records[0].EventType != "anchor_init" || export.Records[1].Reason != "local_estop" {
+	if export.Count != 3 || export.Records[0].EventType != "anchor_init" || export.Records[1].Outcome != "started" || export.Records[2].Reason != "local_estop" {
 		t.Fatalf("unexpected audit records: %+v", export.Records)
 	}
 	wantArgs, _ := auditDigestJSON([]byte("{\"order\":\"A-1\"}"))
-	if export.Records[1].ArgsDigest != wantArgs {
-		t.Fatalf("args digest mismatch: %s != %s", export.Records[1].ArgsDigest, wantArgs)
+	if export.Records[1].ArgsDigest != wantArgs || export.Records[2].ArgsDigest != wantArgs {
+		t.Fatalf("args digest mismatch: %+v", export.Records)
 	}
-	if export.Records[1].Decision != "denied" || export.Records[1].Outcome != "denied" {
-		t.Fatalf("estop denial classification wrong: %+v", export.Records[1])
+	if export.Records[2].Decision != "denied" || export.Records[2].Outcome != "denied" {
+		t.Fatalf("estop denial classification wrong: %+v", export.Records[2])
 	}
 	raw, err := json.Marshal(export)
 	if err != nil {
@@ -440,10 +474,10 @@ func TestAuditLocalChainExportAndRestart(t *testing.T) {
 		t.Fatalf("restart backend: %v", err)
 	}
 	export2, err := b2.AuditExport(0, 100)
-	if err != nil || !export2.Chain.Valid || export2.Total != 3 {
+	if err != nil || !export2.Chain.Valid || export2.Total != 4 {
 		t.Fatalf("restart chain invalid: %+v %v", export2, err)
 	}
-	if export2.Records[2].PrevHash != export.Records[1].RecordHash {
+	if export2.Records[3].PrevHash != export.Records[2].RecordHash {
 		t.Fatalf("restart chain not linked: %+v", export2.Records)
 	}
 }
@@ -522,17 +556,17 @@ func TestAuditExportEndpointAndMetaRefs(t *testing.T) {
 	if err := json.NewDecoder(expResp.Body).Decode(&export); err != nil {
 		t.Fatal(err)
 	}
-	if !export.OK || !export.Chain.Valid || export.Count != 2 {
+	if !export.OK || !export.Chain.Valid || export.Count != 3 {
 		t.Fatalf("unexpected export: %+v", export)
 	}
-	rec := export.Records[1]
+	rec := export.Records[2]
 	if rec.Tool != System+".health" || rec.CommandRef != "cmd-abc123" || rec.ApprovalRef != "apr-def456" || rec.SessionRef != "ses-001" {
 		t.Fatalf("audit refs/tool missing: %+v", rec)
 	}
 	if rec.ResultDigest == "" || rec.ArgsDigest == "" {
 		t.Fatalf("audit digests missing: %+v", rec)
 	}
-	pageResp, err := http.Get(srv.URL + "/audit/export?after_seq=1&limit=10")
+	pageResp, err := http.Get(srv.URL + "/audit/export?after_seq=2&limit=10")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -541,7 +575,7 @@ func TestAuditExportEndpointAndMetaRefs(t *testing.T) {
 	if err := json.NewDecoder(pageResp.Body).Decode(&page); err != nil {
 		t.Fatal(err)
 	}
-	if page.Count != 1 || page.Records[0].Seq != 2 {
+	if page.Count != 1 || page.Records[0].Seq != 3 {
 		t.Fatalf("after_seq paging wrong: %+v", page)
 	}
 }
@@ -572,6 +606,78 @@ func TestAuditReconcileDump(t *testing.T) {
 	}
 	if err := os.WriteFile(dumpPath, raw, 0o600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestAuditFailurePreventsSideEffect(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+	dir := t.TempDir()
+	auditPath := filepath.Join(dir, "audit.jsonl")
+	host := strings.TrimPrefix(srv.URL, "http://")
+	rawPolicy, _ := json.Marshal(map[string]any{
+		"rate_per_minute": 100, "audit_file": auditPath,
+		"base_url": srv.URL, "allowed_hosts": []string{host},
+	})
+	policyPath := filepath.Join(dir, "policy.json")
+	if err := os.WriteFile(policyPath, rawPolicy, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	b, err := NewBackend(policyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(auditPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(auditPath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_, err = b.Invoke(ToolDef{Name: System + ".probe", Kind: "http", Method: "GET", Path: "/probe"}, map[string]any{})
+	if err == nil || err.Error() != "local_audit_failed" {
+		t.Fatalf("expected local_audit_failed, got %v", err)
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("side effect executed despite audit failure: hits=%d", hits.Load())
+	}
+}
+
+func TestAuditSafeReasonLineTrailingLoopbackAndPerm(t *testing.T) {
+	if got := auditSafeReason("invalid_argument:password=supersecret"); got != "invalid_argument" {
+		t.Fatalf("unsafe reason leaked: %q", got)
+	}
+	if got := auditSafeReason("command_exit_nonzero:3"); got != "command_exit_nonzero" {
+		t.Fatalf("exit reason unexpected: %q", got)
+	}
+	if got := auditSafeReason("mcp error: secret=1"); got != "tool_error" {
+		t.Fatalf("unsafe raw reason accepted: %q", got)
+	}
+	if _, err := decodeAuditLines([]byte("{\"seq\":1} trailing\n")); err == nil {
+		t.Fatalf("trailing bytes after json line must be rejected")
+	}
+	if auditLoopbackRemote("192.0.2.1:1234") || !auditLoopbackRemote("127.0.0.1:1234") || !auditLoopbackRemote("[::1]:1234") {
+		t.Fatalf("loopback remote classification wrong")
+	}
+	dir := t.TempDir()
+	p := filepath.Join(dir, "perm-audit.jsonl")
+	if err := os.WriteFile(p, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewAuditLog(p); err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" {
+		info, err := os.Stat(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm() != 0o600 {
+			t.Fatalf("existing audit file not tightened to 0600: %o", info.Mode().Perm())
+		}
 	}
 }
 `

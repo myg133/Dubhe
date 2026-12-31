@@ -103,8 +103,32 @@ func buildCoreSnippet(p *plan) map[string]any {
 	}
 }
 
+func cliElevationNeeds(p *plan) (bool, []string) {
+	needSudo := false
+	caps := map[string]bool{}
+	if p.cliImport != nil {
+		for _, c := range p.cliImport.Manifest.CLICommands {
+			if c.Sudo != nil && c.Sudo.Enabled {
+				needSudo = true
+			}
+			for _, capName := range c.Capabilities {
+				if capName != "" {
+					caps[capName] = true
+				}
+			}
+		}
+	}
+	list := make([]string, 0, len(caps))
+	for name := range caps {
+		list = append(list, name)
+	}
+	sort.Strings(list)
+	return needSudo, list
+}
+
 func buildServiceFile(p *plan) string {
 	var b strings.Builder
+	needSudo, caps := cliElevationNeeds(p)
 	b.WriteString("[Unit]\n")
 	b.WriteString("Description=Agent OS anchor " + p.opts.ID + " MCP server\n")
 	b.WriteString("After=network-online.target\n")
@@ -113,11 +137,23 @@ func buildServiceFile(p *plan) string {
 	b.WriteString("Type=simple\n")
 	b.WriteString("User=agentos-tp\n")
 	b.WriteString("Group=agentos-tp\n")
-	b.WriteString("NoNewPrivileges=true\n")
+	if needSudo {
+		b.WriteString("NoNewPrivileges=false\n")
+	} else {
+		b.WriteString("NoNewPrivileges=true\n")
+	}
 	b.WriteString("PrivateTmp=true\n")
 	b.WriteString("ProtectSystem=strict\n")
 	b.WriteString("ProtectHome=true\n")
-	b.WriteString("CapabilityBoundingSet=\n")
+	if len(caps) > 0 && !needSudo {
+		joined := strings.Join(caps, " ")
+		b.WriteString("CapabilityBoundingSet=" + joined + "\n")
+		b.WriteString("AmbientCapabilities=" + joined + "\n")
+	} else if len(caps) > 0 && needSudo {
+		b.WriteString("AmbientCapabilities=" + strings.Join(caps, " ") + "\n")
+	} else if !needSudo {
+		b.WriteString("CapabilityBoundingSet=\n")
+	}
 	b.WriteString("RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX\n")
 	b.WriteString("ReadWritePaths=/var/lib/agentos/" + p.opts.ID + "\n")
 	if p.tmpl.ID == "sql" {
@@ -173,7 +209,7 @@ func buildReadme(p *plan) string {
 	} else {
 		b.WriteString("1. 构建：`go build ./...`\n2. 本地运行：`go run ./cmd/" + p.opts.ID + "-mcp -addr 127.0.0.1:" + fmt.Sprintf("%d", p.port) + " -policy deploy/anchor-policy.json`\n")
 		b.WriteString("3. MCP 端点：`POST /mcp`（`server/discover` 2026-07-28、`tools/list`、`tools/call`），健康端点：`GET /healthz`、`GET /readyz`。\n")
-		b.WriteString("4. 部署：把二进制装到 `/opt/agentos/bin/" + p.opts.ID + "-mcp`，配置装到 `/etc/agentos/" + p.opts.ID + "/`，skill 目录放到 `/opt/agentos/anchors/" + p.opts.ID + "/skills`；用非 root 账号 `agentos-tp` 运行，systemd 单元已带加固项（无 NewPrivileges/ProtectSystem/CapabilityBoundingSet 空）。\n\n")
+		b.WriteString("4. 部署：把二进制装到 `/opt/agentos/bin/" + p.opts.ID + "-mcp`，配置装到 `/etc/agentos/" + p.opts.ID + "/`，skill 目录放到 `/opt/agentos/anchors/" + p.opts.ID + "/skills`；用非 root 账号 `agentos-tp` 运行，systemd 单元默认带加固项（`NoNewPrivileges=true`、`ProtectSystem`、空 `CapabilityBoundingSet=`）；若清单含 sudo 命令则单元改为 `NoNewPrivileges=false` 且不写空 bounding set，若声明 capabilities 则写入对应 `CapabilityBoundingSet=`/`AmbientCapabilities=`（详见 CLI 包装路径说明）。\n\n")
 	}
 	b.WriteString("## 领地与白名单\n\n")
 	b.WriteString("- 编辑 `deploy/anchor-policy.json` 填写允许的服务/路径/目标/SQL 模板/命令白名单与主机白名单；空白名单 fail-closed，领地外一律拒绝。\n")
@@ -198,9 +234,9 @@ func buildReadme(p *plan) string {
 		b.WriteString("- 受控命令目录：`cli_commands/manifest.json`（部署到 `/etc/agentos/" + p.opts.ID + "/cli_commands/`）；可用环境变量 `AGENTOS_ANCHOR_CLI_COMMANDS_DIR` 指定目录，默认 `cli_commands`。\n")
 		b.WriteString("- 锚侧只以子进程 exec 运行白名单内（`allowed_commands` 与 `allowed_paths`）且 SHA-256 哈希匹配的可执行文件，不经 shell，参数按模板绑定并校验 schema。\n")
 		b.WriteString("- 工作目录、环境变量白名单、超时与输出上限由锚侧强制；stdout/stderr 摘要、参数摘要与退出码作为证据，输出按 redact_patterns 脱敏。\n")
-		b.WriteString("- 超时或输出超限时终止整个进程树（Linux/macOS 进程组 SIGKILL；Windows `taskkill /T /F`），不只杀直接子进程。\n")
-		b.WriteString("- sudo 白名单：`cli_commands[].sudo` 必须显式启用并声明精确规则（规则首项为命令绝对路径，参数占位符仅允许带 enum 的参数，禁止 `ALL`、通配符与 shell/解释器包装）；运行时只执行匹配规则的 `sudo -n`（可选 `-u <user>`），不匹配返回 `sudo_not_allowed` 并写本地审计；`deploy/" + p.opts.ID + ".sudoers.example` 仅为人工审阅后的 sudoers 参考，锚不会自动修改系统 sudoers。\n")
-		b.WriteString("- 能力白名单：`cli_commands[].capabilities` 仅允许 Linux capability 名（如 `CAP_NET_BIND_SERVICE`），且必须同时出现在 `deploy/anchor-policy.json` 的 `allowed_capabilities` 列表中；未授权返回 `capability_not_allowed`，非 Linux 平台或未实现能力返回 `capability_unsupported`；sudo 与能力不可同时声明。\n")
+		b.WriteString("- 进程终止口径（实测边界）：超时或输出超限时尽力终止后代——Linux 设置 subreaper 并按 `/proc` 递归枚举后代（含 `setsid` 逃逸子进程）后结合进程组/进程身份校验终止，macOS 仅对同进程组发 SIGKILL（无法枚举/终止 `setsid` 逃逸与已 daemonize 后代），Windows 使用绝对路径 `%SystemRoot%\\System32\\taskkill.exe /PID <pid> /T /F`（按 PID 快照，存在 PID 复用窗口）；跨会话/双重 fork/daemonize 后代及极端 PID 复用竞态仍可能逃逸，残余风险由 OS 账号最小权限、命令白名单/哈希、本地限速与审计兜底。\n")
+		b.WriteString("- sudo 白名单：`cli_commands[].sudo` 必须显式启用，声明精确规则与 `binary_sha256`；`sudo.binary` 解析符号链接后必须位于 `allowed_paths` 且 SHA-256 匹配（否则 `sudo_not_allowed`/`sudo_hash_mismatch`/`sudo_unavailable`）。规则首项须等于命令绝对路径，占位符仅允许 enum 参数，展开值与字面 token 一样禁止空白/换行/`,`/`:`/`=`/`[`/`]`/`*`/`?`/`{}` 与 `ALL`；禁止 shell/解释器/多工具包装器（含版本化名称如 `python3.12`、`perl5`、`awk`、`busybox` 等）；运行时只执行匹配规则的 `sudo -n`（可选 `-u <user>`），不匹配返回 `sudo_not_allowed` 并写本地审计；`deploy/" + p.opts.ID + ".sudoers.example` 仅为人工审阅后的 sudoers 参考，锚不会自动修改系统 sudoers。\n")
+		b.WriteString("- 能力白名单：`cli_commands[].capabilities` 仅允许 Linux capability 名（如 `CAP_NET_BIND_SERVICE`），且必须同时出现在 `deploy/anchor-policy.json` 的 `allowed_capabilities` 列表中；未授权返回 `capability_not_allowed`，非 Linux 平台或未实现能力返回 `capability_unsupported`；sudo 与能力不可同时声明。systemd 单元按清单生成：含 sudo 命令时 `NoNewPrivileges=false` 且不写空 `CapabilityBoundingSet=`（否则 sudo 无法提权）；仅含 capabilities 时写入对应 `CapabilityBoundingSet=` 与 `AmbientCapabilities=`；两者混合时须人工复核 bounding set；若手工覆盖单元，请保持相同约束（sudo 需 `NoNewPrivileges=false`，capabilities 需 `CapabilityBoundingSet` 包含且 `AmbientCapabilities` 声明所需能力）。\n")
 		if p.cliImport != nil {
 			b.WriteString("- 已生成 " + fmt.Sprintf("%d", len(p.drafts)) + " 个 draft skill（`sensitivity_confirmed=false`）：核对业务后果并把 `sensitivity_confirmed` 改为 `true`，再运行 `anchor skill lint` 通过后才加入 `skills.current`。\n")
 		}
@@ -209,10 +245,11 @@ func buildReadme(p *plan) string {
 		b.WriteString(buildUIReadmeSection(p))
 	}
 	b.WriteString("\n## 本地审计与对账（TR-28）\n\n")
-	b.WriteString("- 所有工具调用（允许/拒绝/执行失败/急停/限速/领地外/参数越界/凭证缺失/初始化失败）写入 `audit_file` 指向的本地 JSONL 持久审计（`deploy/anchor-policy.json` 的 `audit_file`，可用 `AGENTOS_ANCHOR_AUDIT_FILE` 覆盖；systemd 单元默认指向 `/var/lib/agentos/" + p.opts.ID + "/audit.jsonl`）。\n")
-	b.WriteString("- 每条记录含 `audit_id`、`seq`、`timestamp_ms`、`anchor_id`、`system`、`event_type`、`tool`、`decision`、`outcome`、`reason`、`args_digest`、`result_digest`、可选 `session_ref`/`approval_ref`/`command_ref`、`prev_hash` 与 `record_hash`；仅记录摘要，不落参数原文、输出正文或凭证。摘要口径与星核 `sign.DigestJSON`/`core/audit` 一致，可按 `args_digest`/`result_digest` 与星核回执对账。\n")
-	b.WriteString("- 哈希链：`record_hash = sha256(prev_hash + \"\\n\" + 规范化记录)`，创世 `prev_hash=genesis`；启动时校验既有审计链，损坏或不可写一律 fail-closed（`local_audit_failed`），读写失败即拒绝工具调用。\n")
-	b.WriteString("- 导出：本地回环 `GET /audit/export?after_seq=<n>&limit=<1..5000>` 返回 `{ok, anchor_id, system, count, total, next_seq, records[], chain:{valid,count,head_hash}}`；也可直接读取审计文件做离线导出与对账。\n\n")
+	b.WriteString("- 所有工具调用（允许/拒绝/执行失败/急停/限速/领地外/参数越界/凭证缺失/初始化失败）写入 `audit_file` 指向的本地 JSONL 持久审计（`deploy/anchor-policy.json` 的 `audit_file`，可用 `AGENTOS_ANCHOR_AUDIT_FILE` 覆盖；systemd 单元默认指向 `/var/lib/agentos/" + p.opts.ID + "/audit.jsonl`；既有文件打开时收紧为 0600，行尾多余字节会被拒绝）。\n")
+	b.WriteString("- 两阶段写入：执行前先写意图记录（`decision=pending`、`outcome=started`），写失败返回 `local_audit_failed` 且不执行工具（无副作用）；执行后写结果记录（`decision/outcome/reason/result_digest`），结果记录写失败同样返回 `local_audit_failed`，此时副作用可能已发生但留有 started 意图记录可供追查/对账。\n")
+	b.WriteString("- 每条记录含 `audit_id`、`seq`、`timestamp_ms`、`anchor_id`、`system`、`event_type`、`tool`、`decision`、`outcome`、`reason`、`args_digest`、`result_digest`、可选 `session_ref`/`approval_ref`/`command_ref`、`prev_hash` 与 `record_hash`；仅记录规范化 JSON 摘要与归一化错误码（`reason` 取冒号前稳定码，如 `invalid_argument`，不含用户提供的参数键/值、参数原文、输出正文或凭证，凭证仅可出现本地环境变量名占位）。摘要口径与星核 `sign.DigestJSON` 对齐。\n")
+	b.WriteString("- 哈希链：`record_hash = sha256(prev_hash + \"\\n\" + 规范化记录)`，创世 `prev_hash=genesis`；启动时校验既有审计链，链损坏/不可读一律 fail-closed（`local_audit_failed`）。哈希链无签名密钥，只能防意外损坏与简单局部篡改，不能防整体重算；来源真实性依赖本地文件权限与核侧签名回执/传输身份。\n")
+	b.WriteString("- 导出与对账边界：`GET /audit/export?after_seq=<n>&limit=<1..5000>` 仅接受回环来源（RemoteAddr 必须为 loopback，否则 403 `loopback_only`），返回 `{ok, anchor_id, system, count, total, next_seq, records[], chain:{valid,count,head_hash}}`；`-addr` 仍可能绑定非回环地址但导出端不对外，集群/共享主机上本机回环用户仍可读审计元数据（无额外鉴权），请限制本机账号与网络绑定。核侧对账按 `args_digest`+`result_digest`（成功）/outcome（失败）+ 时间窗匹配 `event_type=receipt` 审计记录，**不校验 tool 名、`reason`、`command_ref`/`approval_ref`/`session_ref`**（`_meta.agentos.*` 引用由本机请求方提供，未经锚侧验证，任意本机进程可伪造；started 意图记录不参与匹配）。\n\n")
 	b.WriteString("\n## 默认只读 / 写需审批 / 领地外拒绝\n\n")
 	b.WriteString("- 出厂基线 skill `health/status/list` 均为只读 S1、无审批、无副作用。\n")
 	b.WriteString("- 任何写操作必须在 `tool_contracts` 声明敏感度、回滚语义与幂等性，并经过星核审批；不可逆写需双人审批与强确认。\n")
