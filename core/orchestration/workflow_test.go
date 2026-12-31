@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -43,6 +44,8 @@ type fakeGateway struct {
 	execCalls           map[string]int
 	reconcileInProgress bool
 	resultByTool        map[string]string
+	forcedReason        string
+	forcedSideEffect    bool
 }
 
 func (f *fakeGateway) setReconcileInProgress(v bool) {
@@ -116,6 +119,9 @@ func (f *fakeGateway) SendCommandAndWaitReceipt(ctx context.Context, cmd *pb.Com
 		}
 	}
 	f.execCalls[key]++
+	if f.forcedReason != "" {
+		return f.makeReceipt(cmd, "allowed", "failed", f.forcedReason, f.forcedSideEffect, 0), nil
+	}
 	sideEffect := false
 	if isWrite {
 		f.sideEffects++
@@ -432,6 +438,51 @@ func TestWorkflowApprovalLoop(t *testing.T) {
 	for _, typ := range []string{audit.TypeAssembly, audit.TypeApproval, audit.TypeCommand, audit.TypeReceipt, audit.TypeReconcile} {
 		if seen[typ] == 0 {
 			t.Fatalf("audit missing %s record; got %v", typ, seen)
+		}
+	}
+}
+
+func TestWorkflowReceiptAuditDetailReflectsAuditFailureSideEffect(t *testing.T) {
+	proc := `{"steps":[{"tool":"svc.read","params":{"id":"{{event.payload.id}}"},"reason":"读取"}]}`
+	f := newWorkflowFixtureWithProcedure(t, proc)
+	f.createTask()
+	f.gw.forcedReason = "local_audit_failed_after_exec"
+	f.gw.forcedSideEffect = false
+	var suite testsuite.WorkflowTestSuite
+	env := suite.NewTestWorkflowEnvironment()
+	env.RegisterWorkflow(TaskWorkflow)
+	env.RegisterActivity(f.acts)
+	env.ExecuteWorkflow(TaskWorkflow, f.input())
+	recs, _ := f.audit.List(0)
+	found := false
+	for _, r := range recs {
+		if r.EventType == audit.TypeReceipt && strings.Contains(r.Detail, "reason=local_audit_failed_after_exec") {
+			if !strings.Contains(r.Detail, "side_effect=true") {
+				t.Fatalf("audit detail must record side_effect=true for after_exec: %s", r.Detail)
+			}
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("receipt audit detail missing: %+v", recs)
+	}
+}
+
+func TestReceiptAuditSideEffect(t *testing.T) {
+	cases := []struct {
+		name string
+		rec  *pb.Receipt
+		want bool
+	}{
+		{name: "pre_exec_audit_failed", rec: &pb.Receipt{Reason: "local_audit_failed", SideEffect: true}, want: false},
+		{name: "after_exec_audit_failed", rec: &pb.Receipt{Reason: "local_audit_failed_after_exec", SideEffect: false}, want: true},
+		{name: "after_exec_with_suffix", rec: &pb.Receipt{Reason: "local_audit_failed_after_exec: detail", SideEffect: false}, want: true},
+		{name: "default_uses_receipt", rec: &pb.Receipt{Reason: "tool_error: boom", SideEffect: true}, want: true},
+		{name: "default_false", rec: &pb.Receipt{Reason: "tool_error: boom", SideEffect: false}, want: false},
+	}
+	for _, tc := range cases {
+		if got := receiptAuditSideEffect(tc.rec); got != tc.want {
+			t.Fatalf("%s: side effect=%v want %v", tc.name, got, tc.want)
 		}
 	}
 }

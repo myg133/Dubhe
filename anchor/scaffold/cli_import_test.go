@@ -385,6 +385,97 @@ func TestScaffoldCLIRejectsBadSudoAndCapabilities(t *testing.T) {
 			c.Capabilities = []string{"CAP_KILL"}
 			c.Sudo = &cliImportSudo{Enabled: true, BinarySHA256: sha, Rules: [][]string{{"/usr/bin/systemctl", "restart", "cron.service"}}}
 		}},
+		{"exec_trailing_slash", func(c *cliImportCommand) {
+			c.Executable = "/usr/bin/systemctl/"
+			c.Sudo = &cliImportSudo{Enabled: true, BinarySHA256: sha, Rules: [][]string{{"/usr/bin/systemctl/", "restart", "cron.service"}}}
+		}},
+		{"exec_dot_segment", func(c *cliImportCommand) {
+			c.Executable = "/usr/bin/./systemctl"
+			c.Sudo = &cliImportSudo{Enabled: true, BinarySHA256: sha, Rules: [][]string{{"/usr/bin/./systemctl", "restart", "cron.service"}}}
+		}},
+		{"exec_double_slash", func(c *cliImportCommand) {
+			c.Executable = "//usr/bin/systemctl"
+			c.Sudo = &cliImportSudo{Enabled: true, BinarySHA256: sha, Rules: [][]string{{"//usr/bin/systemctl", "restart", "cron.service"}}}
+		}},
+		{"exec_dotdot_segment", func(c *cliImportCommand) {
+			c.Executable = "/usr/bin/../bin/systemctl"
+			c.Sudo = &cliImportSudo{Enabled: true, BinarySHA256: sha, Rules: [][]string{{"/usr/bin/../bin/systemctl", "restart", "cron.service"}}}
+		}},
+		{"sudo_binary_trailing_slash", func(c *cliImportCommand) {
+			c.Sudo = &cliImportSudo{Enabled: true, Binary: "/usr/bin/sudo/", BinarySHA256: sha, Rules: [][]string{{"/usr/bin/systemctl", "restart", "cron.service"}}}
+		}},
+		{"sudo_binary_dot_segment", func(c *cliImportCommand) {
+			c.Sudo = &cliImportSudo{Enabled: true, Binary: "/usr/bin/./sudo", BinarySHA256: sha, Rules: [][]string{{"/usr/bin/systemctl", "restart", "cron.service"}}}
+		}},
+		{"sudo_arg_chrt_shell", func(c *cliImportCommand) {
+			c.Sudo = &cliImportSudo{Enabled: true, BinarySHA256: sha, Rules: [][]string{{"/usr/bin/systemctl", "chrt", "-r", "1", "/bin/sh"}}}
+		}},
+		{"sudo_arg_setsid_shell", func(c *cliImportCommand) {
+			c.Sudo = &cliImportSudo{Enabled: true, BinarySHA256: sha, Rules: [][]string{{"/usr/bin/systemctl", "setsid", "/bin/sh", "-c", "id"}}}
+		}},
+		{"sudo_arg_start_stop_daemon", func(c *cliImportCommand) {
+			c.Sudo = &cliImportSudo{Enabled: true, BinarySHA256: sha, Rules: [][]string{{"/usr/bin/systemctl", "start-stop-daemon", "--start", "--exec", "/bin/sh"}}}
+		}},
+		{"sudo_arg_run_parts", func(c *cliImportCommand) {
+			c.Sudo = &cliImportSudo{Enabled: true, BinarySHA256: sha, Rules: [][]string{{"/usr/bin/systemctl", "run-parts", "/tmp/x"}}}
+		}},
+		{"sudo_arg_systemd_inhibit", func(c *cliImportCommand) {
+			c.Sudo = &cliImportSudo{Enabled: true, BinarySHA256: sha, Rules: [][]string{{"/usr/bin/systemctl", "systemd-inhibit", "sleep", "1"}}}
+		}},
+		{"sudo_arg_pkexec", func(c *cliImportCommand) {
+			c.Sudo = &cliImportSudo{Enabled: true, BinarySHA256: sha, Rules: [][]string{{"/usr/bin/systemctl", "pkexec", "/bin/sh"}}}
+		}},
+		{"sudo_arg_java", func(c *cliImportCommand) {
+			c.Sudo = &cliImportSudo{Enabled: true, BinarySHA256: sha, Rules: [][]string{{"/usr/bin/systemctl", "java", "-jar", "app.jar"}}}
+		}},
+		{"sudo_arg_go", func(c *cliImportCommand) {
+			c.Sudo = &cliImportSudo{Enabled: true, BinarySHA256: sha, Rules: [][]string{{"/usr/bin/systemctl", "go", "version"}}}
+		}},
+		{"sudo_arg_pip", func(c *cliImportCommand) {
+			c.Sudo = &cliImportSudo{Enabled: true, BinarySHA256: sha, Rules: [][]string{{"/usr/bin/systemctl", "pip", "install", "pkg"}}}
+		}},
+		{"sudo_arg_npm", func(c *cliImportCommand) {
+			c.Sudo = &cliImportSudo{Enabled: true, BinarySHA256: sha, Rules: [][]string{{"/usr/bin/systemctl", "npm", "run", "build"}}}
+		}},
+		{"sudo_arg_dotnet", func(c *cliImportCommand) {
+			c.Sudo = &cliImportSudo{Enabled: true, BinarySHA256: sha, Rules: [][]string{{"/usr/bin/systemctl", "dotnet", "exec", "app.dll"}}}
+		}},
+		{"sudo_arg_apt", func(c *cliImportCommand) {
+			c.Sudo = &cliImportSudo{Enabled: true, BinarySHA256: sha, Rules: [][]string{{"/usr/bin/systemctl", "apt-get", "install", "pkg"}}}
+		}},
+		{"sudo_arg_gem", func(c *cliImportCommand) {
+			c.Sudo = &cliImportSudo{Enabled: true, BinarySHA256: sha, Rules: [][]string{{"/usr/bin/systemctl", "gem", "install", "pkg"}}}
+		}},
+		{"sudo_arg_cargo", func(c *cliImportCommand) {
+			c.Sudo = &cliImportSudo{Enabled: true, BinarySHA256: sha, Rules: [][]string{{"/usr/bin/systemctl", "cargo", "run"}}}
+		}},
+		{"sudo_arg_composer", func(c *cliImportCommand) {
+			c.Sudo = &cliImportSudo{Enabled: true, BinarySHA256: sha, Rules: [][]string{{"/usr/bin/systemctl", "composer", "exec", "x"}}}
+		}},
+		{"sudo_arg_conda", func(c *cliImportCommand) {
+			c.Sudo = &cliImportSudo{Enabled: true, BinarySHA256: sha, Rules: [][]string{{"/usr/bin/systemctl", "conda", "run", "x"}}}
+		}},
+		{"sudo_arg_mamba", func(c *cliImportCommand) {
+			c.Sudo = &cliImportSudo{Enabled: true, BinarySHA256: sha, Rules: [][]string{{"/usr/bin/systemctl", "mamba", "run", "x"}}}
+		}},
+		{"sudo_arg_brew", func(c *cliImportCommand) {
+			c.Sudo = &cliImportSudo{Enabled: true, BinarySHA256: sha, Rules: [][]string{{"/usr/bin/systemctl", "brew", "install", "x"}}}
+		}},
+		{"sudo_arg_path_trailing_slash", func(c *cliImportCommand) {
+			c.Sudo = &cliImportSudo{Enabled: true, BinarySHA256: sha, Rules: [][]string{{"/usr/bin/systemctl", "restart", "/usr/bin/sh/"}}}
+		}},
+		{"sudo_arg_path_dot_segment", func(c *cliImportCommand) {
+			c.Sudo = &cliImportSudo{Enabled: true, BinarySHA256: sha, Rules: [][]string{{"/usr/bin/systemctl", "restart", "/usr/bin/xargs/."}}}
+		}},
+		{"sudo_arg_path_double_slash", func(c *cliImportCommand) {
+			c.Sudo = &cliImportSudo{Enabled: true, BinarySHA256: sha, Rules: [][]string{{"/usr/bin/systemctl", "restart", "//usr/bin/xargs"}}}
+		}},
+		{"sudo_arg_path_dotdot", func(c *cliImportCommand) {
+			c.Sudo = &cliImportSudo{Enabled: true, BinarySHA256: sha, Rules: [][]string{{"/usr/bin/systemctl", "restart", "/usr/bin/../bin/xargs"}}}
+		}},
+		{"sudo_arg_dotdot_token", func(c *cliImportCommand) {
+			c.Sudo = &cliImportSudo{Enabled: true, BinarySHA256: sha, Rules: [][]string{{"/usr/bin/systemctl", "restart", ".."}}}
+		}},
 	}
 	for _, tc := range cases {
 		m := sampleCLIImportManifest()
@@ -398,6 +489,60 @@ func TestScaffoldCLIRejectsBadSudoAndCapabilities(t *testing.T) {
 		if _, err := New(opts); err == nil || err.Code != 2 {
 			t.Fatalf("case %s expected exit 2, got %+v", tc.name, err)
 		}
+	}
+}
+
+func TestScaffoldCLISudoWrapperAndPathRejected(t *testing.T) {
+	sha := strings.Repeat("b", 64)
+	cmd := &cliImportCommand{Executable: "/usr/bin/systemctl"}
+	badRules := [][]string{
+		{"/usr/bin/systemctl", "chrt", "-r", "1", "/bin/sh"},
+		{"/usr/bin/systemctl", "setsid", "/bin/sh", "-c", "id"},
+		{"/usr/bin/systemctl", "start-stop-daemon", "--start", "--exec", "/bin/sh"},
+		{"/usr/bin/systemctl", "run-parts", "/tmp/x"},
+		{"/usr/bin/systemctl", "systemd-inhibit", "sleep", "1"},
+		{"/usr/bin/systemctl", "pkexec", "/bin/sh"},
+		{"/usr/bin/systemctl", "java", "-jar", "app.jar"},
+		{"/usr/bin/systemctl", "go", "version"},
+		{"/usr/bin/systemctl", "pip", "install", "pkg"},
+		{"/usr/bin/systemctl", "npm", "run", "build"},
+		{"/usr/bin/systemctl", "dotnet", "exec", "app.dll"},
+		{"/usr/bin/systemctl", "dpkg", "-i", "x.deb"},
+		{"/usr/bin/systemctl", "apt-get", "install", "pkg"},
+		{"/usr/bin/systemctl", "rpm", "-i", "x.rpm"},
+		{"/usr/bin/systemctl", "gem", "install", "pkg"},
+		{"/usr/bin/systemctl", "cargo", "run"},
+		{"/usr/bin/systemctl", "composer", "exec", "x"},
+		{"/usr/bin/systemctl", "conda", "run", "x"},
+		{"/usr/bin/systemctl", "mamba", "run", "x"},
+		{"/usr/bin/systemctl", "brew", "install", "x"},
+		{"/usr/bin/systemctl", "restart", "/usr/bin/sh/"},
+		{"/usr/bin/systemctl", "restart", "/usr/bin/xargs/."},
+		{"/usr/bin/systemctl", "restart", "//usr/bin/xargs"},
+		{"/usr/bin/systemctl", "restart", "/usr/bin/../bin/xargs"},
+		{"/usr/bin/systemctl", "restart", ".."},
+	}
+	for _, rule := range badRules {
+		if err := cliImportValidateSudoRule(cmd, rule); err == nil {
+			t.Fatalf("sudo rule must be rejected: %v", rule)
+		}
+	}
+	if !cliImportPathCanonical("/") || !cliImportPathCanonical("/usr/bin/systemctl") || cliImportPathCanonical("/usr/bin/systemctl/") || cliImportPathCanonical("/usr/bin/./systemctl") || cliImportPathCanonical("//usr/bin/systemctl") || cliImportPathCanonical("/usr/bin/../bin/systemctl") {
+		t.Fatalf("path canonicalization unexpected")
+	}
+	goodRule := []string{"/usr/bin/systemctl", "restart", "cron.service"}
+	if err := cliImportValidateSudoRule(cmd, goodRule); err != nil {
+		t.Fatalf("good rule rejected: %v", err)
+	}
+	p := &plan{cliImport: &cliImportPlan{Manifest: cliImportManifest{CLICommands: []cliImportCommand{{
+		ID: "service_restart", Executable: "/usr/bin/systemctl", ExecutableSHA256: sha,
+		Sudo: &cliImportSudo{Enabled: true, BinarySHA256: sha, Rules: [][]string{{"/usr/bin/systemctl", "chrt", "-r", "1", "/bin/sh"}}},
+	}}}}}
+	if got := cliImportSudoersContent(p); got != "" {
+		t.Fatalf("sudoers generation must reject wrapper token rule: %q", got)
+	}
+	if cliImportSudoRuleTokensSafe([]string{"/usr/bin/systemctl", "restart", "/usr/bin/xargs/."}) {
+		t.Fatalf("sudoers token assertion must reject non-canonical path")
 	}
 }
 

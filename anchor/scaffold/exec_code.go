@@ -1599,7 +1599,7 @@ func cliValidateSudoBinary(s *CLISudo) error {
 	if bin == "" {
 		bin = "/usr/bin/sudo"
 	}
-	if len(bin) > 1024 || strings.ContainsRune(bin, 0) || strings.ContainsAny(bin, "\r\n*?") || !cliManifestAbsPath(bin) || strings.Contains(bin, "..") {
+	if !cliPathCanonical(bin) {
 		return errors.New("invalid sudo binary path")
 	}
 	if !cliSHA256Pattern.MatchString(strings.ToLower(s.BinarySHA256)) {
@@ -1615,9 +1615,11 @@ func cliValidateSudoRule(c *CLICommand, rule []string) error {
 	if rule[0] != c.Executable {
 		return errors.New("sudo rule must start with the exact executable")
 	}
-	base := strings.ToLower(filepath.Base(rule[0]))
-	if cliSudoForbiddenExe(base) {
-		return errors.New("sudo rule forbids shell or interpreter executable")
+	if !cliPathCanonical(rule[0]) {
+		return errors.New("sudo rule executable must be a canonical absolute path")
+	}
+	if cliSudoForbiddenExe(cliPathBase(rule[0])) {
+		return errors.New("sudo rule forbids shell, interpreter or wrapper executable")
 	}
 	for i, tok := range rule {
 		if i == 0 {
@@ -1682,6 +1684,22 @@ func cliValidateSudoToken(c *CLICommand, tok string) error {
 	if !cliSudoValueTokenValid(tok) {
 		return errors.New("invalid sudo rule token")
 	}
+	if err := cliValidateSudoArgToken(tok); err != nil {
+		return err
+	}
+	return nil
+}
+
+func cliValidateSudoArgToken(tok string) error {
+	if tok == "." || tok == ".." {
+		return errors.New("sudo rule path token must be canonical")
+	}
+	if strings.ContainsAny(tok, "/\\") && !cliPathCanonical(tok) {
+		return errors.New("sudo rule path token must be canonical")
+	}
+	if cliSudoForbiddenExe(cliPathBase(tok)) {
+		return errors.New("sudo rule forbids shell, interpreter or wrapper token")
+	}
 	return nil
 }
 
@@ -1689,17 +1707,25 @@ func cliSudoForbiddenExe(base string) bool {
 	b := strings.ToLower(strings.TrimSuffix(base, ".exe"))
 	switch b {
 	case "sh", "bash", "zsh", "dash", "ksh", "mksh", "ash", "yash", "fish", "csh", "tcsh",
-		"xargs", "nice", "find", "timeout", "systemd-run", "nohup", "env", "sudo", "su", "doas",
+		"xargs", "nice", "chrt", "setsid", "start-stop-daemon", "run-parts", "systemd-inhibit",
+		"systemd-run", "systemd-cat", "pkexec", "timeout", "nohup", "env", "sudo", "su", "doas",
 		"chroot", "setpriv", "runuser", "nsenter", "unshare", "stdbuf", "ionice", "taskset",
-		"flock", "watch", "parallel", "make", "gmake", "sed", "ssh", "scp", "rsync", "tar",
+		"flock", "watch", "parallel", "find", "make", "gmake", "sed", "ssh", "scp", "rsync", "tar",
 		"zip", "unzip", "less", "more", "man", "vim", "vi", "nano", "emacs", "git", "docker",
 		"podman", "kubectl", "crontab", "at", "batch", "screen", "tmux", "script", "expect",
-		"socat", "nc", "ncat", "netcat", "curl", "wget":
+		"socat", "nc", "ncat", "netcat", "curl", "wget",
+		"go", "r", "strace", "ltrace", "fakeroot", "firejail", "bwrap", "proot", "uv", "uvx",
+		"gradle", "mvn", "sbt", "rake", "bundle", "nix", "guix", "emerge", "snap", "flatpak",
+		"erl", "escript", "iex":
 		return true
 	}
 	prefixes := []string{
-		"busybox", "python", "perl", "ruby", "php", "node", "lua", "rscript", "julia",
+		"busybox", "toybox", "python", "perl", "ruby", "php", "node", "lua", "rscript", "julia",
 		"tclsh", "wish", "pwsh", "powershell", "cmd", "deno", "bun", "awk", "gawk", "mawk", "nawk",
+		"java", "pip", "npm", "npx", "yarn", "pnpm", "dotnet", "dpkg", "rpm", "apt", "yum", "dnf",
+		"apk", "gem", "cargo", "composer", "conda", "mamba", "micromamba", "brew", "poetry", "pdm",
+		"swift", "rustc", "rustup", "nix", "guix", "snap", "flatpak", "opkg", "zypper", "pacman",
+		"elixir", "erlang", "groovy", "ghci", "runghc", "runhaskell",
 	}
 	for _, p := range prefixes {
 		if strings.HasPrefix(b, p) {
@@ -1740,11 +1766,13 @@ func cliExpandOneSudoRule(c *CLICommand, rule []string) ([][]string, error) {
 		for _, prefix := range acc {
 			for _, v := range values {
 				if idx == 0 {
-					if !cliSudoExecTokenValid(v) {
+					if !cliSudoExecTokenValid(v) || !cliPathCanonical(v) || cliSudoForbiddenExe(cliPathBase(v)) {
 						return nil, errors.New("sudo rule expanded value invalid")
 					}
 				} else if !cliSudoValueTokenValid(v) {
 					return nil, errors.New("sudo rule expanded value invalid")
+				} else if err := cliValidateSudoArgToken(v); err != nil {
+					return nil, err
 				}
 				row := append([]string(nil), prefix...)
 				row = append(row, v)
@@ -1845,11 +1873,54 @@ func cliCapabilityNumber(name string) (uintptr, bool) {
 	}
 }
 
-func cliManifestAbsPath(p string) bool {
+func cliPathBase(p string) string {
+	idx := strings.LastIndexAny(p, "/\\")
+	if idx < 0 {
+		return p
+	}
+	return p[idx+1:]
+}
+
+func cliPathCanonical(p string) bool {
+	if p == "" || len(p) > 1024 || strings.ContainsRune(p, 0) || strings.ContainsAny(p, "\r\n*?") || strings.Contains(p, "..") {
+		return false
+	}
 	if strings.HasPrefix(p, "/") {
+		if strings.Contains(p, "\\") {
+			return false
+		}
+		return cliPathSegmentsCanonical(p, "/")
+	}
+	if len(p) >= 3 && p[1] == ':' && (p[2] == '\\' || p[2] == '/') {
+		sep := p[2:3]
+		other := "/"
+		if sep == "/" {
+			other = "\\"
+		}
+		if strings.Contains(p[3:], other) {
+			return false
+		}
+		if len(p) > 3 && strings.HasPrefix(p[3:], sep) {
+			return false
+		}
+		return cliPathSegmentsCanonical(p[2:], sep)
+	}
+	return false
+}
+
+func cliPathSegmentsCanonical(rest string, sep string) bool {
+	if rest == sep {
 		return true
 	}
-	return len(p) >= 3 && p[1] == ':' && (p[2] == '\\' || p[2] == '/')
+	if !strings.HasPrefix(rest, sep) || strings.HasSuffix(rest, sep) {
+		return false
+	}
+	for _, part := range strings.Split(rest[1:], sep) {
+		if part == "" || part == "." || part == ".." {
+			return false
+		}
+	}
+	return true
 }
 
 func cliValidateExecutable(c *CLICommand) error {
@@ -1857,8 +1928,8 @@ func cliValidateExecutable(c *CLICommand) error {
 	if exe == "" || len(exe) > 1024 || strings.ContainsRune(exe, 0) || strings.ContainsAny(exe, "\r\n") {
 		return errors.New("invalid executable path")
 	}
-	if !cliManifestAbsPath(exe) || strings.Contains(exe, "..") || strings.ContainsAny(exe, "*?") {
-		return errors.New("executable must be an absolute normalized path")
+	if !cliPathCanonical(exe) {
+		return errors.New("executable must be a canonical absolute path")
 	}
 	if !cliSHA256Pattern.MatchString(c.ExecutableSHA256) {
 		return errors.New("executable_sha256 must be 64 lowercase hex characters")
@@ -1892,8 +1963,8 @@ func cliValidateLimits(c *CLICommand) error {
 	if c.Cwd == "" || len(c.Cwd) > 1024 || strings.ContainsRune(c.Cwd, 0) || strings.ContainsAny(c.Cwd, "\r\n") {
 		return errors.New("invalid cwd")
 	}
-	if !cliManifestAbsPath(c.Cwd) || strings.Contains(c.Cwd, "..") {
-		return errors.New("cwd must be an absolute normalized path")
+	if !cliPathCanonical(c.Cwd) {
+		return errors.New("cwd must be a canonical absolute path")
 	}
 	if c.TimeoutMs < 1 || c.TimeoutMs > 300000 {
 		return errors.New("timeout_ms must be within 1..300000")
@@ -3361,6 +3432,49 @@ func TestCLISudoEnumInjectionRejected(t *testing.T) {
 	}
 }
 
+func TestCLISudoRuleWrapperAndPathRejected(t *testing.T) {
+	cmd := &CLICommand{Executable: "/usr/bin/systemctl"}
+	badRules := [][]string{
+		{"/usr/bin/systemctl", "chrt", "-r", "1", "/bin/sh"},
+		{"/usr/bin/systemctl", "setsid", "/bin/sh", "-c", "id"},
+		{"/usr/bin/systemctl", "start-stop-daemon", "--start", "--exec", "/bin/sh"},
+		{"/usr/bin/systemctl", "run-parts", "/tmp/x"},
+		{"/usr/bin/systemctl", "systemd-inhibit", "sleep", "1"},
+		{"/usr/bin/systemctl", "pkexec", "/bin/sh"},
+		{"/usr/bin/systemctl", "java", "-jar", "app.jar"},
+		{"/usr/bin/systemctl", "go", "version"},
+		{"/usr/bin/systemctl", "pip", "install", "pkg"},
+		{"/usr/bin/systemctl", "npm", "run", "build"},
+		{"/usr/bin/systemctl", "dotnet", "exec", "app.dll"},
+		{"/usr/bin/systemctl", "dpkg", "-i", "x.deb"},
+		{"/usr/bin/systemctl", "apt-get", "install", "x"},
+		{"/usr/bin/systemctl", "rpm", "-i", "x.rpm"},
+		{"/usr/bin/systemctl", "gem", "install", "x"},
+		{"/usr/bin/systemctl", "cargo", "run"},
+		{"/usr/bin/systemctl", "composer", "exec", "x"},
+		{"/usr/bin/systemctl", "conda", "run", "x"},
+		{"/usr/bin/systemctl", "mamba", "run", "x"},
+		{"/usr/bin/systemctl", "brew", "install", "x"},
+		{"/usr/bin/systemctl", "restart", "/usr/bin/sh/"},
+		{"/usr/bin/systemctl", "restart", "/usr/bin/xargs/."},
+		{"/usr/bin/systemctl", "restart", "//usr/bin/xargs"},
+		{"/usr/bin/systemctl", "restart", "/usr/bin/../bin/xargs"},
+		{"/usr/bin/systemctl", "restart", ".."},
+	}
+	for _, rule := range badRules {
+		if err := cliValidateSudoRule(cmd, rule); err == nil {
+			t.Fatalf("sudo rule must be rejected: %v", rule)
+		}
+	}
+	if !cliPathCanonical("/") || !cliPathCanonical("/usr/bin/systemctl") || cliPathCanonical("/usr/bin/systemctl/") || cliPathCanonical("/usr/bin/./systemctl") || cliPathCanonical("//usr/bin/systemctl") || cliPathCanonical("/usr/bin/../bin/systemctl") {
+		t.Fatalf("path canonicalization unexpected")
+	}
+	goodRule := []string{"/usr/bin/systemctl", "restart", "cron.service"}
+	if err := cliValidateSudoRule(cmd, goodRule); err != nil {
+		t.Fatalf("good rule rejected: %v", err)
+	}
+}
+
 func TestCLIAuditReasonSanitized(t *testing.T) {
 	t.Setenv("AGENTOS_CLI_HELPER", "1")
 	_, _, cwd := cliTestExecutable(t)
@@ -3412,6 +3526,14 @@ func TestCLIManifestValidation(t *testing.T) {
 	base := func() CLICommand {
 		return cliTestCommand(exe, hash, cwd, "c1", "echo")
 	}
+	ruleCmd := func(executable string, rule []string, bin string) func(*CLICommand) {
+		return func(c *CLICommand) {
+			c.Executable = executable
+			c.ArgTemplate = nil
+			c.Params = nil
+			c.Sudo = &CLISudo{Enabled: true, Binary: bin, BinarySHA256: c.ExecutableSHA256, Rules: [][]string{rule}}
+		}
+	}
 	bad := []struct {
 		name string
 		mod  func(*CLICommand)
@@ -3420,6 +3542,36 @@ func TestCLIManifestValidation(t *testing.T) {
 		{"dotdot_executable", func(c *CLICommand) {
 			c.Executable = cwd + string(os.PathSeparator) + ".." + string(os.PathSeparator) + "x"
 		}},
+		{"exe_trailing_slash", func(c *CLICommand) { c.Executable = "/usr/bin/demo/" }},
+		{"exe_dot_segment", func(c *CLICommand) { c.Executable = "/usr/bin/./demo" }},
+		{"exe_double_slash", func(c *CLICommand) { c.Executable = "//usr/bin/demo" }},
+		{"exe_dotdot_segment", func(c *CLICommand) { c.Executable = "/usr/bin/../bin/demo" }},
+		{"sudo_binary_trailing_slash", ruleCmd("/usr/bin/systemctl", []string{"/usr/bin/systemctl", "restart", "cron.service"}, "/usr/bin/sudo/")},
+		{"sudo_binary_dot_segment", ruleCmd("/usr/bin/systemctl", []string{"/usr/bin/systemctl", "restart", "cron.service"}, "/usr/bin/./sudo")},
+		{"sudo_arg_chrt_shell", ruleCmd("/usr/bin/systemctl", []string{"/usr/bin/systemctl", "chrt", "-r", "1", "/bin/sh"}, "")},
+		{"sudo_arg_setsid_shell", ruleCmd("/usr/bin/systemctl", []string{"/usr/bin/systemctl", "setsid", "/bin/sh", "-c", "id"}, "")},
+		{"sudo_arg_start_stop_daemon", ruleCmd("/usr/bin/systemctl", []string{"/usr/bin/systemctl", "start-stop-daemon", "--start", "--exec", "/bin/sh"}, "")},
+		{"sudo_arg_run_parts", ruleCmd("/usr/bin/systemctl", []string{"/usr/bin/systemctl", "run-parts", "/tmp/x"}, "")},
+		{"sudo_arg_systemd_inhibit", ruleCmd("/usr/bin/systemctl", []string{"/usr/bin/systemctl", "systemd-inhibit", "sleep", "1"}, "")},
+		{"sudo_arg_pkexec", ruleCmd("/usr/bin/systemctl", []string{"/usr/bin/systemctl", "pkexec", "/bin/sh"}, "")},
+		{"sudo_arg_java", ruleCmd("/usr/bin/systemctl", []string{"/usr/bin/systemctl", "java", "-jar", "app.jar"}, "")},
+		{"sudo_arg_go", ruleCmd("/usr/bin/systemctl", []string{"/usr/bin/systemctl", "go", "version"}, "")},
+		{"sudo_arg_pip", ruleCmd("/usr/bin/systemctl", []string{"/usr/bin/systemctl", "pip", "install", "pkg"}, "")},
+		{"sudo_arg_npm", ruleCmd("/usr/bin/systemctl", []string{"/usr/bin/systemctl", "npm", "run", "build"}, "")},
+		{"sudo_arg_dotnet", ruleCmd("/usr/bin/systemctl", []string{"/usr/bin/systemctl", "dotnet", "exec", "app.dll"}, "")},
+		{"sudo_arg_dpkg", ruleCmd("/usr/bin/systemctl", []string{"/usr/bin/systemctl", "dpkg", "-i", "x.deb"}, "")},
+		{"sudo_arg_apt", ruleCmd("/usr/bin/systemctl", []string{"/usr/bin/systemctl", "apt-get", "install", "x"}, "")},
+		{"sudo_arg_gem", ruleCmd("/usr/bin/systemctl", []string{"/usr/bin/systemctl", "gem", "install", "x"}, "")},
+		{"sudo_arg_cargo", ruleCmd("/usr/bin/systemctl", []string{"/usr/bin/systemctl", "cargo", "run"}, "")},
+		{"sudo_arg_composer", ruleCmd("/usr/bin/systemctl", []string{"/usr/bin/systemctl", "composer", "exec", "x"}, "")},
+		{"sudo_arg_conda", ruleCmd("/usr/bin/systemctl", []string{"/usr/bin/systemctl", "conda", "run", "x"}, "")},
+		{"sudo_arg_mamba", ruleCmd("/usr/bin/systemctl", []string{"/usr/bin/systemctl", "mamba", "run", "x"}, "")},
+		{"sudo_arg_brew", ruleCmd("/usr/bin/systemctl", []string{"/usr/bin/systemctl", "brew", "install", "x"}, "")},
+		{"sudo_arg_path_trailing_slash", ruleCmd("/usr/bin/systemctl", []string{"/usr/bin/systemctl", "restart", "/usr/bin/sh/"}, "")},
+		{"sudo_arg_path_dot_segment", ruleCmd("/usr/bin/systemctl", []string{"/usr/bin/systemctl", "restart", "/usr/bin/xargs/."}, "")},
+		{"sudo_arg_path_double_slash", ruleCmd("/usr/bin/systemctl", []string{"/usr/bin/systemctl", "restart", "//usr/bin/xargs"}, "")},
+		{"sudo_arg_path_dotdot", ruleCmd("/usr/bin/systemctl", []string{"/usr/bin/systemctl", "restart", "/usr/bin/../bin/xargs"}, "")},
+		{"sudo_arg_dotdot_token", ruleCmd("/usr/bin/systemctl", []string{"/usr/bin/systemctl", "restart", ".."}, "")},
 		{"bad_hash", func(c *CLICommand) { c.ExecutableSHA256 = "abc" }},
 		{"relative_cwd", func(c *CLICommand) { c.Cwd = "relative/dir" }},
 		{"timeout_zero", func(c *CLICommand) { c.TimeoutMs = 0 }},

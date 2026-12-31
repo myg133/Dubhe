@@ -354,7 +354,7 @@ func (a *Activities) ExecuteStep(ctx context.Context, in StepExecuteInput) (out 
 		TraceID:          task.TraceID,
 		CorrelationID:    TaskCorrelation(task),
 		OriginTaskRef:    TaskOriginRef(task),
-		Detail:           fmt.Sprintf("outcome=%s side_effect=%v idempotent_replay=%v reason=%s", receipt.Outcome, receipt.SideEffect, receipt.IdempotentReplay, receipt.Reason),
+		Detail:           fmt.Sprintf("outcome=%s side_effect=%v idempotent_replay=%v reason=%s", receipt.Outcome, receiptAuditSideEffect(receipt), receipt.IdempotentReplay, receipt.Reason),
 	}); err != nil {
 		return out, fmt.Errorf("audit_write_failed: %w", err)
 	}
@@ -498,6 +498,21 @@ func (a *Activities) ingestReceiptEvidence(ctx context.Context, plan *governance
 		return StepExecResult{Outcome: "failed", Decision: receipt.Decision, Reason: reason, ReceiptID: receipt.ReceiptId}, true
 	}
 	return StepExecResult{}, false
+}
+
+func receiptAuditSideEffect(receipt *pb.Receipt) bool {
+	reason := strings.TrimSpace(receipt.Reason)
+	if idx := strings.IndexByte(reason, ':'); idx >= 0 {
+		reason = reason[:idx]
+	}
+	switch reason {
+	case "local_audit_failed":
+		return false
+	case "local_audit_failed_after_exec":
+		return true
+	default:
+		return receipt.SideEffect
+	}
 }
 
 func toolFailureClass(outcome, decision, reason string, err error) string {

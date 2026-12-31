@@ -115,7 +115,6 @@ func ParseAnchorAuditJSONL(raw []byte) ([]AnchorAuditRecord, error) {
 func ParseAnchorAuditExport(raw []byte) (AnchorAuditExport, error) {
 	var export AnchorAuditExport
 	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
 	if err := dec.Decode(&export); err != nil {
 		return AnchorAuditExport{}, err
 	}
@@ -171,7 +170,7 @@ func anchorReceiptInvoked(outcome, reason string) bool {
 	if outcome == "succeeded" {
 		return true
 	}
-	if outcome == "failed" && (strings.HasPrefix(reason, "tool_error") || strings.HasPrefix(reason, "mcp_error") || reason == "") {
+	if outcome == "failed" && (strings.HasPrefix(reason, "tool_error") || strings.HasPrefix(reason, "mcp_error") || reason == "" || reason == "local_audit_failed" || reason == "local_audit_failed_after_exec") {
 		return true
 	}
 	return false

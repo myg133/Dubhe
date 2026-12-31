@@ -130,8 +130,23 @@ func TestAnchorAuditJSONLParse(t *testing.T) {
 	if _, err := ParseAnchorAuditExport([]byte(`{"ok":true} trailing`)); err == nil {
 		t.Fatalf("trailing bytes in export must be rejected")
 	}
-	if _, err := ParseAnchorAuditExport([]byte(`{"ok":true,"unknown_field":1}`)); err == nil {
-		t.Fatalf("unknown fields in export must be rejected")
+	parsedExport, err := ParseAnchorAuditExport([]byte(`{"ok":true,"unknown_field":1,"future":{"nested":true}}`))
+	if err != nil || !parsedExport.OK {
+		t.Fatalf("unknown fields in export must be tolerated: %+v %v", parsedExport, err)
+	}
+}
+
+func TestAnchorAuditFailureReasonsCountAsInvoked(t *testing.T) {
+	records := []Record{
+		{EventType: TypeReceipt, TouchpointID: "erp-anchor", ReceiptID: "rcpt-pre", Detail: "outcome=failed side_effect=false idempotent_replay=false reason=local_audit_failed", TimestampMs: 1500},
+		{EventType: TypeReceipt, TouchpointID: "erp-anchor", ReceiptID: "rcpt-post", Detail: "outcome=failed side_effect=true idempotent_replay=false reason=local_audit_failed_after_exec", TimestampMs: 1600},
+	}
+	entries := anchorCoreReceiptEntries(records, "erp-anchor")
+	if len(entries) != 2 {
+		t.Fatalf("audit failure reasons must count as invoked: %+v", entries)
+	}
+	if entries[0].outcome != "failed" || entries[1].outcome != "failed" {
+		t.Fatalf("audit failure entry outcome unexpected: %+v", entries)
 	}
 }
 

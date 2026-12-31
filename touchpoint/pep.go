@@ -465,7 +465,10 @@ func (t *Touchpoint) pepExecute(ctx context.Context, cmd *pb.Command) *pb.Receip
 		} else if res.IsError {
 			permit.failure()
 			r.Outcome = "failed"
-			r.Reason = "tool_error: " + truncate(res.RawText(), 300)
+			reason, sideEffect, desc := pepToolError(res.RawText())
+			r.Reason = reason
+			r.SideEffect = sideEffect
+			r.SideEffectDesc = desc
 			if raw, err := json.Marshal(res.StructuredContent); err == nil && res.StructuredContent != nil {
 				if d, err := sign.DigestJSON(raw); err == nil {
 					r.ResultDigest = d
@@ -504,6 +507,44 @@ func (t *Touchpoint) pepExecute(ctx context.Context, cmd *pb.Command) *pb.Receip
 		}
 	}
 	return r
+}
+
+func pepToolError(raw string) (string, bool, string) {
+	code := pepToolErrorCode(raw)
+	switch code {
+	case "local_audit_failed":
+		return "local_audit_failed", false, "local_audit_failed:not_executed"
+	case "local_audit_failed_after_exec":
+		return "local_audit_failed_after_exec", true, "local_audit_failed_after_exec:may_have_side_effect"
+	}
+	return "tool_error: " + truncate(raw, 300), false, ""
+}
+
+func pepToolErrorCode(raw string) string {
+	s := strings.TrimSpace(raw)
+	if strings.HasPrefix(s, "{") {
+		var v struct {
+			Error  string `json:"error"`
+			Code   string `json:"code"`
+			Reason string `json:"reason"`
+		}
+		if err := json.Unmarshal([]byte(s), &v); err == nil {
+			for _, c := range []string{v.Error, v.Code, v.Reason} {
+				if c != "" {
+					return pepToolErrorLeadingCode(c)
+				}
+			}
+		}
+	}
+	return pepToolErrorLeadingCode(s)
+}
+
+func pepToolErrorLeadingCode(s string) string {
+	s = strings.TrimSpace(s)
+	if i := strings.IndexAny(s, ": \t\r\n"); i >= 0 {
+		s = s[:i]
+	}
+	return s
 }
 
 func toolCallMeta(cmd *pb.Command) map[string]any {

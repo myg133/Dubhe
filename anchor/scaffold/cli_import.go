@@ -438,7 +438,7 @@ func cliImportValidateSudoBinary(s *cliImportSudo) error {
 	if bin == "" {
 		bin = "/usr/bin/sudo"
 	}
-	if len(bin) > 1024 || strings.ContainsRune(bin, 0) || strings.ContainsAny(bin, "\r\n*?") || !isAbsManifestPath(bin) || strings.Contains(bin, "..") {
+	if !cliImportPathCanonical(bin) {
 		return errors.New("invalid sudo binary path")
 	}
 	if !cliImpSHA256Pattern.MatchString(strings.ToLower(s.BinarySHA256)) {
@@ -454,8 +454,11 @@ func cliImportValidateSudoRule(c *cliImportCommand, rule []string) error {
 	if rule[0] != c.Executable {
 		return errors.New("sudo rule must start with the exact executable")
 	}
-	if cliImportForbiddenSudoExe(strings.ToLower(cliImportBase(rule[0]))) {
-		return errors.New("sudo rule forbids shell or interpreter executable")
+	if !cliImportPathCanonical(rule[0]) {
+		return errors.New("sudo rule executable must be a canonical absolute path")
+	}
+	if cliImportForbiddenSudoExe(cliImportBase(rule[0])) {
+		return errors.New("sudo rule forbids shell, interpreter or wrapper executable")
 	}
 	for i, tok := range rule {
 		if i == 0 {
@@ -528,6 +531,22 @@ func cliImportValidateSudoToken(c *cliImportCommand, tok string) error {
 	if !cliImportSudoValueTokenValid(tok) {
 		return errors.New("invalid sudo rule token")
 	}
+	if err := cliImportValidateSudoArgToken(tok); err != nil {
+		return err
+	}
+	return nil
+}
+
+func cliImportValidateSudoArgToken(tok string) error {
+	if tok == "." || tok == ".." {
+		return errors.New("sudo rule path token must be canonical")
+	}
+	if strings.ContainsAny(tok, `/\`) && !cliImportPathCanonical(tok) {
+		return errors.New("sudo rule path token must be canonical")
+	}
+	if cliImportForbiddenSudoExe(cliImportBase(tok)) {
+		return errors.New("sudo rule forbids shell, interpreter or wrapper token")
+	}
 	return nil
 }
 
@@ -535,17 +554,25 @@ func cliImportForbiddenSudoExe(base string) bool {
 	b := strings.ToLower(strings.TrimSuffix(base, ".exe"))
 	switch b {
 	case "sh", "bash", "zsh", "dash", "ksh", "mksh", "ash", "yash", "fish", "csh", "tcsh",
-		"xargs", "nice", "find", "timeout", "systemd-run", "nohup", "env", "sudo", "su", "doas",
+		"xargs", "nice", "chrt", "setsid", "start-stop-daemon", "run-parts", "systemd-inhibit",
+		"systemd-run", "systemd-cat", "pkexec", "timeout", "nohup", "env", "sudo", "su", "doas",
 		"chroot", "setpriv", "runuser", "nsenter", "unshare", "stdbuf", "ionice", "taskset",
-		"flock", "watch", "parallel", "make", "gmake", "sed", "ssh", "scp", "rsync", "tar",
+		"flock", "watch", "parallel", "find", "make", "gmake", "sed", "ssh", "scp", "rsync", "tar",
 		"zip", "unzip", "less", "more", "man", "vim", "vi", "nano", "emacs", "git", "docker",
 		"podman", "kubectl", "crontab", "at", "batch", "screen", "tmux", "script", "expect",
-		"socat", "nc", "ncat", "netcat", "curl", "wget":
+		"socat", "nc", "ncat", "netcat", "curl", "wget",
+		"go", "r", "strace", "ltrace", "fakeroot", "firejail", "bwrap", "proot", "uv", "uvx",
+		"gradle", "mvn", "sbt", "rake", "bundle", "nix", "guix", "emerge", "snap", "flatpak",
+		"erl", "escript", "iex":
 		return true
 	}
 	prefixes := []string{
-		"busybox", "python", "perl", "ruby", "php", "node", "lua", "rscript", "julia",
+		"busybox", "toybox", "python", "perl", "ruby", "php", "node", "lua", "rscript", "julia",
 		"tclsh", "wish", "pwsh", "powershell", "cmd", "deno", "bun", "awk", "gawk", "mawk", "nawk",
+		"java", "pip", "npm", "npx", "yarn", "pnpm", "dotnet", "dpkg", "rpm", "apt", "yum", "dnf",
+		"apk", "gem", "cargo", "composer", "conda", "mamba", "micromamba", "brew", "poetry", "pdm",
+		"swift", "rustc", "rustup", "nix", "guix", "snap", "flatpak", "opkg", "zypper", "pacman",
+		"elixir", "erlang", "groovy", "ghci", "runghc", "runhaskell",
 	}
 	for _, p := range prefixes {
 		if strings.HasPrefix(b, p) {
@@ -589,6 +616,19 @@ func cliImportSudoExpandedValueValid(idx int, v string) bool {
 	return cliImportSudoValueTokenValid(v)
 }
 
+func cliImportValidateExpandedSudoValue(idx int, v string) error {
+	if !cliImportSudoExpandedValueValid(idx, v) {
+		return errors.New("sudo rule expanded value invalid")
+	}
+	if idx == 0 {
+		if !cliImportPathCanonical(v) || cliImportForbiddenSudoExe(cliImportBase(v)) {
+			return errors.New("sudo rule expanded value invalid")
+		}
+		return nil
+	}
+	return cliImportValidateSudoArgToken(v)
+}
+
 func cliImportExpandOneSudoRule(c *cliImportCommand, rule []string) ([][]string, error) {
 	acc := [][]string{{}}
 	for idx, tok := range rule {
@@ -599,8 +639,8 @@ func cliImportExpandOneSudoRule(c *cliImportCommand, rule []string) ([][]string,
 		next := make([][]string, 0, len(acc)*len(values))
 		for _, prefix := range acc {
 			for _, v := range values {
-				if !cliImportSudoExpandedValueValid(idx, v) {
-					return nil, errors.New("sudo rule expanded value invalid")
+				if err := cliImportValidateExpandedSudoValue(idx, v); err != nil {
+					return nil, err
 				}
 				row := append([]string(nil), prefix...)
 				row = append(row, v)
@@ -615,12 +655,18 @@ func cliImportExpandOneSudoRule(c *cliImportCommand, rule []string) ([][]string,
 func cliImportSudoRuleTokensSafe(rule []string) bool {
 	for i, tok := range rule {
 		if i == 0 {
-			if !cliImportSudoExecTokenValid(tok) {
+			if !cliImportSudoExecTokenValid(tok) || !cliImportPathCanonical(tok) {
+				return false
+			}
+			if cliImportForbiddenSudoExe(cliImportBase(tok)) {
 				return false
 			}
 			continue
 		}
 		if !cliImportSudoValueTokenValid(tok) {
+			return false
+		}
+		if cliImportValidateSudoArgToken(tok) != nil {
 			return false
 		}
 	}
@@ -639,7 +685,7 @@ func cliImportSudoersContent(p *plan) string {
 		}
 		expanded, err := cliImportExpandSudoRules(&c)
 		if err != nil {
-			continue
+			return ""
 		}
 		runas := c.Sudo.User
 		if runas == "" {
@@ -684,8 +730,8 @@ func cliImportValidatePath(c *cliImportCommand) error {
 	if exe == "" || len(exe) > 1024 || strings.ContainsRune(exe, 0) || strings.ContainsAny(exe, "\r\n") {
 		return errors.New("invalid executable path")
 	}
-	if !isAbsManifestPath(exe) || strings.Contains(exe, "..") || strings.ContainsAny(exe, "*?") {
-		return errors.New("executable must be an absolute normalized path")
+	if !cliImportPathCanonical(exe) {
+		return errors.New("executable must be a canonical absolute path")
 	}
 	if !cliImpSHA256Pattern.MatchString(c.ExecutableSHA256) {
 		return errors.New("executable_sha256 must be 64 lowercase hex characters")
@@ -693,17 +739,63 @@ func cliImportValidatePath(c *cliImportCommand) error {
 	if c.Cwd == "" || len(c.Cwd) > 1024 || strings.ContainsRune(c.Cwd, 0) || strings.ContainsAny(c.Cwd, "\r\n") {
 		return errors.New("invalid cwd")
 	}
-	if !isAbsManifestPath(c.Cwd) || strings.Contains(c.Cwd, "..") {
-		return errors.New("cwd must be an absolute normalized path")
+	if !cliImportPathCanonical(c.Cwd) {
+		return errors.New("cwd must be a canonical absolute path")
 	}
 	return nil
 }
 
-func isAbsManifestPath(p string) bool {
+func cliImportPathValidChars(p string) bool {
+	if p == "" || len(p) > 1024 || strings.ContainsRune(p, 0) || strings.ContainsAny(p, "\r\n*?") || strings.Contains(p, "..") {
+		return false
+	}
+	return true
+}
+
+func cliImportPathCanonical(p string) bool {
+	if !cliImportPathValidChars(p) {
+		return false
+	}
 	if strings.HasPrefix(p, "/") {
+		if strings.Contains(p, `\`) {
+			return false
+		}
+		return cliImportPathSegmentsCanonical(p, "/")
+	}
+	if len(p) < 3 || p[1] != ':' || (p[2] != '\\' && p[2] != '/') {
+		return false
+	}
+	return cliImportDrivePathCanonical(p)
+}
+
+func cliImportDrivePathCanonical(p string) bool {
+	sep := p[2:3]
+	other := "/"
+	if sep == "/" {
+		other = `\`
+	}
+	if strings.Contains(p[3:], other) {
+		return false
+	}
+	if len(p) > 3 && strings.HasPrefix(p[3:], sep) {
+		return false
+	}
+	return cliImportPathSegmentsCanonical(p[2:], sep)
+}
+
+func cliImportPathSegmentsCanonical(rest string, sep string) bool {
+	if rest == sep {
 		return true
 	}
-	return len(p) >= 3 && p[1] == ':' && (p[2] == '\\' || p[2] == '/')
+	if !strings.HasPrefix(rest, sep) || strings.HasSuffix(rest, sep) {
+		return false
+	}
+	for _, part := range strings.Split(rest[1:], sep) {
+		if part == "" || part == "." || part == ".." {
+			return false
+		}
+	}
+	return true
 }
 
 func cliImportValidateSubcommands(c *cliImportCommand) error {
