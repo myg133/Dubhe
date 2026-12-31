@@ -43,6 +43,7 @@ type Options struct {
 type Bridge struct {
 	cfg          *config.Config
 	bc           config.BridgeConfig
+	keyMu        sync.RWMutex
 	kp           *sign.KeyPair
 	st           *store.Store
 	au           *audit.Logger
@@ -171,8 +172,20 @@ func (b *Bridge) TouchpointID() string { return b.bc.TouchpointID }
 
 func (b *Bridge) BridgeID() string { return b.bc.BridgeID }
 
+func (b *Bridge) keyPair() *sign.KeyPair {
+	b.keyMu.RLock()
+	defer b.keyMu.RUnlock()
+	return b.kp
+}
+
+func (b *Bridge) setKeyPair(kp *sign.KeyPair) {
+	b.keyMu.Lock()
+	b.kp = kp
+	b.keyMu.Unlock()
+}
+
 func (b *Bridge) PublicKey() ed25519.PublicKey {
-	return append(ed25519.PublicKey(nil), b.kp.Public...)
+	return append(ed25519.PublicKey(nil), b.keyPair().Public...)
 }
 
 func (b *Bridge) Manifest() *pb.CapabilityManifest { return b.manifest }
@@ -195,13 +208,14 @@ func (b *Bridge) Start(ctx context.Context) error {
 	b.skills = map[string]*skillDef{SkillDelegateID: b.buildSkill(b.tool)}
 	b.skillsByID = map[string]map[string]*skillDef{SkillDelegateID: {SkillDelegateVersion: b.skills[SkillDelegateID]}}
 	m := b.buildManifest(b.tool)
-	if err := sign.PrepareManifest(b.kp, m); err != nil {
+	kp := b.keyPair()
+	if err := sign.PrepareManifest(kp, m); err != nil {
 		return fmt.Errorf("bridge: sign manifest: %w", err)
 	}
 	b.manifest = m
 	connID, err := b.gw.AttachBuiltin(gateway.BuiltinSpec{
 		TouchpointID: b.bc.TouchpointID, OwnerDept: b.bc.OwnerDept, Scope: b.bc.Scope,
-		Kind: "bridge", PublicKey: b.kp.Public, Manifest: m,
+		Kind: "bridge", PublicKey: kp.Public, Manifest: m,
 	}, b)
 	if err != nil {
 		return fmt.Errorf("bridge: attach builtin: %w", err)

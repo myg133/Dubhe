@@ -67,7 +67,7 @@ type CapabilityManifest struct {
 }
 
 func capabilityKey(b *Bridge, bridgeID string) *CapabilityKey {
-	return &CapabilityKey{Alg: "ed25519", KeyID: bridgeID, PublicKey: sign.EncodePublicKey(b.kp.Public)}
+	return &CapabilityKey{Alg: "ed25519", KeyID: bridgeID, PublicKey: sign.EncodePublicKey(b.keyPair().Public)}
 }
 
 func capabilityManifestDigest(m *CapabilityManifest) (string, error) {
@@ -90,7 +90,7 @@ func signCapabilityManifest(b *Bridge, m *CapabilityManifest) error {
 		return err
 	}
 	m.ManifestDigest = digest
-	m.Signature = base64.StdEncoding.EncodeToString(b.kp.Sign([]byte(digest)))
+	m.Signature = base64.StdEncoding.EncodeToString(b.keyPair().Sign([]byte(digest)))
 	return nil
 }
 

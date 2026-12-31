@@ -29,7 +29,7 @@ func (b *Bridge) pepExecute(cmd *pb.Command) *pb.Receipt {
 		r.Outcome = "failed"
 		r.Reason = reason
 		r.FinishedAtMs = b.nowMs()
-		_ = sign.SignReceipt(b.kp, r)
+		_ = sign.SignReceipt(b.keyPair(), r)
 		return r
 	}
 	if why, ok := b.validateToken(cmd.Requester); !ok {
@@ -69,7 +69,7 @@ func (b *Bridge) pepExecute(cmd *pb.Command) *pb.Receipt {
 		r.Reason = "in_progress"
 		r.SideEffect = true
 		r.FinishedAtMs = b.nowMs()
-		_ = sign.SignReceipt(b.kp, r)
+		_ = sign.SignReceipt(b.keyPair(), r)
 		return r
 	}
 	if rec, found := b.getIdemRecord(cmd.IdempotencyKey); found {
@@ -82,7 +82,7 @@ func (b *Bridge) pepExecute(cmd *pb.Command) *pb.Receipt {
 			r.Reason = "in_progress"
 			r.SideEffect = true
 			r.FinishedAtMs = b.nowMs()
-			_ = sign.SignReceipt(b.kp, r)
+			_ = sign.SignReceipt(b.keyPair(), r)
 			return r
 		}
 		if len(rec.ReceiptJSON) > 0 {
@@ -130,7 +130,7 @@ func (b *Bridge) pepExecute(cmd *pb.Command) *pb.Receipt {
 		r.Reason = "idempotency_persist_failed"
 		r.SideEffect = false
 		r.FinishedAtMs = b.nowMs()
-		_ = sign.SignReceipt(b.kp, r)
+		_ = sign.SignReceipt(b.keyPair(), r)
 		return r
 	}
 	out := b.executeDelegate(cmd, args, argsDigest, r)
@@ -142,7 +142,7 @@ func (b *Bridge) pepExecute(cmd *pb.Command) *pb.Receipt {
 		out.ReceiptId = r.ReceiptId
 	}
 	out.FinishedAtMs = b.nowMs()
-	_ = sign.SignReceipt(b.kp, out)
+	_ = sign.SignReceipt(b.keyPair(), out)
 	state := idemStateDone
 	if out.Outcome == "unknown" {
 		state = idemStateInProgress

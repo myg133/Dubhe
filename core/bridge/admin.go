@@ -271,7 +271,7 @@ func (b *Bridge) validatePeerConfig(p config.BridgePeerConfig) (config.BridgePee
 	if err != nil {
 		return p, adminErr(http.StatusBadRequest, "bad_request", "public_key must be a base64 ed25519 public key")
 	}
-	if ed25519.PublicKey(pub).Equal(b.kp.Public) {
+	if ed25519.PublicKey(pub).Equal(b.keyPair().Public) {
 		return p, adminErr(http.StatusBadRequest, "bad_request", "public_key must not equal local bridge public key")
 	}
 	p.PublicKey = sign.EncodePublicKey(pub)
@@ -604,6 +604,7 @@ func (b *Bridge) AdminOverview() map[string]any {
 		"enabled": true, "identity": status["identity"], "peers": status["peers"],
 		"connected_peers": status["connected_peers"], "quarantined_peers": status["quarantined_peers"],
 		"invitations": b.AdminListInvitations(), "requests": b.AdminJoinRequests(), "joins": b.AdminJoinOut(),
-		"federation": map[string]any{"enabled": b.bc.Federation.Enabled, "default_mode": b.bc.Federation.DefaultMode},
+		"federation":   map[string]any{"enabled": b.bc.Federation.Enabled, "default_mode": b.bc.Federation.DefaultMode},
+		"key_rotation": b.KeyRotationOverview(),
 	}
 }

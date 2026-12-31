@@ -23,7 +23,7 @@ func (g *Gateway) handleReceipt(conn *Conn, r *pb.Receipt) {
 		obs.Default().Counter("agentos.receipts.invalid", map[string]string{"touchpoint": conn.TouchpointID, "reason": "touchpoint_mismatch"}, 1)
 		return
 	}
-	if err := sign.VerifyReceipt(conn.PublicKey, r); err != nil {
+	if err := sign.VerifyReceipt(conn.publicKey(), r); err != nil {
 		g.stats.ReceiptsInvalid.Add(1)
 		g.stats.ReceiptsInvalidSignature.Add(1)
 		obs.Default().Counter("agentos.receipts.invalid", map[string]string{"touchpoint": conn.TouchpointID, "reason": "signature"}, 1)

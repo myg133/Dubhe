@@ -47,7 +47,7 @@ func newPeerHTTPClient(timeout time.Duration, caFile string) (*http.Client, erro
 
 func (b *Bridge) issuePeerToken(pr *peerRuntime) (string, error) {
 	claims := NewTokenClaims(b.bc.BridgeID, b.cfg.CoreID, pr.config().PeerID, b.nowMs())
-	return IssueToken(b.kp, claims)
+	return IssueToken(b.keyPair(), claims)
 }
 
 func (b *Bridge) doPeerJSON(ctx context.Context, pr *peerRuntime, method, path string, body any, out any) error {

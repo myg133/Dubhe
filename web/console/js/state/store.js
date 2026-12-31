@@ -50,6 +50,8 @@ const rawState = {
   auditFocus: "",
   auditScroll: 0,
   auditFilter: { event_type: "", task_id: "", keyword: "" },
+  auditCorrelationInput: "",
+  auditAppliedCorrelation: "",
   timelineStage: "",
   todoNotice: null,
   comments: {},
@@ -87,6 +89,13 @@ const rawState = {
     grantState: { peerId: "", grantId: "", action: "suspend", reason: "", confirm: false },
     importConfirm: { peerId: "", confirm: false },
     grantError: "", grantBusy: false,
+    batchCreate: { peerId: "", direction: "outbound_expose", rows: [{ domain: "", skill: "", version: "=1.0.0", sens: "S1" }], localDept: "it-ops", reqDepts: "it-ops", days: "", confirm: false },
+    batchSelect: {},
+    batchDecision: { action: "approve", items: [], comment: "", confirm: false },
+    manifestPull: { peerId: "", skill: "", version: "", summary: null, error: "", busy: false },
+    cardRenew: { peerId: "", confirm: false },
+    keyRotate: { reason: "", confirm: false },
+    keyRotateDecide: { rotationId: "", action: "approve", comment: "", confirm: false },
   },
   topology: { sessions: [], total: 0, available: true },
   mapView: { zoom: 1, panX: 0, panY: 0 },
@@ -211,6 +220,8 @@ export function resetDataState() {
   state.auditFocus = "";
   state.auditScroll = 0;
   state.auditFilter = { event_type: "", task_id: "", keyword: "" };
+  state.auditCorrelationInput = "";
+  state.auditAppliedCorrelation = "";
   state.timelineStage = "";
   state.todoNotice = null;
   state.comments = {};
@@ -248,6 +259,13 @@ export function resetDataState() {
     grantState: { peerId: "", grantId: "", action: "suspend", reason: "", confirm: false },
     importConfirm: { peerId: "", confirm: false },
     grantError: "", grantBusy: false,
+    batchCreate: { peerId: "", direction: "outbound_expose", rows: [{ domain: "", skill: "", version: "=1.0.0", sens: "S1" }], localDept: "it-ops", reqDepts: "it-ops", days: "", confirm: false },
+    batchSelect: {},
+    batchDecision: { action: "approve", items: [], comment: "", confirm: false },
+    manifestPull: { peerId: "", skill: "", version: "", summary: null, error: "", busy: false },
+    cardRenew: { peerId: "", confirm: false },
+    keyRotate: { reason: "", confirm: false },
+    keyRotateDecide: { rotationId: "", action: "approve", comment: "", confirm: false },
   };
   state.modal = null;
   state.lastActionMessage = "";

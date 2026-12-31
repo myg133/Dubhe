@@ -1,9 +1,10 @@
 import { chip } from "../../components/Badges.js";
 import { actionButton, card, routeButton, simpleTable } from "../../components/Primitives.js";
 import { bridgeCatalogText, bridgeInviteStatusText, bridgeJoinStatusText, bridgeJoinStatusTone, bridgeOriginText, countdown, fmtClock, fmtWhen, shortHash, shortText } from "../../lib/format.js";
+import { keyRotationDecisionText, keyRotationStatusText, keyRotationStatusTone } from "../../lib/grantsFormat.js";
 import { e } from "../../lib/html.js";
 import { bridgeAdminData, bridgeIdentityView, bridgePeerStateText, bridgePeersAdmin, bridgeStateTone } from "../../state/selectors.js";
-import { canOps, readOnly } from "../../state/session.js";
+import { canApprover, canOps, readOnly } from "../../state/session.js";
 import { state } from "../../state/store.js";
 import { renderCapabilityGrants } from "./CapabilityGrantsView.js";
 
@@ -112,7 +113,44 @@ export function renderBridgePage(m) {
   const inviteCard = invitations.length ? card("邀请码", chip("一次性", "outline", "sm"),
     simpleTable(["邀请码 ID", "状态", "剩余有效期", "生成人", "对应对端"], inviteRows, "暂无邀请码", { compact: true })
   ) : null;
-  const main = [tabBar, hero, peersCard, reqCard, joinCard, inviteCard].filter(Boolean);
+  const kr = ba.key_rotation || {};
+  const pendingRotation = kr.pending || null;
+  const rotationHistory = Array.isArray(kr.history) ? kr.history : [];
+  const approverOk = !readOnly() && canApprover();
+  const subject = (state.identity && state.identity.subject) || "";
+  const canDecideRotation = approverOk && pendingRotation && pendingRotation.requested_by !== subject;
+  const rotationRows = rotationHistory.slice(0, 5).map((r) => [
+    e("div", null, e("div", { class: "mono tiny" }, r.rotation_id || "—"), e("div", { class: "tiny muted" }, fmtWhen(r.requested_at_ms))),
+    chip(keyRotationStatusText(r.status), keyRotationStatusTone(r.status), "sm"),
+    e("div", null, e("div", { class: "tiny mono" }, shortHash(r.old_fingerprint || "—") + " → " + shortHash(r.new_fingerprint || "—")), e("div", { class: "tiny muted" }, "新指纹 " + (r.new_fingerprint || "—"))),
+    e("div", null, e("div", { class: "tiny" }, "申请人 " + (r.requested_by || "—")), e("div", { class: "tiny muted" }, (r.decided_by ? "审批人 " + r.decided_by + (r.approvals && r.approvals.length ? " · " + keyRotationDecisionText(r.approvals[r.approvals.length - 1].decision) : "") : "待审批")), e("div", { class: "tiny muted" }, r.comment ? "意见 " + r.comment : "")),
+    e("span", { class: "tiny break" }, r.reason || "—")
+  ]);
+  const pendingNode = pendingRotation ? e("div", { class: "alert warn" },
+    e("div", { class: "row wrap" },
+      e("b", null, "待审批轮换申请 " + (pendingRotation.rotation_id || "")),
+      chip(keyRotationStatusText(pendingRotation.status), keyRotationStatusTone(pendingRotation.status), "sm"),
+      e("span", { class: "tiny muted" }, "申请人 " + (pendingRotation.requested_by || "—") + " · " + fmtWhen(pendingRotation.requested_at_ms))
+    ),
+    e("div", { class: "tiny mt6" }, "原因：" + (pendingRotation.reason || "—")),
+    e("div", { class: "tiny muted mt6" }, "批准后立即生成新桥身份密钥并替换本机密钥文件（旧密钥保留备份）；对端需更新本核公钥，旧能力卡/旧令牌验签失败（未通过即拒绝）。"),
+    e("div", { class: "row wrap mt8" },
+      canDecideRotation ? actionButton("批准并轮换", "bridge-key-rotate-decision-open", { rotationId: pendingRotation.rotation_id, decision: "approve" }, { cls: "primary", sm: true }) : null,
+      canDecideRotation ? actionButton("拒绝", "bridge-key-rotate-decision-open", { rotationId: pendingRotation.rotation_id, decision: "reject" }, { cls: "danger", sm: true }) : null,
+      !canDecideRotation && approverOk ? e("span", { class: "tiny muted" }, "申请人不能自行批准（审批人分离，服务端强制）") : null,
+      !approverOk ? e("span", { class: "tiny muted" }, "仅非申请人审批人可批准或拒绝") : null
+    )
+  ) : null;
+  const keyRotationCard = card("桥身份密钥轮换", chip(pendingRotation ? "待审批" : "无待审批", pendingRotation ? "warn" : "outline", "sm"),
+    e("div", { class: "tiny muted" }, "桥身份密钥用于桥令牌、能力卡/细清单与跨核委派信封签名。轮换走治理关口：ops 申请 + 非申请人审批人批准 + 强确认 + 结构化审计；不提供脚本导出或绕过审批的入口。"),
+    e("div", { class: "row wrap mt8" },
+      e("span", { class: "tiny muted" }, "当前桥身份指纹"), e("code", { class: "mono tiny" }, idn ? (idn.fingerprint || "—") : "—"),
+      !pendingRotation && opsOk ? actionButton("申请桥身份密钥轮换", "bridge-key-rotate-open", null, { id: "bridge-key-rotate-open-btn", cls: "primary", sm: true }) : null
+    ),
+    pendingNode ? e("div", { class: "mt8" }, pendingNode) : null,
+    e("div", { class: "mt8" }, simpleTable(["轮换申请", "状态", "指纹变化", "申请 / 审批", "原因"], rotationRows, "暂无密钥轮换记录", { compact: true }))
+  );
+  const main = [tabBar, hero, keyRotationCard, peersCard, reqCard, joinCard, inviteCard].filter(Boolean);
   return e("div", { class: "stack" }, ...main);
 }
 

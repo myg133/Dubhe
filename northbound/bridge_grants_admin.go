@@ -13,10 +13,19 @@ func isBridgeGrantAdminPath(path string) bool {
 		return false
 	}
 	rest := strings.Trim(strings.TrimPrefix(path, prefix), "/")
+	if rest == "key-rotation" || strings.HasPrefix(rest, "key-rotation/") {
+		return true
+	}
 	if rest == "capability-grants" || strings.HasPrefix(rest, "capability-grants/") {
 		return true
 	}
 	if strings.HasPrefix(rest, "peers/") && strings.Contains(rest, "/capability-grants") {
+		return true
+	}
+	if strings.HasPrefix(rest, "peers/") && strings.Contains(rest, "/capability-manifests") {
+		return true
+	}
+	if strings.HasPrefix(rest, "peers/") && strings.Contains(rest, "/capability-card") {
 		return true
 	}
 	return strings.HasPrefix(rest, "peers/") && strings.HasSuffix(rest, "/federation-mode")
@@ -69,10 +78,6 @@ func (s *Server) bridgeGrantAdminContext(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) handleBridgeGrantAdmin(w http.ResponseWriter, r *http.Request) {
-	ident, perms, admin, ok := s.bridgeGrantAdminContext(w, r)
-	if !ok {
-		return
-	}
 	rest := strings.Trim(strings.TrimPrefix(r.URL.Path, "/hub/v1/bridge-admin/"), "/")
 	parts := []string{}
 	if rest != "" {
@@ -82,19 +87,43 @@ func (s *Server) handleBridgeGrantAdmin(w http.ResponseWriter, r *http.Request) 
 		writeHubErrorGeneric(w, hub.NewError(hub.CodeNotFound, "route not found: "+r.URL.Path))
 		return
 	}
-	if parts[0] == "capability-grants" {
-		if len(parts) == 1 && r.Method == http.MethodGet {
-			s.handleBridgeGrantAdminListAll(w, r, ident, perms, admin)
-			return
-		}
-		writeHubErrorGeneric(w, hub.NewError(hub.CodeNotFound, "route not found: "+r.URL.Path))
+	if parts[0] == "key-rotation" {
+		s.handleBridgeKeyRotationAdmin(w, r, parts)
 		return
 	}
-	if len(parts) == 3 && parts[0] == "peers" && parts[2] == "federation-mode" && r.Method == http.MethodPost {
+	ident, perms, admin, ok := s.bridgeGrantAdminContext(w, r)
+	if !ok {
+		return
+	}
+	if parts[0] == "capability-grants" {
+		s.handleBridgeGrantCollection(w, r, ident, perms, admin, parts)
+		return
+	}
+	if len(parts) >= 3 && parts[0] == "peers" {
+		s.handleBridgeGrantPeerPath(w, r, ident, perms, admin, parts)
+		return
+	}
+	writeHubErrorGeneric(w, hub.NewError(hub.CodeNotFound, "route not found: "+r.URL.Path))
+}
+
+func (s *Server) handleBridgeGrantCollection(w http.ResponseWriter, r *http.Request, ident hub.Identity, perms hub.ActionPermissions, admin BridgeAdmin, parts []string) {
+	if len(parts) == 1 && r.Method == http.MethodGet {
+		s.handleBridgeGrantAdminListAll(w, r, ident, perms, admin)
+		return
+	}
+	if len(parts) == 2 && parts[1] == "batch-decision" && r.Method == http.MethodPost {
+		s.handleBridgeGrantAdminBatchDecision(w, r, ident, perms, admin)
+		return
+	}
+	writeHubErrorGeneric(w, hub.NewError(hub.CodeNotFound, "route not found: "+r.URL.Path))
+}
+
+func (s *Server) handleBridgeGrantPeerPath(w http.ResponseWriter, r *http.Request, ident hub.Identity, perms hub.ActionPermissions, admin BridgeAdmin, parts []string) {
+	if len(parts) == 3 && parts[2] == "federation-mode" && r.Method == http.MethodPost {
 		s.handleBridgeGrantAdminMode(w, r, ident, perms, admin, parts[1])
 		return
 	}
-	if len(parts) >= 3 && parts[0] == "peers" && parts[2] == "capability-grants" {
+	if parts[2] == "capability-grants" || parts[2] == "capability-manifests" || parts[2] == "capability-card" {
 		s.routeBridgeGrantAdminPeer(w, r, ident, perms, admin, parts)
 		return
 	}
@@ -104,25 +133,51 @@ func (s *Server) handleBridgeGrantAdmin(w http.ResponseWriter, r *http.Request) 
 func (s *Server) routeBridgeGrantAdminPeer(w http.ResponseWriter, r *http.Request, ident hub.Identity, perms hub.ActionPermissions, admin BridgeAdmin, parts []string) {
 	peerID := parts[1]
 	if len(parts) == 3 {
-		if r.Method == http.MethodGet {
-			s.handleBridgeGrantAdminListPeer(w, r, ident, perms, admin, peerID)
-			return
-		}
-		if r.Method == http.MethodPost {
-			s.handleBridgeGrantAdminCreate(w, r, ident, perms, admin, peerID)
-			return
-		}
-	} else if len(parts) == 4 {
-		if parts[3] == "import" && r.Method == http.MethodPost {
-			s.handleBridgeGrantAdminImport(w, r, ident, perms, admin, peerID)
-			return
-		}
-		if r.Method == http.MethodPatch {
-			s.handleBridgeGrantAdminUpdate(w, r, ident, perms, admin, peerID, parts[3])
-			return
-		}
-	} else if len(parts) == 5 && r.Method == http.MethodPost {
+		s.routeBridgeGrantPeerRoot(w, r, ident, perms, admin, peerID)
+		return
+	}
+	if len(parts) == 4 {
+		s.routeBridgeGrantPeerSub(w, r, ident, perms, admin, peerID, parts)
+		return
+	}
+	if len(parts) == 5 && r.Method == http.MethodPost {
 		s.handleBridgeGrantAdminAction(w, r, ident, perms, admin, peerID, parts[3], parts[4])
+		return
+	}
+	writeHubErrorGeneric(w, hub.NewError(hub.CodeNotFound, "route not found: "+r.URL.Path))
+}
+
+func (s *Server) routeBridgeGrantPeerRoot(w http.ResponseWriter, r *http.Request, ident hub.Identity, perms hub.ActionPermissions, admin BridgeAdmin, peerID string) {
+	if r.Method == http.MethodGet {
+		s.handleBridgeGrantAdminListPeer(w, r, ident, perms, admin, peerID)
+		return
+	}
+	if r.Method == http.MethodPost {
+		s.handleBridgeGrantAdminCreate(w, r, ident, perms, admin, peerID)
+		return
+	}
+	writeHubErrorGeneric(w, hub.NewError(hub.CodeNotFound, "route not found: "+r.URL.Path))
+}
+
+func (s *Server) routeBridgeGrantPeerSub(w http.ResponseWriter, r *http.Request, ident hub.Identity, perms hub.ActionPermissions, admin BridgeAdmin, peerID string, parts []string) {
+	if r.Method == http.MethodPatch {
+		s.handleBridgeGrantAdminUpdate(w, r, ident, perms, admin, peerID, parts[3])
+		return
+	}
+	if r.Method != http.MethodPost {
+		writeHubErrorGeneric(w, hub.NewError(hub.CodeNotFound, "route not found: "+r.URL.Path))
+		return
+	}
+	if parts[2] == "capability-grants" && parts[3] == "import" {
+		s.handleBridgeGrantAdminImport(w, r, ident, perms, admin, peerID)
+		return
+	}
+	if parts[2] == "capability-manifests" && parts[3] == "pull" {
+		s.handleBridgeManifestPull(w, r, ident, perms, admin, peerID)
+		return
+	}
+	if parts[2] == "capability-card" && (parts[3] == "renew" || parts[3] == "refresh") {
+		s.handleBridgeCapabilityCardAction(w, r, ident, perms, admin, peerID, parts[3])
 		return
 	}
 	writeHubErrorGeneric(w, hub.NewError(hub.CodeNotFound, "route not found: "+r.URL.Path))
@@ -309,6 +364,101 @@ func (s *Server) handleBridgeGrantAdminImport(w http.ResponseWriter, r *http.Req
 		return
 	}
 	s.serveJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleBridgeGrantAdminBatchDecision(w http.ResponseWriter, r *http.Request, ident hub.Identity, perms hub.ActionPermissions, admin BridgeAdmin) {
+	if !perms.Approver {
+		writeBridgeGrantForbidden(w, "approver role is required for capability grant decisions")
+		return
+	}
+	var req struct {
+		Confirm  bool                              `json:"confirm"`
+		Decision string                            `json:"decision"`
+		Comment  string                            `json:"comment"`
+		Reason   string                            `json:"reason"`
+		Items    []hub.CapabilityGrantDecisionItem `json:"items"`
+	}
+	if herr := decodeJSONBody(w, r, s.maxMsg, &req); herr != nil {
+		s.writeHubError(w, herr)
+		return
+	}
+	if !req.Confirm {
+		writeBridgeGrantConfirmRequired(w)
+		return
+	}
+	comment := strings.TrimSpace(req.Comment)
+	if comment == "" {
+		comment = strings.TrimSpace(req.Reason)
+	}
+	grants, err := admin.BatchDecideCapabilityGrants(ident.Subject, req.Decision, comment, req.Items)
+	if err != nil {
+		writeBridgeAdminHubError(w, err)
+		return
+	}
+	s.serveJSON(w, http.StatusOK, map[string]any{"ok": true, "grants": grants})
+}
+
+func (s *Server) handleBridgeManifestPull(w http.ResponseWriter, r *http.Request, ident hub.Identity, perms hub.ActionPermissions, admin BridgeAdmin, peerID string) {
+	if !bridgeGrantManageAllowed(ident, perms) {
+		writeBridgeGrantForbidden(w, "ops, domain_owner or approver role is required")
+		return
+	}
+	var req struct {
+		SkillID string `json:"skill_id"`
+		Version string `json:"version"`
+	}
+	if herr := decodeJSONBody(w, r, s.maxMsg, &req); herr != nil {
+		s.writeHubError(w, herr)
+		return
+	}
+	skillID := strings.TrimSpace(req.SkillID)
+	if skillID == "" {
+		skillID = strings.TrimSpace(r.URL.Query().Get("skill_id"))
+	}
+	version := strings.TrimSpace(req.Version)
+	if version == "" {
+		version = strings.TrimSpace(r.URL.Query().Get("version"))
+	}
+	view, err := admin.PullCapabilityManifestSummary(ident.Subject, peerID, skillID, version)
+	if err != nil {
+		writeBridgeAdminHubError(w, err)
+		return
+	}
+	s.serveJSON(w, http.StatusOK, map[string]any{"ok": true, "peer_id": peerID, "summary": view})
+}
+
+func (s *Server) handleBridgeCapabilityCardAction(w http.ResponseWriter, r *http.Request, ident hub.Identity, perms hub.ActionPermissions, admin BridgeAdmin, peerID, action string) {
+	if !bridgeGrantManageAllowed(ident, perms) {
+		writeBridgeGrantForbidden(w, "ops, domain_owner or approver role is required")
+		return
+	}
+	if action == "renew" {
+		var req struct {
+			Confirm bool `json:"confirm"`
+		}
+		if herr := decodeJSONBody(w, r, s.maxMsg, &req); herr != nil {
+			s.writeHubError(w, herr)
+			return
+		}
+		if !req.Confirm {
+			writeBridgeGrantConfirmRequired(w)
+			return
+		}
+		view, err := admin.RenewCapabilityCard(ident.Subject, peerID)
+		if err != nil {
+			writeBridgeAdminHubError(w, err)
+			return
+		}
+		s.serveJSON(w, http.StatusOK, map[string]any{"ok": true, "capability_card": view})
+		return
+	}
+	_ = decodeJSONBody(w, r, s.maxMsg, &struct{}{})
+	view, err := admin.RefreshPeerCapabilityCard(peerID)
+	if err != nil {
+		writeBridgeAdminHubError(w, err)
+		return
+	}
+	s.serveJSON(w, http.StatusOK, map[string]any{"ok": true, "capability_card": view})
 }
 
 func (s *Server) handleBridgeGrantAdminMode(w http.ResponseWriter, r *http.Request, ident hub.Identity, perms hub.ActionPermissions, admin BridgeAdmin, peerID string) {

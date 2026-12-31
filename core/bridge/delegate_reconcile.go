@@ -23,7 +23,7 @@ func (b *Bridge) handleReconcile(cmd *pb.Command) *pb.Receipt {
 	}
 	signOnly := func() *pb.Receipt {
 		r.FinishedAtMs = b.nowMs()
-		_ = sign.SignReceipt(b.kp, r)
+		_ = sign.SignReceipt(b.keyPair(), r)
 		return r
 	}
 	if why, ok := b.validateToken(cmd.Requester); !ok {
@@ -157,7 +157,7 @@ func (b *Bridge) handleCancel(cmd *pb.Command) *pb.Receipt {
 		r.ResultJson = `{"cancel_acknowledged":true}`
 	}
 	r.FinishedAtMs = b.nowMs()
-	_ = sign.SignReceipt(b.kp, r)
+	_ = sign.SignReceipt(b.keyPair(), r)
 	return r
 }
 

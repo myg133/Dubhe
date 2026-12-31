@@ -195,22 +195,73 @@ func rootHopSubAllowed(b *Bridge, grant hub.CapabilityGrant, allowSub bool, maxH
 	return maxHops <= grant.MaxHops && grant.MaxHops >= 2
 }
 
-func (b *Bridge) buildV2CapabilityRef(grant hub.CapabilityGrant, version string, args map[string]any) (*federation.CapabilityRef, string) {
+func (b *Bridge) peerCardRefForDelegation(peerID string) (int64, string) {
+	nowMs := b.nowMs()
+	b.capMu.Lock()
+	st := PeerCardState{}
+	if b.peerCards != nil && b.peerCards[peerID] != nil {
+		st = *b.peerCards[peerID]
+	}
+	b.capMu.Unlock()
+	if st.Verified && st.Version > 0 && st.ExpiresAtMs > nowMs {
+		return st.Version, st.Digest
+	}
+	card, err := b.FetchCapabilityCard(peerID)
+	if err != nil || card == nil {
+		return 0, ""
+	}
+	return card.CardVersion, card.CardDigest
+}
+
+func (b *Bridge) resolveV2ManifestDigest(peerID string, grant hub.CapabilityGrant, version string, args map[string]any) (string, string) {
+	digest := stringArg(args, "manifest_digest")
+	if digest == "" {
+		digest = grant.ManifestDigest
+	}
+	if digest == "" && b.bc.Federation.Enabled {
+		m, err := b.FetchCapabilityManifest(peerID, grant.SkillID, version)
+		if err == nil && m != nil && m.ManifestDigest != "" {
+			digest = m.ManifestDigest
+		} else if err != nil && manifestPullReason(err) != "capability_unavailable" {
+			return "", "manifest_unavailable"
+		}
+	}
+	if digest != "" && !validGrantDigest(digest) {
+		return "", "invalid_capability_ref"
+	}
+	return digest, ""
+}
+
+func (b *Bridge) resolveV2CardRef(peerID string, args map[string]any) (string, int, string) {
+	cardDigest := stringArg(args, "card_digest")
+	cardVersion, _ := intArg(args, "card_version")
+	if (cardDigest == "" || cardVersion == 0) && b.bc.Federation.Enabled {
+		ver, dig := b.peerCardRefForDelegation(peerID)
+		if cardDigest == "" {
+			cardDigest = dig
+		}
+		if cardVersion == 0 {
+			cardVersion = int(ver)
+		}
+	}
+	if cardDigest != "" && !validGrantDigest(cardDigest) {
+		return "", 0, "invalid_capability_ref"
+	}
+	return cardDigest, cardVersion, ""
+}
+
+func (b *Bridge) buildV2CapabilityRef(peerID string, grant hub.CapabilityGrant, version string, args map[string]any) (*federation.CapabilityRef, string) {
 	if argDomain := stringArg(args, "domain"); argDomain != "" && argDomain != grant.Domain {
 		return nil, "capability_mismatch"
 	}
-	manifestDigest := stringArg(args, "manifest_digest")
-	if manifestDigest == "" {
-		manifestDigest = grant.ManifestDigest
+	manifestDigest, reason := b.resolveV2ManifestDigest(peerID, grant, version, args)
+	if reason != "" {
+		return nil, reason
 	}
-	if manifestDigest != "" && !validGrantDigest(manifestDigest) {
-		return nil, "invalid_capability_ref"
+	cardDigest, cardVersion, reason := b.resolveV2CardRef(peerID, args)
+	if reason != "" {
+		return nil, reason
 	}
-	cardDigest := stringArg(args, "card_digest")
-	if cardDigest != "" && !validGrantDigest(cardDigest) {
-		return nil, "invalid_capability_ref"
-	}
-	cardVersion, _ := intArg(args, "card_version")
 	return &federation.CapabilityRef{
 		Domain: grant.Domain, SkillID: grant.SkillID, Version: version,
 		ManifestDigest: manifestDigest, CardDigest: cardDigest, CardVersion: int64(cardVersion),
@@ -257,7 +308,7 @@ func (b *Bridge) buildV2DelegationRequest(cmd *pb.Command, args map[string]any, 
 	if hopReason != "" {
 		return nil, hopReason
 	}
-	capRef, capReason := b.buildV2CapabilityRef(grant, version, args)
+	capRef, capReason := b.buildV2CapabilityRef(outRec.PeerID, grant, version, args)
 	if capReason != "" {
 		return nil, capReason
 	}
@@ -275,7 +326,7 @@ func (b *Bridge) buildV2DelegationRequest(cmd *pb.Command, args map[string]any, 
 		CapabilityRef: capRef, Budget: budget, Hop: hop,
 		InboundDeclaration: b.activeInboundDeclarations(outRec.PeerID),
 	}
-	if err := signDelegationEnvelope(b.kp, b.bc.BridgeID, req); err != nil {
+	if err := signDelegationEnvelope(b.keyPair(), b.bc.BridgeID, req); err != nil {
 		return nil, "envelope_sign_failed"
 	}
 	outRec.RootCoreID = rootCore

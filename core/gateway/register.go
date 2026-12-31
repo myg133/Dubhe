@@ -21,7 +21,7 @@ func (g *Gateway) handleRegister(conn *Conn, reg *pb.CapabilityManifestRegister)
 		g.rejectRegister(conn, "register_rejected", "missing manifest")
 		return
 	}
-	if err := sign.VerifyManifest(conn.PublicKey, manifest); err != nil {
+	if err := sign.VerifyManifest(conn.publicKey(), manifest); err != nil {
 		g.rejectRegister(conn, "register_rejected", "manifest signature/version invalid: "+err.Error())
 		return
 	}
@@ -43,7 +43,7 @@ func (g *Gateway) handleRegister(conn *Conn, reg *pb.CapabilityManifestRegister)
 		Builtin:         conn.Builtin,
 		OwnerDept:       conn.OwnerDept,
 		Scope:           conn.Scope,
-		PublicKey:       conn.PublicKey,
+		PublicKey:       conn.publicKey(),
 		Manifest:        normalized,
 		ManifestVersion: normalized.ManifestVersion,
 		Tools:           map[string]*pb.ToolContract{},
@@ -145,7 +145,7 @@ func (g *Gateway) handleManifestChanged(conn *Conn, ch *pb.CapabilityManifestCha
 	if m == nil {
 		return
 	}
-	if err := sign.VerifyManifest(conn.PublicKey, m); err != nil {
+	if err := sign.VerifyManifest(conn.publicKey(), m); err != nil {
 		log.Printf("[gateway] manifest changed signature invalid from %s: %v", conn.TouchpointID, err)
 		return
 	}
@@ -182,7 +182,7 @@ func (g *Gateway) handleManifestChanged(conn *Conn, ch *pb.CapabilityManifestCha
 		Builtin:         conn.Builtin,
 		OwnerDept:       conn.OwnerDept,
 		Scope:           conn.Scope,
-		PublicKey:       conn.PublicKey,
+		PublicKey:       conn.publicKey(),
 		Manifest:        normalized,
 		ManifestVersion: normalized.ManifestVersion,
 		Tools:           map[string]*pb.ToolContract{},

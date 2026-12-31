@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"sort"
 	"strconv"
+	"strings"
 
 	"agentos/core/config"
 	"agentos/core/hub"
@@ -45,6 +46,32 @@ type CapabilityCard struct {
 	Capabilities   []CapabilityCardEntry `json:"capabilities"`
 	Key            *CapabilityKey        `json:"key,omitempty"`
 	Signature      string                `json:"signature,omitempty"`
+}
+
+type CapabilityCardFieldChange struct {
+	Field  string `json:"field"`
+	Before string `json:"before"`
+	After  string `json:"after"`
+}
+
+type CapabilityCardCapabilityChange struct {
+	SkillID string              `json:"skill_id"`
+	Fields  []string            `json:"fields"`
+	Before  CapabilityCardEntry `json:"before"`
+	After   CapabilityCardEntry `json:"after"`
+}
+
+type CapabilityCardDiff struct {
+	FromVersion   int64                            `json:"from_version"`
+	ToVersion     int64                            `json:"to_version"`
+	FromDigest    string                           `json:"from_digest"`
+	ToDigest      string                           `json:"to_digest"`
+	ChangedAtMs   int64                            `json:"changed_at_ms"`
+	Added         []CapabilityCardEntry            `json:"added,omitempty"`
+	Removed       []CapabilityCardEntry            `json:"removed,omitempty"`
+	Changed       []CapabilityCardCapabilityChange `json:"changed,omitempty"`
+	PolicyChanges []CapabilityCardFieldChange      `json:"policy_changes,omitempty"`
+	RenewalOnly   bool                             `json:"renewal_only"`
 }
 
 type capabilityCardPointer struct {
@@ -230,7 +257,7 @@ func (b *Bridge) cardForPeerLocked(peerID string, peerCfg config.BridgePeerConfi
 		return nil, err
 	}
 	card.CardDigest = digest
-	card.Signature = base64.StdEncoding.EncodeToString(b.kp.Sign([]byte(digest)))
+	card.Signature = base64.StdEncoding.EncodeToString(b.keyPair().Sign([]byte(digest)))
 	_ = b.kvPutJSON(cardSnapshotKey(peerID, version), card)
 	_ = b.kvPutJSON(cardCurrentKey(peerID), capabilityCardPointer{
 		Version: version, Digest: digest, ContentDigest: contentDigest, ExpiresAtMs: card.ExpiresAtMs,
@@ -266,6 +293,83 @@ func (b *Bridge) handleCapabilityCard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeBridgeJSON(w, http.StatusOK, card)
+}
+
+func cardEntryChangedFields(oe, ne CapabilityCardEntry) []string {
+	fields := []string{}
+	if oe.Domain != ne.Domain {
+		fields = append(fields, "domain")
+	}
+	if strings.Join(oe.Versions, ",") != strings.Join(ne.Versions, ",") {
+		fields = append(fields, "versions")
+	}
+	if oe.ManifestDigest != ne.ManifestDigest {
+		fields = append(fields, "manifest_digest")
+	}
+	if oe.Sensitivity != ne.Sensitivity {
+		fields = append(fields, "sensitivity")
+	}
+	if oe.SideEffect != ne.SideEffect {
+		fields = append(fields, "side_effect")
+	}
+	if oe.RequiresApproval != ne.RequiresApproval {
+		fields = append(fields, "requires_approval")
+	}
+	return fields
+}
+
+func cardPolicyChanges(prev, next CapabilityCardPolicy) []CapabilityCardFieldChange {
+	pairs := [][3]string{
+		{"max_sensitivity", prev.MaxSensitivity, next.MaxSensitivity},
+		{"allowed_depts", strings.Join(prev.AllowedDepts, ","), strings.Join(next.AllowedDepts, ",")},
+		{"max_hops", strconv.Itoa(prev.MaxHops), strconv.Itoa(next.MaxHops)},
+		{"allow_subdelegation", strconv.FormatBool(prev.AllowSubdelegation), strconv.FormatBool(next.AllowSubdelegation)},
+		{"approval_model", prev.ApprovalModel, next.ApprovalModel},
+		{"delegate_max_sensitivity", prev.DelegateMaxSensitivity, next.DelegateMaxSensitivity},
+	}
+	out := []CapabilityCardFieldChange{}
+	for _, p := range pairs {
+		if p[1] != p[2] {
+			out = append(out, CapabilityCardFieldChange{Field: p[0], Before: p[1], After: p[2]})
+		}
+	}
+	return out
+}
+
+func buildCapabilityCardDiff(prev, next *CapabilityCard, nowMs int64) *CapabilityCardDiff {
+	diff := &CapabilityCardDiff{
+		FromVersion: prev.CardVersion, ToVersion: next.CardVersion,
+		FromDigest: prev.CardDigest, ToDigest: next.CardDigest, ChangedAtMs: nowMs,
+	}
+	oldCaps := map[string]CapabilityCardEntry{}
+	for _, e := range prev.Capabilities {
+		oldCaps[e.SkillID] = e
+	}
+	newCaps := map[string]CapabilityCardEntry{}
+	for _, e := range next.Capabilities {
+		newCaps[e.SkillID] = e
+	}
+	for id, ne := range newCaps {
+		oe, ok := oldCaps[id]
+		if !ok {
+			diff.Added = append(diff.Added, ne)
+			continue
+		}
+		if fields := cardEntryChangedFields(oe, ne); len(fields) > 0 {
+			diff.Changed = append(diff.Changed, CapabilityCardCapabilityChange{SkillID: id, Fields: fields, Before: oe, After: ne})
+		}
+	}
+	for id, oe := range oldCaps {
+		if _, ok := newCaps[id]; !ok {
+			diff.Removed = append(diff.Removed, oe)
+		}
+	}
+	sort.SliceStable(diff.Added, func(i, j int) bool { return diff.Added[i].SkillID < diff.Added[j].SkillID })
+	sort.SliceStable(diff.Removed, func(i, j int) bool { return diff.Removed[i].SkillID < diff.Removed[j].SkillID })
+	sort.SliceStable(diff.Changed, func(i, j int) bool { return diff.Changed[i].SkillID < diff.Changed[j].SkillID })
+	diff.PolicyChanges = cardPolicyChanges(prev.Policy, next.Policy)
+	diff.RenewalOnly = len(diff.Added) == 0 && len(diff.Removed) == 0 && len(diff.Changed) == 0 && len(diff.PolicyChanges) == 0
+	return diff
 }
 
 func VerifyCapabilityCard(pub ed25519.PublicKey, card *CapabilityCard, coreID, bridgeID string, nowMs int64) (string, string) {

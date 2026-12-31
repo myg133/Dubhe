@@ -249,7 +249,7 @@ func TestMS07ConsoleUIEndToEnd(t *testing.T) {
 	fileURL := "file:///" + strings.TrimPrefix(filepath.ToSlash(indexAbs), "/")
 	cdpAddr := freeAddr(t)
 	port := cdpAddr[strings.LastIndex(cdpAddr, ":")+1:]
-	userData := t.TempDir()
+	userData := uiProfileDir(t)
 	cmdEnv := append([]string{}, os.Environ()...)
 	add := func(k, v string) {
 		cmdEnv = append(cmdEnv, k+"="+v)

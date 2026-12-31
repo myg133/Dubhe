@@ -54,7 +54,7 @@ func TestR20ConsoleUIBridgeEndToEnd(t *testing.T) {
 	idA := env.a.Bridge.Identity()
 	cdpAddr := freeAddr(t)
 	port := cdpAddr[strings.LastIndex(cdpAddr, ":")+1:]
-	userData := t.TempDir()
+	userData := uiProfileDir(t)
 	cmdEnv := append([]string{}, os.Environ()...)
 	add := func(k, v string) {
 		cmdEnv = append(cmdEnv, k+"="+v)

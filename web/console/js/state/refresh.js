@@ -26,6 +26,8 @@ function refreshPaths() {
   if (state.bridgeUi && state.bridgeUi.tab === "grants" && state.route && state.route.view === "manage" && state.route.param === "bridge" && !readOnly()) {
     paths.bridgeGrants = "/hub/v1/bridge-admin/capability-grants";
   }
+  const corr = state.auditAppliedCorrelation ? String(state.auditAppliedCorrelation).trim() : "";
+  if (corr) paths.audit = "/hub/v1/audit?limit=300&correlation_id=" + encodeURIComponent(corr);
   return paths;
 }
 
@@ -87,6 +89,7 @@ function commitSnapshot(keys, results) {
         can_ops: Boolean(data.can_ops),
         can_approve: Boolean(data.can_approve),
         federation: data.federation || { enabled: false, default_mode: "legacy" },
+        key_rotation: data.key_rotation || {},
       };
     } else if (key === "bridgeGrants") {
       next.bridgeGrants = { items: Array.isArray(data.grants) ? data.grants : [], loaded: true, error: "" };

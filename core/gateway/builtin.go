@@ -114,6 +114,30 @@ func (g *Gateway) AttachBuiltin(spec BuiltinSpec, handler BuiltinHandler) (strin
 	return conn.ID, nil
 }
 
+func (g *Gateway) BuiltinAvailable(tpID string) bool {
+	return g.builtinConn(tpID) != nil
+}
+
+func (g *Gateway) RotateBuiltinKey(tpID string, pub ed25519.PublicKey, manifest *pb.CapabilityManifest) error {
+	if len(pub) != ed25519.PublicKeySize || manifest == nil {
+		return errors.New("builtin rotate requires public key and manifest")
+	}
+	conn := g.builtinConn(tpID)
+	if conn == nil {
+		return fmt.Errorf("builtin_touchpoint_unavailable: %s", tpID)
+	}
+	if g.isQuarantined(tpID) {
+		return fmt.Errorf("touchpoint_quarantined: %s", tpID)
+	}
+	conn.setPublicKey(pub)
+	g.handleManifestChanged(conn, &pb.CapabilityManifestChanged{
+		ManifestVersion: manifest.GetManifestVersion(),
+		Manifest:        manifest,
+		Changed:         []string{"public_key"},
+	})
+	return nil
+}
+
 func (g *Gateway) builtinConn(tpID string) *Conn {
 	g.mu.Lock()
 	conn := g.byTP[tpID]

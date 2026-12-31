@@ -1,21 +1,35 @@
 import { badge, chip, statusTone } from "../../components/Badges.js";
 import { actionButton, card, emptyBox, idBox, kv, monoList, routeButton, simpleTable } from "../../components/Primitives.js";
 import { $ } from "../../lib/dom.js";
-import { auditPhrase, eventLabel, fmtWhen, humanStatus, shortText, taskLabel } from "../../lib/format.js";
+import { auditPhrase, eventLabel, fmtWhen, humanStatus, humanText, shortHash, shortText, taskLabel } from "../../lib/format.js";
 import { e, h } from "../../lib/html.js";
 import { currentCoreId, taskById } from "../../state/selectors.js";
+import { refreshNow } from "../../state/refresh.js";
 import { state } from "../../state/store.js";
 import { showToast } from "../../state/ui.js";
+
+function applyCorrelationFilter(corr) {
+  const value = String(corr || "").trim();
+  state.auditCorrelationInput = value;
+  state.auditAppliedCorrelation = value;
+  state.auditFocus = "";
+  if (state.token) refreshNow();
+}
 
 export function filteredAudit() {
   const f = state.auditFilter;
   const kw = (f.keyword || "").trim().toLowerCase();
+  const appliedCorr = String(state.auditAppliedCorrelation || "").trim();
+  const corrTaskIds = new Set((state.audit && Array.isArray(state.audit.tasks) ? state.audit.tasks : []).map((t) => t && t.task_id).filter(Boolean));
   return (state.audit.records || []).filter((r) => {
+    if (appliedCorr && state.audit && state.audit.correlation_id === appliedCorr) {
+      if (r.correlation_id !== appliedCorr && !(r.task_id && corrTaskIds.has(r.task_id))) return false;
+    }
     if (f.event_type && r.event_type !== f.event_type) return false;
     if (f.task_id && !String(r.task_id || "").includes(f.task_id.trim())) return false;
     if (r.event_type === "degradation" && !state.auditFilter.show_degradation && f.event_type !== "degradation") return false;
     if (kw) {
-      const hay = [r.audit_id, r.event_type, r.decision, auditPhrase(r), r.task_id, r.touchpoint_id, r.detail, r.principal && r.principal.user_id, r.requester_id].join(" ").toLowerCase();
+      const hay = [r.audit_id, r.event_type, r.decision, auditPhrase(r), r.task_id, r.touchpoint_id, r.detail, r.correlation_id, r.principal && r.principal.user_id, r.requester_id].join(" ").toLowerCase();
       if (!hay.includes(kw)) return false;
     }
     return true;
@@ -35,6 +49,7 @@ export function buildAuditExport() {
       event_type: state.auditFilter.event_type || "",
       task_id: state.auditFilter.task_id || "",
       keyword: state.auditFilter.keyword || "",
+      correlation_id: state.auditAppliedCorrelation || "",
       show_degradation: Boolean(state.auditFilter.show_degradation)
     },
     chain: {
@@ -65,10 +80,63 @@ export function exportAuditEvidence() {
   showToast("已导出 " + payload.record_count + " 条审计记录", "ok");
 }
 
+function federationText(fed) {
+  if (!fed || typeof fed !== "object") return "—";
+  const parts = [];
+  if (fed.inbound) parts.push("被叫核（跨核入站任务）");
+  else parts.push("发起核（跨核出站任务）");
+  if (fed.root_core_id) parts.push("根核 " + fed.root_core_id);
+  if (fed.hop_index) parts.push("第 " + fed.hop_index + " 跳" + (fed.max_hops ? " / 上限 " + fed.max_hops : ""));
+  if (fed.federated_subject) parts.push("联邦主体 " + fed.federated_subject);
+  if (Array.isArray(fed.path) && fed.path.length) parts.push("路径 " + fed.path.map((p) => p.core_id || "").filter(Boolean).join(" → "));
+  const ref = fed.origin_task_ref;
+  if (ref) parts.push("原始任务 " + (ref.core_id || "—") + " / " + (ref.task_id || "—") + (ref.step_id ? " / " + ref.step_id : ""));
+  return parts.join(" · ");
+}
+
+function correlationChainCard(rows, appliedCorr) {
+  if (!appliedCorr) return null;
+  const matchedTasks = (state.audit && state.audit.correlation_id === appliedCorr && Array.isArray(state.audit.tasks)) ? state.audit.tasks : [];
+  const chain = state.audit.chain || {};
+  const ordered = rows.slice().sort((a, b) => (a.seq || 0) - (b.seq || 0));
+  const taskRows = matchedTasks.map((t) => [
+    e("div", null,
+      e("div", { class: "tiny mono" }, t.task_id || "—"),
+      e("div", { class: "tiny muted" }, "根核 " + (t.correlation_id ? "同关联" : "—") + " · " + humanStatus(t.status || "—"))
+    ),
+    e("span", { class: "tiny" }, (t.requester || "—") + " · " + (t.dept_id || "—")),
+    e("span", { class: "tiny break" }, federationText(t.federation)),
+    e("div", { class: "row wrap" },
+      t.task_id ? routeButton("时间线", "timeline", t.task_id, { sm: true }) : null
+    )
+  ]);
+  const chainRows = ordered.slice(-60).map((r) => [
+    e("span", { class: "tiny mono nowrap" }, fmtWhen(r.timestamp_ms)),
+    e("span", { class: "tiny" }, auditPhrase(r)),
+    e("span", { class: "tiny" }, (r.principal && r.principal.user_id) || r.requester_id || "—"),
+    e("span", { class: "mono tiny" }, shortText(r.task_id || r.audit_id || "—", 22)),
+    e("span", { class: "tiny muted break" }, r.correlation_id === appliedCorr ? "关联记录" : "任务关联记录"),
+    actionButton("定位", "open-audit", { auditId: r.audit_id || "" }, { sm: true })
+  ]);
+  return card("跨核审计链 · " + appliedCorr, chip("本侧记录 " + ordered.length + " 条 · 哈希链 " + (chain.valid === true ? "正常" : "异常"), chain.valid === true ? "ok" : "danger", "sm"),
+    e("div", { class: "tiny muted" }, "按跨核关联编号过滤本侧审计：记录按序号串联本核任务、审批、命令、回执、对账与星桥事件；双侧/多跳核保持各自本地哈希链独立校验，不共享、不复制对端链。"),
+    e("div", { class: "row wrap mt8" },
+      chip("主体 " + (state.identity && state.identity.subject ? state.identity.subject : currentCoreId() || "本核"), "outline", "sm"),
+      chip("核 " + (currentCoreId() || "—"), "outline", "sm"),
+      actionButton("清除关联筛选", "clear-audit-correlation", null, { sm: true })
+    ),
+    e("div", { class: "section-k mt10" }, "关联任务与联邦上下文（" + matchedTasks.length + "）"),
+    matchedTasks.length ? simpleTable(["本核任务", "请求人 / 部门", "联邦上下文", "跳转"], taskRows, "暂无关联任务", { compact: true }) : e("div", { class: "note" }, "本侧没有直接命中该关联编号的任务（可能只命中星桥事件记录）"),
+    e("div", { class: "section-k mt10" }, "本侧链（按序号排序）"),
+    chainRows.length ? simpleTable(["时间", "动作", "操作者", "任务", "来源", "跳转"], chainRows, "暂无关联审计记录", { compact: true }) : emptyBox("暂无关联审计记录")
+  );
+}
+
 
 export function renderAuditModule() {
   const chain = state.audit.chain || {};
   const all = state.audit.records || [];
+  const appliedCorr = String(state.auditAppliedCorrelation || "").trim();
   const types = Array.from(new Set(all.map((r) => r.event_type).filter(Boolean))).sort();
   const rows = filteredAudit();
   if (!state.auditFocus && rows.length) state.auditFocus = rows[0].audit_id;
@@ -98,6 +166,13 @@ export function renderAuditModule() {
       id: "audit-filter-keyword", class: "input sm", type: "text", placeholder: "动作 / 详情 / 操作者", value: state.auditFilter.keyword,
       onChange: (ev) => { state.auditFilter.keyword = ev.target.value;}
     }),
+    e("label", { class: "field-label-sm", for: "audit-filter-correlation" }, "跨核关联编号"),
+    e("input", {
+      id: "audit-filter-correlation", class: "input sm mono", type: "text", placeholder: "fcor-…", value: state.auditCorrelationInput,
+      onInput: (ev) => { state.auditCorrelationInput = ev.target.value; },
+      onKeydown: (ev) => { if (ev.key === "Enter") applyCorrelationFilter(state.auditCorrelationInput); }
+    }),
+    actionButton("串联双侧链", "apply-audit-correlation", null, { id: "audit-correlation-apply", sm: true, cls: appliedCorr ? "primary" : "" }),
     e("label", { class: "toggle" },
       e("input", {
         id: "audit-filter-degradation", type: "checkbox", checked: Boolean(state.auditFilter.show_degradation),
@@ -110,6 +185,7 @@ export function renderAuditModule() {
   const tableRows = rows.slice(0, 150).map((r) => {
     const task = r.task_id ? taskById(r.task_id) : null;
     const target = task ? taskLabel(task) : (r.touchpoint_id || (r.task_id ? shortText(r.task_id, 28) : "—"));
+    const corr = r.correlation_id || "";
     return e("tr", {
       class: "clickable" + (selected && selected.audit_id === r.audit_id ? " selected" : ""),
       dataset: { auditId: r.audit_id },
@@ -117,10 +193,11 @@ export function renderAuditModule() {
         const sc = $("audit-list-scroll");
         state.auditScroll = sc ? sc.scrollTop : 0;
         state.auditFocus = r.audit_id;
-}
+      }
     },
       e("td", null, e("span", { class: "tiny mono nowrap" }, fmtWhen(r.timestamp_ms))),
-      e("td", null, e("div", { class: "audit-action" }, e("span", { class: "audit-phrase" }, auditPhrase(r)))),
+      e("td", null, e("div", { class: "audit-action" }, e("span", { class: "audit-phrase" }, auditPhrase(r)),
+        corr ? e("button", { type: "button", class: "linkish tiny mono", title: "按跨核关联编号串起双侧链", onClick: (ev) => { ev.stopPropagation(); applyCorrelationFilter(corr); } }, "关联 " + shortHash(corr)) : null)),
       e("td", null, e("span", { class: "tiny break" }, target)),
       e("td", null, e("span", { class: "tiny" }, (r.principal && r.principal.user_id) || r.requester_id || "—"))
     );
@@ -136,6 +213,8 @@ export function renderAuditModule() {
       ["touchpoint_id", selected.touchpoint_id],
       ["principal", selected.principal ? [(selected.principal.user_id || ""), (selected.principal.agent_id || ""), (selected.principal.client_id || "")].filter(Boolean).join(" · ") : ""],
       ["jti / act_chain", (selected.jti || "—") + " / " + ((selected.act_chain || []).join(" → ") || "—")],
+      ["correlation_id", selected.correlation_id || ""],
+      ["origin_task_ref", selected.origin_task_ref ? [selected.origin_task_ref.core_id, selected.origin_task_ref.task_id, selected.origin_task_ref.step_id].filter(Boolean).join(" / ") : ""],
       ["args_digest", selected.args_digest], ["result_digest", selected.result_digest],
       ["idempotency_key", selected.idempotency_key], ["receipt_id", selected.receipt_id],
       ["approval_ticket_id", selected.approval_ticket_id], ["policy_version", selected.policy_id_version],
@@ -156,16 +235,22 @@ export function renderAuditModule() {
       kv("操作者", side.actor),
       kv("部门", selected.dept_id || "—")
     ),
+    selected.correlation_id ? e("div", { class: "row wrap mt8" },
+      e("span", { class: "tiny muted" }, "跨核关联编号 "),
+      e("code", { class: "mono tiny" }, selected.correlation_id),
+      actionButton("串起双侧链", "open-correlation-audit", { correlationId: selected.correlation_id }, { sm: true })
+    ) : null,
     e("div", { class: "section-k mt10" }, "详情"),
-    monoList(selected.detail || "—"),
+    monoList(humanText(selected.detail || "—")),
     idBox("技术标识与哈希", side.tech)
   ) : card("证据详情", null, emptyBox("选择一条审计记录查看证据"));
   return e("div", { class: "stack" },
     chainBar,
     filterBar,
+    appliedCorr ? correlationChainCard(rows, appliedCorr) : null,
     e("div", { class: "audit-split" },
       e("section", { class: "card audit-list-pane" },
-        e("div", { class: "card-head" }, e("div", { class: "card-title" }, "审计记录", e("span", { class: "card-sub" }, rows.length + " / " + all.length + " 条"))),
+        e("div", { class: "card-head" }, e("div", { class: "card-title" }, "审计记录", e("span", { class: "card-sub" }, rows.length + " / " + all.length + " 条" + (appliedCorr ? " · 关联筛选生效" : "")))),
         e("div", { class: "table-wrap scroll-box", id: "audit-list-scroll" },
           e("table", { class: "table compact", id: "audit-table" },
             e("thead", null, e("tr", null, ["时间", "动作", "对象", "操作者"].map((h) => e("th", null, h)))),
@@ -187,4 +272,3 @@ export function renderAuditModule() {
     )
   );
 }
-

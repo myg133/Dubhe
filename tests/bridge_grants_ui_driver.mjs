@@ -349,10 +349,11 @@ async function run() {
   }
 }
 
-run().then(() => {
+run().then(async () => {
   killBrowser();
+  await sleep(800);
   process.exit(0);
-}).catch((err) => {
+}).catch(async (err) => {
   console.error("[r25-ui-e2e] FAILED: " + (err && err.stack ? err.stack : String(err)));
   if (EVIDENCE) {
     try {
@@ -360,5 +361,6 @@ run().then(() => {
     } catch (werr) { void werr; }
   }
   killBrowser();
+  await sleep(800);
   process.exit(1);
 });

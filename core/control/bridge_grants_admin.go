@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"agentos/core/bridge"
+	"agentos/core/hub"
 	"agentos/shared/identity"
 )
 
@@ -289,6 +290,205 @@ func (s *Server) handleBridgeGrantImport(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleBridgeGrantBatchDecision(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.bridgeGrantActor(w, r)
+	if !ok {
+		return
+	}
+	if !s.requireBridgeGrantApproverRole(w, p) {
+		return
+	}
+	adm, ok := s.bridgeGrantController(w)
+	if !ok {
+		return
+	}
+	var req struct {
+		Confirm  bool                              `json:"confirm"`
+		Decision string                            `json:"decision"`
+		Comment  string                            `json:"comment"`
+		Reason   string                            `json:"reason"`
+		Items    []hub.CapabilityGrantDecisionItem `json:"items"`
+	}
+	if err := decodeBody(r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
+	if !requireConfirmFlag(w, req.Confirm) {
+		return
+	}
+	comment := strings.TrimSpace(req.Comment)
+	if comment == "" {
+		comment = strings.TrimSpace(req.Reason)
+	}
+	grants, err := adm.BatchDecideCapabilityGrants(p.Subject, req.Decision, comment, req.Items)
+	if err != nil {
+		writeBridgeAdminError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "grants": grants})
+}
+
+func (s *Server) handleBridgeManifestPull(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.bridgeGrantActor(w, r)
+	if !ok {
+		return
+	}
+	if !s.requireBridgeGrantManageRole(w, p) {
+		return
+	}
+	adm, ok := s.bridgeGrantController(w)
+	if !ok {
+		return
+	}
+	var req struct {
+		SkillID string `json:"skill_id"`
+		Version string `json:"version"`
+	}
+	if err := decodeBody(r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
+	skillID := strings.TrimSpace(req.SkillID)
+	if skillID == "" {
+		skillID = strings.TrimSpace(r.URL.Query().Get("skill_id"))
+	}
+	version := strings.TrimSpace(req.Version)
+	if version == "" {
+		version = strings.TrimSpace(r.URL.Query().Get("version"))
+	}
+	view, err := adm.PullCapabilityManifestSummary(p.Subject, strings.TrimSpace(r.PathValue("id")), skillID, version)
+	if err != nil {
+		writeBridgeAdminError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "summary": view})
+}
+
+func (s *Server) handleBridgeCapabilityCardRenew(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.bridgeGrantActor(w, r)
+	if !ok {
+		return
+	}
+	if !s.requireBridgeGrantManageRole(w, p) {
+		return
+	}
+	adm, ok := s.bridgeGrantController(w)
+	if !ok {
+		return
+	}
+	var req struct {
+		Confirm bool `json:"confirm"`
+	}
+	if err := decodeBody(r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
+	if !requireConfirmFlag(w, req.Confirm) {
+		return
+	}
+	view, err := adm.RenewCapabilityCard(p.Subject, strings.TrimSpace(r.PathValue("id")))
+	if err != nil {
+		writeBridgeAdminError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "capability_card": view})
+}
+
+func (s *Server) handleBridgeCapabilityCardRefresh(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.bridgeGrantActor(w, r)
+	if !ok {
+		return
+	}
+	if !s.requireBridgeGrantManageRole(w, p) {
+		return
+	}
+	adm, ok := s.bridgeGrantController(w)
+	if !ok {
+		return
+	}
+	view, err := adm.RefreshPeerCapabilityCard(strings.TrimSpace(r.PathValue("id")))
+	if err != nil {
+		writeBridgeAdminError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "capability_card": view})
+}
+
+func (s *Server) handleBridgeKeyRotationGet(w http.ResponseWriter, r *http.Request) {
+	adm, ok := s.bridgeAdmin(w)
+	if !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, adm.KeyRotationOverview())
+}
+
+func (s *Server) handleBridgeKeyRotationRequest(w http.ResponseWriter, r *http.Request) {
+	if !s.requireRoles(w, r, s.rolePolicy().Ops) {
+		return
+	}
+	adm, ok := s.bridgeAdmin(w)
+	if !ok {
+		return
+	}
+	var req struct {
+		Reason  string `json:"reason"`
+		Confirm bool   `json:"confirm"`
+	}
+	if err := decodeBody(r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
+	if !requireConfirmFlag(w, req.Confirm) {
+		return
+	}
+	p := principalFrom(r)
+	res, err := adm.RequestKeyRotation(p.Subject, strings.TrimSpace(req.Reason))
+	if err != nil {
+		writeBridgeAdminError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"ok": true, "rotation": res})
+}
+
+func (s *Server) handleBridgeKeyRotationDecision(w http.ResponseWriter, r *http.Request) {
+	p := principalFrom(r)
+	if hasAnyRole(p.Roles, s.rolePolicy().Auditor) {
+		writeErr(w, http.StatusForbidden, identity.CodeRoleForbidden, "auditor is read-only")
+		return
+	}
+	if s.d.Gov == nil || !s.d.Gov.ApproverAllowed(p.Subject, p.Roles) {
+		writeErr(w, http.StatusForbidden, identity.CodeRoleForbidden, "approver role is required for key rotation decisions")
+		return
+	}
+	adm, ok := s.bridgeAdmin(w)
+	if !ok {
+		return
+	}
+	var req struct {
+		Confirm  bool   `json:"confirm"`
+		Decision string `json:"decision"`
+		Comment  string `json:"comment"`
+		Reason   string `json:"reason"`
+	}
+	if err := decodeBody(r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
+	if !requireConfirmFlag(w, req.Confirm) {
+		return
+	}
+	comment := strings.TrimSpace(req.Comment)
+	if comment == "" {
+		comment = strings.TrimSpace(req.Reason)
+	}
+	res, err := adm.DecideKeyRotation(p.Subject, strings.TrimSpace(r.PathValue("rotation_id")), req.Decision, comment)
+	if err != nil {
+		writeBridgeAdminError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "rotation": res})
 }
 
 func (s *Server) handleBridgeGrantMode(w http.ResponseWriter, r *http.Request) {

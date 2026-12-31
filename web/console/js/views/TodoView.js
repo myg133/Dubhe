@@ -136,6 +136,7 @@ export function renderBrief(item) {
   const approval = item.approval || null;
   const unknown = item.record || null;
   const takeover = item.takeover || null;
+  const corr = (approval && approval.correlation_id) || (task && task.federation && task.federation.correlation_id) || "";
   const reveal = approval ? validReveal(approval.approval_id) : null;
   const sub = isApproval && approval
     ? [
@@ -150,6 +151,7 @@ export function renderBrief(item) {
       e("div", { class: "brief-sub" }, sub)
     ),
     e("div", { class: "row wrap" },
+      corr ? actionButton("跨核审计链", "open-correlation-audit", { correlationId: corr }, { sm: true }) : null,
       item.taskId ? routeButton("时间线", "timeline", item.taskId, { sm: true }) : null,
       e("button", { type: "button", class: "btn sm ghost", ...actionAttrs("open-task-audit", { taskId: item.taskId || "" }) }, "审计证据")
     )
@@ -205,6 +207,7 @@ export function renderBrief(item) {
     ["policy", approval && approval.policy_version],
     ["manifest", task && !task.trimmed && task.manifest_id ? task.manifest_id + " · " + shortHash(task.manifest_hash) : ""],
     ["receipts", task && (task.receipt_ids || []).join(", ")],
+    ["correlation_id", corr],
     ["审计链", "valid=" + ((state.audit.chain || {}).valid === true ? "true" : "false") + " · count " + ((state.audit.chain || {}).count || (state.audit.records || []).length)]
   ];
   if (isApproval) {

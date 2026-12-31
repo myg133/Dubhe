@@ -16,6 +16,7 @@ type Conn struct {
 	Scope        string
 	Kind         string
 	Builtin      bool
+	pubMu        sync.RWMutex
 	PublicKey    ed25519.PublicKey
 	State        string
 	CreatedAtMs  int64
@@ -46,6 +47,18 @@ type Conn struct {
 	lastLagMs       int64
 	lastQueueDepth  int32
 	lastCredits     int32
+}
+
+func (c *Conn) publicKey() ed25519.PublicKey {
+	c.pubMu.RLock()
+	defer c.pubMu.RUnlock()
+	return append(ed25519.PublicKey(nil), c.PublicKey...)
+}
+
+func (c *Conn) setPublicKey(pub ed25519.PublicKey) {
+	c.pubMu.Lock()
+	c.PublicKey = append(ed25519.PublicKey(nil), pub...)
+	c.pubMu.Unlock()
 }
 
 func (c *Conn) close() {

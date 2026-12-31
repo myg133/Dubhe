@@ -35,6 +35,13 @@ type BridgeAdmin interface {
 	RevokeCapabilityGrant(actor, peerID, grantID, reason string) (hub.CapabilityGrant, error)
 	ImportCapabilityGrants(actor, peerID string) (map[string]any, error)
 	SetPeerFederationMode(actor, peerID, mode string) (map[string]any, error)
+	BatchDecideCapabilityGrants(actor, decision, comment string, items []hub.CapabilityGrantDecisionItem) ([]hub.CapabilityGrant, error)
+	PullCapabilityManifestSummary(actor, peerID, skillID, version string) (map[string]any, error)
+	RenewCapabilityCard(actor, peerID string) (map[string]any, error)
+	RefreshPeerCapabilityCard(peerID string) (map[string]any, error)
+	RequestKeyRotation(actor, reason string) (map[string]any, error)
+	DecideKeyRotation(actor, rotationID, decision, comment string) (map[string]any, error)
+	KeyRotationOverview() map[string]any
 }
 
 type bridgeStatusCoder interface {
@@ -118,6 +125,87 @@ func requireBridgeApprover(w http.ResponseWriter, ident hub.Identity, perms hub.
 		return false
 	}
 	return true
+}
+
+func (s *Server) handleBridgeKeyRotationAdmin(w http.ResponseWriter, r *http.Request, parts []string) {
+	ident, ok := s.bridgeAdminAuth(w, r)
+	if !ok {
+		return
+	}
+	admin := s.bridgeAdminBackend()
+	if admin == nil {
+		writeHubErrorGeneric(w, hub.NewError(hub.CodeNotFound, "bridge is not enabled"))
+		return
+	}
+	perms := s.bridgeAdminPerms(ident)
+	if perms.Auditor || perms.ReadOnly {
+		writeBridgeGrantForbidden(w, "read-only principal cannot manage bridge key rotation")
+		return
+	}
+	if len(parts) == 1 && r.Method == http.MethodGet {
+		s.serveJSON(w, http.StatusOK, admin.KeyRotationOverview())
+		return
+	}
+	if len(parts) == 1 && r.Method == http.MethodPost {
+		s.handleBridgeKeyRotationRequest(w, r, ident, perms, admin)
+		return
+	}
+	if len(parts) == 3 && parts[2] == "decision" && r.Method == http.MethodPost {
+		s.handleBridgeKeyRotationDecision(w, r, ident, perms, admin, parts[1])
+		return
+	}
+	writeHubErrorGeneric(w, hub.NewError(hub.CodeNotFound, "route not found: "+r.URL.Path))
+}
+
+func (s *Server) handleBridgeKeyRotationRequest(w http.ResponseWriter, r *http.Request, ident hub.Identity, perms hub.ActionPermissions, admin BridgeAdmin) {
+	if !perms.Ops {
+		writeHubErrorGeneric(w, hub.Errorf(hub.CodeForbidden, "ops role is required for bridge key rotation requests"))
+		return
+	}
+	var req struct {
+		Reason  string `json:"reason"`
+		Confirm bool   `json:"confirm"`
+	}
+	if herr := decodeJSONBody(w, r, s.maxMsg, &req); herr != nil {
+		s.writeHubError(w, herr)
+		return
+	}
+	if !req.Confirm {
+		writeBridgeGrantConfirmRequired(w)
+		return
+	}
+	res, err := admin.RequestKeyRotation(ident.Subject, req.Reason)
+	if err != nil {
+		writeBridgeAdminHubError(w, err)
+		return
+	}
+	s.serveJSON(w, http.StatusCreated, map[string]any{"ok": true, "rotation": res})
+}
+
+func (s *Server) handleBridgeKeyRotationDecision(w http.ResponseWriter, r *http.Request, ident hub.Identity, perms hub.ActionPermissions, admin BridgeAdmin, rotationID string) {
+	if !perms.Approver {
+		writeHubErrorGeneric(w, hub.Errorf(hub.CodeForbidden, "approver role is required for bridge key rotation decisions"))
+		return
+	}
+	var req struct {
+		Decision string `json:"decision"`
+		Comment  string `json:"comment"`
+		Confirm  bool   `json:"confirm"`
+	}
+	if herr := decodeJSONBody(w, r, s.maxMsg, &req); herr != nil {
+		s.writeHubError(w, herr)
+		return
+	}
+	if !req.Confirm {
+		writeBridgeGrantConfirmRequired(w)
+		return
+	}
+	res, err := admin.DecideKeyRotation(ident.Subject, rotationID, req.Decision, req.Comment)
+	if err != nil {
+		writeBridgeAdminHubError(w, err)
+		return
+	}
+	s.serveJSON(w, http.StatusOK, map[string]any{"ok": true, "rotation": res})
 }
 
 func (s *Server) handleBridgeAdminREST(w http.ResponseWriter, r *http.Request) {

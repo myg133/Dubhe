@@ -2,8 +2,9 @@ import { copyText } from "../lib/dom.js";
 import { go, navigateRoute } from "../state/router.js";
 import { state } from "../state/store.js";
 import { showToast } from "../state/ui.js";
-import { bridgeDecideJoin, bridgeDeleteSubmit, bridgeEditSubmit, bridgeInviteCreate, bridgeJoinSubmit, bridgeManualSubmit, bridgeQuarantineSubmit, bridgeToggleSubmit, openBridgeModal } from "./bridge.js";
-import { bridgeGrantCreateSubmit, bridgeGrantDecisionSubmit, bridgeGrantImportSubmit, bridgeGrantSelectPeer, bridgeGrantStateSubmit, bridgeTabSelect, openGrantCreate, openGrantDecision, openGrantImport, openGrantState } from "./grants.js";
+import { bridgeDecideJoin, bridgeDeleteSubmit, bridgeEditSubmit, bridgeInviteCreate, bridgeJoinSubmit, bridgeKeyRotateDecisionSubmit, bridgeKeyRotateRequestSubmit, bridgeManualSubmit, bridgeQuarantineSubmit, bridgeToggleSubmit, openBridgeModal, openKeyRotateDecision, openKeyRotateRequest } from "./bridge.js";
+import { bridgeCardRefresh, bridgeCardRenewSubmit, bridgeGrantBatchCreateSubmit, bridgeGrantBatchDecisionSubmit, bridgeGrantCreateSubmit, bridgeGrantDecisionSubmit, bridgeGrantImportSubmit, bridgeGrantSelectPeer, bridgeGrantStateSubmit, bridgeManifestPullSubmit, bridgeManifestUseForGrant, bridgeTabSelect, grantBatchAddRow, grantBatchRemoveRow, openCardRenew, openGrantBatchCreate, openGrantBatchDecision, openGrantCreate, openGrantDecision, openGrantImport, openGrantState, openManifestPull } from "./grants.js";
+import { refreshNow } from "../state/refresh.js";
 import { engageEstop, estopTargetFor, openEstopModal, releaseEstop, scopeAllowed } from "./estop.js";
 import { cancelTask, decideApproval, engageTakeover, releaseTakeover, requestBreakGlass, resolveUnknownCombined, runReadonlyCheck } from "./tasks.js";
 import { openGateModal } from "./ui.js";
@@ -82,6 +83,93 @@ export function dispatchAction(act, ds, ev) {
   }
   if (act === "bridge-grant-import-submit") {
     bridgeGrantImportSubmit();
+    return;
+  }
+  if (act === "bridge-grant-batch-create-open") {
+    openGrantBatchCreate(d.peerId || "", d.direction || "outbound_expose");
+    return;
+  }
+  if (act === "bridge-grant-batch-add") {
+    grantBatchAddRow();
+    return;
+  }
+  if (act === "bridge-grant-batch-remove") {
+    grantBatchRemoveRow(d.index);
+    return;
+  }
+  if (act === "bridge-grant-batch-create-submit") {
+    bridgeGrantBatchCreateSubmit();
+    return;
+  }
+  if (act === "bridge-grant-batch-decision-open") {
+    openGrantBatchDecision(d.decision || "approve");
+    return;
+  }
+  if (act === "bridge-grant-batch-decision-submit") {
+    bridgeGrantBatchDecisionSubmit();
+    return;
+  }
+  if (act === "bridge-manifest-pull-open") {
+    openManifestPull(d.peerId || "");
+    return;
+  }
+  if (act === "bridge-manifest-pull-submit") {
+    bridgeManifestPullSubmit();
+    return;
+  }
+  if (act === "bridge-manifest-use-grant") {
+    bridgeManifestUseForGrant();
+    return;
+  }
+  if (act === "bridge-card-renew-open") {
+    openCardRenew(d.peerId || "");
+    return;
+  }
+  if (act === "bridge-card-renew-submit") {
+    bridgeCardRenewSubmit();
+    return;
+  }
+  if (act === "bridge-card-refresh") {
+    bridgeCardRefresh(d.peerId || "");
+    return;
+  }
+  if (act === "bridge-key-rotate-open") {
+    openKeyRotateRequest();
+    return;
+  }
+  if (act === "bridge-key-rotate-submit") {
+    bridgeKeyRotateRequestSubmit();
+    return;
+  }
+  if (act === "bridge-key-rotate-decision-open") {
+    openKeyRotateDecision(d.rotationId || "", d.decision || "approve");
+    return;
+  }
+  if (act === "bridge-key-rotate-decision-submit") {
+    bridgeKeyRotateDecisionSubmit();
+    return;
+  }
+  if (act === "apply-audit-correlation") {
+    state.auditAppliedCorrelation = String(state.auditCorrelationInput || "").trim();
+    state.auditFocus = "";
+    if (state.token) refreshNow();
+    return;
+  }
+  if (act === "clear-audit-correlation") {
+    state.auditCorrelationInput = "";
+    state.auditAppliedCorrelation = "";
+    state.auditFocus = "";
+    if (state.token) refreshNow();
+    return;
+  }
+  if (act === "open-correlation-audit") {
+    const corr = String(d.correlationId || "").trim();
+    state.auditCorrelationInput = corr;
+    state.auditAppliedCorrelation = corr;
+    state.auditFocus = "";
+    state.auditFilter = { event_type: "", task_id: "", keyword: "" };
+    go("module", "audit-evidence");
+    if (state.token) refreshNow();
     return;
   }
   if (act === "bridge-join-open") {
@@ -201,6 +289,11 @@ export function dispatchAction(act, ds, ev) {
   if (act === "open-audit") {
     state.auditFocus = d.auditId || "";
     state.auditFilter = { event_type: "", task_id: "", keyword: "" };
+    if (state.auditAppliedCorrelation) {
+      state.auditAppliedCorrelation = "";
+      state.auditCorrelationInput = "";
+      if (state.token) refreshNow();
+    }
     go("module", "audit-evidence");
     return;
   }
@@ -208,6 +301,11 @@ export function dispatchAction(act, ds, ev) {
     const taskId = d.taskId || "";
     state.auditFilter = { event_type: "", task_id: taskId, keyword: "" };
     state.auditFocus = "";
+    if (state.auditAppliedCorrelation) {
+      state.auditAppliedCorrelation = "";
+      state.auditCorrelationInput = "";
+      if (state.token) refreshNow();
+    }
     go("module", "audit-evidence");
     return;
   }
@@ -220,6 +318,10 @@ export function dispatchAction(act, ds, ev) {
   }
   if (act === "clear-audit-filters") {
     state.auditFilter = { event_type: "", task_id: "", keyword: "" };
+    const hadCorr = Boolean(state.auditAppliedCorrelation);
+    state.auditCorrelationInput = "";
+    state.auditAppliedCorrelation = "";
+    if (hadCorr && state.token) refreshNow();
     return;
   }
   if (act === "approve" || act === "reject") {

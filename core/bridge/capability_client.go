@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -18,16 +20,17 @@ type manifestCacheEntry struct {
 }
 
 type PeerCardState struct {
-	Supported      bool   `json:"supported"`
-	Version        int64  `json:"version,omitempty"`
-	Digest         string `json:"digest,omitempty"`
-	PreviousDigest string `json:"previous_digest,omitempty"`
-	IssuedAtMs     int64  `json:"issued_at_ms,omitempty"`
-	ExpiresAtMs    int64  `json:"expires_at_ms,omitempty"`
-	Verified       bool   `json:"verified"`
-	LastSyncMs     int64  `json:"last_sync_ms,omitempty"`
-	Error          string `json:"error,omitempty"`
-	Capabilities   int    `json:"capabilities_count,omitempty"`
+	Supported      bool                `json:"supported"`
+	Version        int64               `json:"version,omitempty"`
+	Digest         string              `json:"digest,omitempty"`
+	PreviousDigest string              `json:"previous_digest,omitempty"`
+	IssuedAtMs     int64               `json:"issued_at_ms,omitempty"`
+	ExpiresAtMs    int64               `json:"expires_at_ms,omitempty"`
+	Verified       bool                `json:"verified"`
+	LastSyncMs     int64               `json:"last_sync_ms,omitempty"`
+	Error          string              `json:"error,omitempty"`
+	Capabilities   int                 `json:"capabilities_count,omitempty"`
+	Diff           *CapabilityCardDiff `json:"diff,omitempty"`
 }
 
 func (b *Bridge) bridgeCapabilities() []string {
@@ -214,16 +217,41 @@ func (b *Bridge) recordCardFailure(peerID, reason string) {
 
 func (b *Bridge) recordCardSuccess(peerID string, card *CapabilityCard, digest string) {
 	nowMs := b.nowMs()
+	var diff *CapabilityCardDiff
+	if prev := b.loadPeerCardSnapshot(peerID); prev != nil && prev.CardVersion > 0 && prev.CardVersion != card.CardVersion {
+		diff = buildCapabilityCardDiff(prev, card, nowMs)
+	}
 	b.capMu.Lock()
-	defer b.capMu.Unlock()
 	if b.peerCards == nil {
 		b.peerCards = map[string]*PeerCardState{}
+	}
+	old := b.peerCards[peerID]
+	if diff == nil && old != nil && old.Version == card.CardVersion && old.Digest == digest {
+		diff = old.Diff
 	}
 	b.peerCards[peerID] = &PeerCardState{
 		Supported: true, Version: card.CardVersion, Digest: digest,
 		PreviousDigest: card.PreviousDigest, IssuedAtMs: card.IssuedAtMs, ExpiresAtMs: card.ExpiresAtMs,
-		Verified: true, LastSyncMs: nowMs, Error: "", Capabilities: len(card.Capabilities),
+		Verified: true, LastSyncMs: nowMs, Error: "", Capabilities: len(card.Capabilities), Diff: diff,
 	}
+	b.capMu.Unlock()
+	_ = b.kvPutJSON(peerCardSnapshotKey(peerID), card)
+}
+
+func peerCardSnapshotKey(peerID string) string {
+	return "bridge:peer_card:" + peerID
+}
+
+func (b *Bridge) loadPeerCardSnapshot(peerID string) *CapabilityCard {
+	raw, ok := b.kvGet(peerCardSnapshotKey(peerID))
+	if !ok || strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	var card CapabilityCard
+	if json.Unmarshal([]byte(raw), &card) != nil || card.CardVersion <= 0 {
+		return nil
+	}
+	return &card
 }
 
 func (b *Bridge) checkCardChain(peerID string, card *CapabilityCard, digest string) string {
@@ -304,19 +332,59 @@ func (b *Bridge) peerCardBlockReason(peerID string) string {
 	return ""
 }
 
+func (b *Bridge) cardRenewalWarnBeforeMs() int64 {
+	ttl := b.bc.Federation.CardTTLMs
+	if ttl <= 0 {
+		ttl = 86400000
+	}
+	return ttl / 4
+}
+
+func cardRenewalView(nowMs, expiresAtMs int64, warnBeforeMs int64, present, verified bool, errText string) map[string]any {
+	state := "unsynced"
+	remaining := int64(0)
+	if errText == "card_expired" {
+		state = "expired"
+	} else if errText != "" && !verified {
+		state = "invalid"
+	} else if present {
+		remaining = expiresAtMs - nowMs
+		if expiresAtMs <= 0 || remaining <= 0 {
+			remaining = 0
+			state = "expired"
+		} else if remaining <= warnBeforeMs {
+			state = "due_soon"
+		} else {
+			state = "ok"
+		}
+	}
+	due := state == "due_soon" || state == "expired"
+	return map[string]any{
+		"state": state, "due": due, "remaining_ms": remaining,
+		"warn_before_ms": warnBeforeMs, "expires_at_ms": expiresAtMs,
+		"auto_renew": true,
+	}
+}
+
 func (b *Bridge) peerCardStateView(peerID string) map[string]any {
+	nowMs := b.nowMs()
 	b.capMu.Lock()
 	st := PeerCardState{}
 	if b.peerCards != nil && b.peerCards[peerID] != nil {
 		st = *b.peerCards[peerID]
 	}
 	b.capMu.Unlock()
+	warnBefore := b.cardRenewalWarnBeforeMs()
 	out := map[string]any{
 		"supported": st.Supported, "version": st.Version, "digest": st.Digest,
 		"previous_digest": st.PreviousDigest, "issued_at_ms": st.IssuedAtMs, "expires_at_ms": st.ExpiresAtMs,
 		"verified": st.Verified, "last_sync_ms": st.LastSyncMs, "error": st.Error,
 		"capabilities_count": st.Capabilities,
 		"local_supported":    b.bc.Federation.Enabled,
+		"renewal":            cardRenewalView(nowMs, st.ExpiresAtMs, warnBefore, st.Version > 0 || st.LastSyncMs > 0, st.Verified, st.Error),
+	}
+	if st.Diff != nil {
+		out["diff"] = st.Diff
 	}
 	if raw, ok := b.kvGet(cardCurrentKey(peerID)); ok {
 		var cur capabilityCardPointer
@@ -324,7 +392,165 @@ func (b *Bridge) peerCardStateView(peerID string) map[string]any {
 			out["local_version"] = cur.Version
 			out["local_digest"] = cur.Digest
 			out["local_expires_at_ms"] = cur.ExpiresAtMs
+			out["local_renewal"] = cardRenewalView(nowMs, cur.ExpiresAtMs, warnBefore, cur.Version > 0, true, "")
 		}
 	}
+	if _, ok := out["local_renewal"]; !ok {
+		out["local_renewal"] = cardRenewalView(nowMs, 0, warnBefore, false, true, "")
+	}
 	return out
+}
+
+func (b *Bridge) RenewCapabilityCard(actor, peerID string) (map[string]any, error) {
+	actor = strings.TrimSpace(actor)
+	if actor == "" {
+		actor = "admin"
+	}
+	peerID = strings.TrimSpace(peerID)
+	b.adminMu.Lock()
+	defer b.adminMu.Unlock()
+	if !b.bc.Federation.Enabled {
+		return nil, adminErr(http.StatusNotFound, "not_found", "bridge federation is not enabled")
+	}
+	pr := b.peerByID(peerID)
+	if pr == nil {
+		return nil, adminErr(http.StatusNotFound, "not_found", "bridge peer not found: "+peerID)
+	}
+	if raw, ok := b.kvGet(cardCurrentKey(peerID)); ok {
+		var cur capabilityCardPointer
+		if json.Unmarshal([]byte(raw), &cur) == nil && cur.Version > 0 {
+			cur.ExpiresAtMs = 0
+			_ = b.kvPutJSON(cardCurrentKey(peerID), cur)
+		}
+	}
+	card, err := b.cardForPeerLocked(peerID, pr.config(), b.nowMs())
+	if err != nil {
+		return nil, adminErr(http.StatusInternalServerError, "internal", "issue capability card: "+err.Error())
+	}
+	b.auditAdmin(actor, "bridge_capability_card_renewed", map[string]string{
+		"peer_id": peerID, "card_version": strconv.FormatInt(card.CardVersion, 10), "card_digest": card.CardDigest,
+	})
+	return b.peerCardStateView(peerID), nil
+}
+
+func (b *Bridge) RefreshPeerCapabilityCard(peerID string) (map[string]any, error) {
+	peerID = strings.TrimSpace(peerID)
+	if !b.bc.Federation.Enabled {
+		return nil, adminErr(http.StatusNotFound, "not_found", "bridge federation is not enabled")
+	}
+	pr := b.peerByID(peerID)
+	if pr == nil {
+		return nil, adminErr(http.StatusNotFound, "not_found", "bridge peer not found: "+peerID)
+	}
+	_, _ = b.FetchCapabilityCard(peerID)
+	return b.peerCardStateView(peerID), nil
+}
+
+func schemaFieldNames(raw json.RawMessage) ([]string, []string) {
+	fields := []string{}
+	required := []string{}
+	if len(raw) == 0 {
+		return fields, required
+	}
+	var doc map[string]any
+	if json.Unmarshal(raw, &doc) != nil {
+		return fields, required
+	}
+	if props, ok := doc["properties"].(map[string]any); ok {
+		for k := range props {
+			fields = append(fields, k)
+		}
+		sort.Strings(fields)
+	}
+	if req, ok := doc["required"].([]any); ok {
+		for _, v := range req {
+			if s, ok := v.(string); ok {
+				required = append(required, s)
+			}
+		}
+		sort.Strings(required)
+	}
+	return fields, required
+}
+
+func manifestSummaryView(peerID string, m *CapabilityManifest, cached bool, nowMs int64) map[string]any {
+	bound := append([]string(nil), m.BoundTools...)
+	if bound == nil {
+		bound = []string{}
+	}
+	inFields, inReq := schemaFieldNames(m.InputsSchema)
+	outFields, _ := schemaFieldNames(m.OutputsSchema)
+	domain := strings.TrimSpace(m.Domain)
+	if domain == "" {
+		domain = normalizeDomainName(m.System)
+	}
+	var limits any
+	if m.Limits != nil {
+		limits = m.Limits
+	}
+	return map[string]any{
+		"peer_id": peerID, "skill_id": m.SkillID, "version": m.Version,
+		"domain": domain, "system": m.System, "purpose": m.Purpose,
+		"manifest_digest": m.ManifestDigest, "sensitivity": m.Sensitivity,
+		"side_effect": m.SideEffect, "requires_approval": m.RequiresApproval,
+		"bound_tools": bound, "limits": limits,
+		"inputs_fields": inFields, "inputs_required": inReq, "outputs_fields": outFields,
+		"issued_at_ms": m.IssuedAtMs, "expires_at_ms": m.ExpiresAtMs,
+		"cached": cached, "fetched_at_ms": nowMs,
+	}
+}
+
+func manifestPullReason(err error) string {
+	var re *remoteError
+	if errors.As(err, &re) {
+		return "capability_unavailable"
+	}
+	if strings.Contains(err.Error(), "capability manifest rejected") {
+		return "manifest_invalid"
+	}
+	return "peer_unavailable"
+}
+
+func (b *Bridge) PullCapabilityManifestSummary(actor, peerID, skillID, version string) (map[string]any, error) {
+	actor = strings.TrimSpace(actor)
+	if actor == "" {
+		actor = "admin"
+	}
+	peerID = strings.TrimSpace(peerID)
+	skillID = strings.TrimSpace(skillID)
+	version = strings.TrimSpace(version)
+	if !b.bc.Federation.Enabled {
+		return nil, adminErr(http.StatusNotFound, "not_found", "bridge federation is not enabled")
+	}
+	if b.peerByID(peerID) == nil {
+		return nil, adminErr(http.StatusNotFound, "not_found", "bridge peer not found: "+peerID)
+	}
+	if skillID == "" {
+		return nil, adminErr(http.StatusBadRequest, "bad_request", "skill_id is required")
+	}
+	nowMs := b.nowMs()
+	cached := b.cachedManifest(peerID, skillID, version, nowMs) != nil
+	m, err := b.FetchCapabilityManifest(peerID, skillID, version)
+	if err != nil {
+		reason := manifestPullReason(err)
+		b.auditAdmin(actor, "bridge_capability_manifest_pull_failed", map[string]string{
+			"peer_id": peerID, "skill_id": skillID, "version": version, "reason": reason,
+		})
+		if reason == "capability_unavailable" {
+			return nil, adminErr(http.StatusNotFound, "capability_unavailable", "capability manifest unavailable")
+		}
+		if reason == "manifest_invalid" {
+			return nil, adminErr(http.StatusBadGateway, "capability_manifest_invalid", "capability manifest rejected")
+		}
+		return nil, adminErr(http.StatusBadGateway, "upstream_unavailable", "capability manifest unavailable")
+	}
+	if m == nil || m.ManifestDigest == "" {
+		return nil, adminErr(http.StatusBadGateway, "capability_manifest_invalid", "capability manifest rejected")
+	}
+	view := manifestSummaryView(peerID, m, cached, nowMs)
+	b.auditAdmin(actor, "bridge_capability_manifest_pulled", map[string]string{
+		"peer_id": peerID, "skill_id": m.SkillID, "version": m.Version,
+		"manifest_digest": m.ManifestDigest, "cached": strconv.FormatBool(cached),
+	})
+	return view, nil
 }

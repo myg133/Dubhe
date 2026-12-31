@@ -1,5 +1,6 @@
 import { api } from "../api/client.js";
 import { splitDepts } from "../lib/format.js";
+import { nebulaErrorText } from "../lib/grantsFormat.js";
 import { refreshNow } from "../state/refresh.js";
 import { readOnly } from "../state/session.js";
 import { state } from "../state/store.js";
@@ -169,5 +170,221 @@ export async function bridgeGrantImportSubmit() {
     u.grantBusy = false;
     if (err.status === 401) return;
     u.grantError = bridgeApiError(err, "导入失败");
+  }
+}
+
+export function grantSelKey(peerId, grantId) {
+  return String(peerId || "") + "|" + String(grantId || "");
+}
+
+export function toggleGrantSelect(peerId, grantId) {
+  if (readOnly()) return;
+  const u = state.bridgeUi;
+  const k = grantSelKey(peerId, grantId);
+  if (u.batchSelect[k]) delete u.batchSelect[k];
+  else u.batchSelect[k] = true;
+}
+
+export function openGrantBatchCreate(peerId, direction) {
+  const u = state.bridgeUi;
+  u.batchCreate = {
+    peerId: peerId || "",
+    direction: direction === "inbound_use" ? "inbound_use" : "outbound_expose",
+    rows: [{ domain: "", skill: "", version: "=1.0.0", sens: "S1" }],
+    localDept: "it-ops", reqDepts: "it-ops", days: "", confirm: false,
+  };
+  openGrantModal("bridge-grant-batch-create");
+}
+
+export function grantBatchAddRow() {
+  state.bridgeUi.batchCreate.rows.push({ domain: "", skill: "", version: "=1.0.0", sens: "S1" });
+}
+
+export function grantBatchRemoveRow(index) {
+  const rows = state.bridgeUi.batchCreate.rows;
+  if (rows.length <= 1) return;
+  rows.splice(Number(index), 1);
+}
+
+export async function bridgeGrantBatchCreateSubmit() {
+  const u = state.bridgeUi;
+  const f = u.batchCreate;
+  if (u.grantBusy) return;
+  const rows = Array.isArray(f.rows) ? f.rows : [];
+  if (!rows.length) { grantFail("至少填写一条显式能力条目"); return; }
+  const items = [];
+  const seen = {};
+  for (const r of rows) {
+    const domain = (r.domain || "").trim();
+    const skill = (r.skill || "").trim();
+    const version = (r.version || "").trim();
+    if (!domain || !skill || !version) { grantFail("每条都必须填写域、能力标识与版本约束"); return; }
+    if (domain.includes("*") || skill.includes("*") || version.includes("*")) { grantFail("不支持通配符，请逐条显式授权"); return; }
+    const key = domain + "|" + skill;
+    if (seen[key]) { grantFail("批量条目中存在重复的能力：" + skill); return; }
+    seen[key] = true;
+    const item = { direction: f.direction === "inbound_use" ? "inbound_use" : "outbound_expose", domain: domain, skill_id: skill, version_constraint: version, max_sensitivity: r.sens || "S1" };
+    if (item.direction === "outbound_expose") {
+      const localDept = (f.localDept || "").trim();
+      if (localDept) item.local_dept = localDept;
+      item.allowed_requester_depts = splitDepts(f.reqDepts);
+    }
+    const days = Number(f.days || 0);
+    if (days > 0) item.expires_at_ms = Date.now() + Math.round(days * 86400000);
+    items.push(item);
+  }
+  if (!f.confirm) { grantFail("请勾选强确认后再提交"); return; }
+  u.grantBusy = true;
+  u.grantError = "";
+  try {
+    const res = await api("/hub/v1/bridge-admin/peers/" + encodeURIComponent(f.peerId) + "/capability-grants", {
+      method: "POST", body: { confirm: true, items: items },
+    });
+    u.grantBusy = false;
+    state.modal = null;
+    const created = res && Array.isArray(res.grants) ? res.grants.length : items.length;
+    showToast("已提交 " + created + " 条逐项授权申请（各自独立、可单独吊销，等待审批人批准）", "ok");
+    await refreshNow();
+  } catch (err) {
+    u.grantBusy = false;
+    if (err.status === 401) return;
+    u.grantError = nebulaErrorText(err && err.data && (err.data.message || err.data.error), "提交批量授权申请失败");
+  }
+}
+
+export function selectedGrantItems() {
+  const u = state.bridgeUi;
+  const items = [];
+  for (const g of (state.bridgeGrants.items || [])) {
+    const k = grantSelKey(g.peer_id, g.grant_id);
+    if (u.batchSelect && u.batchSelect[k] && g.state === "pending_approval") {
+      items.push({ peer_id: g.peer_id, grant_id: g.grant_id });
+    }
+  }
+  return items;
+}
+
+export function openGrantBatchDecision(action) {
+  const items = selectedGrantItems();
+  if (!items.length) { showToast("请先逐条勾选待审批的授权（不提供一键全开）", "error"); return; }
+  const u = state.bridgeUi;
+  u.batchDecision = { action: action === "reject" ? "reject" : "approve", items: items, comment: "", confirm: false };
+  openGrantModal("bridge-grant-batch-decision");
+}
+
+export async function bridgeGrantBatchDecisionSubmit() {
+  const u = state.bridgeUi;
+  const f = u.batchDecision;
+  if (u.grantBusy) return;
+  if (!f.items || !f.items.length) { grantFail("未选择任何授权记录"); return; }
+  const comment = (f.comment || "").trim();
+  if (f.action === "reject" && !comment) { grantFail("拒绝必须填写理由"); return; }
+  if (!f.confirm) { grantFail("请勾选强确认后再提交"); return; }
+  u.grantBusy = true;
+  u.grantError = "";
+  try {
+    const res = await api("/hub/v1/bridge-admin/capability-grants/batch-decision", {
+      method: "POST",
+      body: { confirm: true, decision: f.action === "reject" ? "rejected" : "approved", comment: comment, items: f.items },
+    });
+    u.grantBusy = false;
+    state.modal = null;
+    for (const it of f.items) delete u.batchSelect[grantSelKey(it.peer_id, it.grant_id)];
+    const count = res && Array.isArray(res.grants) ? res.grants.length : f.items.length;
+    showToast((f.action === "reject" ? "已逐条拒绝 " : "已逐条批准 ") + count + " 条授权（每条独立记录，可单独吊销）", "ok");
+    await refreshNow();
+  } catch (err) {
+    u.grantBusy = false;
+    if (err.status === 401) return;
+    u.grantError = nebulaErrorText(err && err.data && (err.data.message || err.data.error), f.action === "reject" ? "批量拒绝失败" : "批量批准失败");
+  }
+}
+
+export function openManifestPull(peerId) {
+  const u = state.bridgeUi;
+  u.manifestPull = { peerId: peerId || "", skill: "", version: "", summary: null, error: "", busy: false };
+  openGrantModal("bridge-manifest-pull");
+}
+
+export async function bridgeManifestPullSubmit() {
+  const u = state.bridgeUi;
+  const f = u.manifestPull;
+  if (f.busy) return;
+  const skill = (f.skill || "").trim();
+  if (!skill) { f.error = "请填写要按需查看的能力标识"; return; }
+  if (skill.includes("*")) { f.error = "不支持通配符：请指定单个能力按需拉取"; return; }
+  f.busy = true;
+  f.error = "";
+  f.summary = null;
+  try {
+    const res = await api("/hub/v1/bridge-admin/peers/" + encodeURIComponent(f.peerId) + "/capability-manifests/pull", {
+      method: "POST", body: { skill_id: skill, version: (f.version || "").trim() },
+    });
+    f.busy = false;
+    f.summary = res && res.summary ? res.summary : null;
+    if (!f.summary) f.error = "对端未返回细清单摘要";
+    await refreshNow();
+  } catch (err) {
+    f.busy = false;
+    if (err.status === 401) return;
+    f.error = nebulaErrorText(err && err.data && (err.data.message || err.data.error), "拉取细清单摘要失败");
+  }
+}
+
+export function bridgeManifestUseForGrant() {
+  const u = state.bridgeUi;
+  const s = u.manifestPull && u.manifestPull.summary;
+  if (!s) return;
+  u.create = {
+    peerId: u.manifestPull.peerId || "", direction: "inbound_use",
+    domain: s.domain || "", skill: s.skill_id || "", version: "=" + (s.version || ""),
+    sens: s.sensitivity || "S1", reqDepts: "it-ops", localDept: "it-ops",
+    manifestDigest: s.manifest_digest || "", days: "", confirm: false,
+  };
+  state.modal = { type: "bridge-grant-create" };
+}
+
+export function openCardRenew(peerId) {
+  state.bridgeUi.cardRenew = { peerId: peerId || "", confirm: false };
+  openGrantModal("bridge-card-renew");
+}
+
+export async function bridgeCardRenewSubmit() {
+  const u = state.bridgeUi;
+  const f = u.cardRenew;
+  if (u.grantBusy) return;
+  if (!f.confirm) { grantFail("请勾选强确认后再续签"); return; }
+  u.grantBusy = true;
+  u.grantError = "";
+  try {
+    await api("/hub/v1/bridge-admin/peers/" + encodeURIComponent(f.peerId) + "/capability-card/renew", {
+      method: "POST", body: { confirm: true },
+    });
+    u.grantBusy = false;
+    state.modal = null;
+    showToast("本端能力卡已续签新版本（版本链延续，写审计）", "ok");
+    await refreshNow();
+  } catch (err) {
+    u.grantBusy = false;
+    if (err.status === 401) return;
+    u.grantError = nebulaErrorText(err && err.data && (err.data.message || err.data.error), "续签能力卡失败");
+  }
+}
+
+export async function bridgeCardRefresh(peerId) {
+  if (readOnly()) return;
+  const key = "bridge-card-refresh:" + peerId;
+  if (state.busy[key]) return;
+  state.busy[key] = true;
+  try {
+    const res = await api("/hub/v1/bridge-admin/peers/" + encodeURIComponent(peerId) + "/capability-card/refresh", { method: "POST", body: {} });
+    const card = res && res.capability_card ? res.capability_card : null;
+    if (card && card.verified) showToast("已刷新对端能力卡", "ok");
+    else showToast("对端能力卡刷新未通过校验（未通过即拒绝）", "error");
+    await refreshNow();
+  } catch (err) {
+    if (err.status !== 401) showToast(nebulaErrorText(err && err.data && (err.data.message || err.data.error), "刷新对端能力卡失败"), "error");
+  } finally {
+    delete state.busy[key];
   }
 }

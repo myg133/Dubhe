@@ -80,6 +80,8 @@ export function navigateRoute(view, param, auditId) {
   if (view === "module" && param === "audit-evidence" && auditId) {
     state.auditFocus = auditId;
     state.auditFilter = { event_type: "", task_id: "", keyword: "" };
+    state.auditAppliedCorrelation = "";
+    state.auditCorrelationInput = "";
   }
   if (state.modal && state.modal.type === "gate") state.modal = null;
   go(view, param || "");

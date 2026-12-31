@@ -87,6 +87,11 @@ type CapabilityGrantInput struct {
 	ExpiresAtMs           int64                  `json:"expires_at_ms,omitempty"`
 }
 
+type CapabilityGrantDecisionItem struct {
+	PeerID  string `json:"peer_id"`
+	GrantID string `json:"grant_id"`
+}
+
 type CapabilityGrantPatch struct {
 	VersionConstraint     *string                `json:"version_constraint,omitempty"`
 	LocalDept             *string                `json:"local_dept,omitempty"`

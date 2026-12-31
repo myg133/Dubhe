@@ -10,7 +10,53 @@ import { renderGrantModal } from "./GrantModals.js";
 export function renderBridgeModal() {
   const m = state.modal || {};
   if (String(m.type || "").startsWith("bridge-grant")) return renderGrantModal(m);
+  if (String(m.type || "").startsWith("bridge-manifest") || m.type === "bridge-card-renew") return renderGrantModal(m);
   const closeBtn = actionButton("×", "close-modal", null, { cls: "modal-close plain", title: "关闭" });
+  if (m.type === "bridge-key-rotate-request" || m.type === "bridge-key-rotate-decision") {
+    const u = state.bridgeUi;
+    const isReq = m.type === "bridge-key-rotate-request";
+    const f = isReq ? u.keyRotate : u.keyRotateDecide;
+    const idn = bridgeIdentityView();
+    const reject = !isReq && f.action === "reject";
+    const body = [
+      e("div", { class: "alert warn" }, "轮换将在批准后生成新的桥身份密钥并替换本机密钥文件（旧密钥保留 .prev 备份）：对端必须更新本核桥公钥后桥接恢复；旧能力卡与旧令牌验签失败（未通过即拒绝）；不自动通知对端，不自动中断在途任务。"),
+      isReq ? e("div", { class: "tiny muted" }, "当前桥身份 " + (idn ? idn.bridge_id : "—") + " · 指纹 " + (idn ? idn.fingerprint : "—")) : e("div", { class: "tiny muted" }, "轮换申请 " + (f.rotationId || "—") + " · 动作 " + (reject ? "拒绝" : "批准并轮换")),
+      isReq ? e("div", { class: "field" },
+        e("label", { class: "field-label-sm", for: "bridge-key-rotate-reason" }, "轮换原因（必填）"),
+        e("textarea", { id: "bridge-key-rotate-reason", class: "input wide", rows: 3, value: f.reason, onInput: (ev) => { f.reason = ev.target.value; } })
+      ) : e("div", { class: "field" },
+        e("label", { class: "field-label-sm", for: "bridge-key-rotate-comment" }, reject ? "拒绝理由（必填）" : "审批意见（可选）"),
+        e("textarea", { id: "bridge-key-rotate-comment", class: "input wide", rows: 3, value: f.comment, onInput: (ev) => { f.comment = ev.target.value; } })
+      ),
+      e("label", { class: "ack-line" },
+        e("input", { id: isReq ? "bridge-key-rotate-confirm" : "bridge-key-rotate-decision-confirm", type: "checkbox", checked: f.confirm, onChange: (ev) => { f.confirm = ev.target.checked; } }),
+        e("span", null, isReq ? "强确认：提交桥身份密钥轮换申请（写审计，等待非申请人审批人批准）" : (reject ? "强确认：拒绝该轮换申请（不生效，保留记录）" : "强确认：批准并立即轮换桥身份密钥（新密钥生效，写审计）"))
+      ),
+      u.error ? e("div", { class: "alert error" }, u.error) : null
+    ];
+    return e("div", { class: "modal-backdrop", ...actionAttrs("backdrop", {}) },
+      e("div", { class: "modal card-modal", role: "dialog", "aria-modal": "true", "aria-label": isReq ? "申请桥身份密钥轮换" : "审批桥身份密钥轮换" },
+        e("div", { class: "modal-head" },
+          e("div", { class: "modal-head-left" },
+            e("div", { class: "estop-emblem plain" }, "钥"),
+            e("div", null,
+              e("h2", { class: "modal-title plain" }, isReq ? "申请桥身份密钥轮换" : (reject ? "拒绝桥身份密钥轮换" : "批准桥身份密钥轮换")),
+              e("div", { class: "modal-sub plain" }, isReq ? "配置动作 · 申请与审批分离 · 写审计" : "配置动作审批 · 审批人非申请人")
+            )
+          ),
+          closeBtn
+        ),
+        e("div", { class: "modal-body" }, ...body),
+        e("div", { class: "modal-foot" },
+          actionButton("取消", "close-modal", null, { sm: true }),
+          actionButton(isReq ? "提交轮换申请" : (reject ? "拒绝申请" : "批准并轮换"), isReq ? "bridge-key-rotate-submit" : "bridge-key-rotate-decision-submit", null, {
+            id: isReq ? "bridge-key-rotate-submit-btn" : "bridge-key-rotate-decision-submit-btn",
+            cls: reject ? "danger-solid" : "primary", sm: true, disabled: Boolean(u.busy)
+          })
+        )
+      )
+    );
+  }
   if (m.type === "bridge-invite") {
     const u = state.bridgeUi;
     const res = u.inviteResult;

@@ -65,7 +65,14 @@ export function humanStatus(status) {
     bridge_peer_connected: "星桥已连接", bridge_peer_disconnected: "星桥断开", bridge_auth_rejected: "星桥鉴权拒绝",
     bridge_rejected_quarantined: "星桥拒绝已隔离对端", bridge_delegation_sent: "星桥委托已送出",
     bridge_delegation_accepted: "星桥委托已受理", bridge_delegation_rejected: "星桥委托被拒绝",
-    bridge_delegation_completed: "星桥委托完成", bridge_task_quarantined_canceled: "星桥隔离取消任务"
+    bridge_delegation_completed: "星桥委托完成", bridge_task_quarantined_canceled: "星桥隔离取消任务",
+    pending_approval: "待审批", suspended: "已暂停", completed: "已完成",
+    bridge_capability_grant_requested: "授权申请", bridge_capability_grant_approved: "授权已批准",
+    bridge_capability_grant_rejected: "授权已拒绝", bridge_capability_grant_suspended: "授权已暂停",
+    bridge_capability_grant_resumed: "授权已恢复", bridge_capability_grant_revoked: "授权已吊销",
+    bridge_capability_grant_expired: "授权已过期", bridge_capability_grant_updated: "授权已更新",
+    bridge_identity_key_rotation_requested: "密钥轮换申请", bridge_identity_key_rotation_approved: "密钥轮换已批准",
+    bridge_identity_key_rotation_rejected: "密钥轮换已拒绝", bridge_identity_key_rotated: "桥身份密钥已轮换"
   };
   const s = String(status === null || status === undefined ? "" : status);
   return map[s] || (s || "—");
@@ -113,6 +120,23 @@ export function auditPhrase(r) {
     "admin/bridge_join_requested": "收到建桥申请", "admin/bridge_join_started": "建桥请求已发出",
     "admin/bridge_join_approved": "建桥申请已批准", "admin/bridge_join_rejected": "建桥申请已拒绝",
     "admin/bridge_join_completed": "星桥建桥完成",
+    "admin/bridge_capability_grant_requested": "跨核能力授权申请", "admin/bridge_capability_grant_approved": "跨核能力授权已批准",
+    "admin/bridge_capability_grant_rejected": "跨核能力授权已拒绝", "admin/bridge_capability_grant_suspended": "跨核能力授权已暂停",
+    "admin/bridge_capability_grant_resumed": "跨核能力授权已恢复", "admin/bridge_capability_grant_revoked": "跨核能力授权已吊销",
+    "admin/bridge_capability_grant_expired": "跨核能力授权已过期", "admin/bridge_capability_grant_updated": "跨核能力授权已更新",
+    "admin/bridge_capability_grants_imported": "跨核能力授权已从既有白名单导入",
+    "admin/bridge_federation_mode_changed": "对端跨核模式已切换",
+    "admin/bridge_capability_manifest_pulled": "已按需拉取对端细清单摘要",
+    "admin/bridge_capability_manifest_pull_failed": "拉取对端细清单摘要失败",
+    "admin/bridge_capability_card_issued": "星核级能力卡已签发",
+    "admin/bridge_capability_card_renewed": "星核级能力卡已续签",
+    "admin/bridge_capability_denied": "跨核能力被拒绝",
+    "admin/bridge_delegation_hop_rejected": "跨核多跳被拒绝",
+    "admin/bridge_task_capability_revoked_canceled": "能力吊销取消在途任务",
+    "admin/bridge_identity_key_rotation_requested": "桥身份密钥轮换申请",
+    "admin/bridge_identity_key_rotation_approved": "桥身份密钥轮换已批准",
+    "admin/bridge_identity_key_rotation_rejected": "桥身份密钥轮换已拒绝",
+    "admin/bridge_identity_key_rotated": "桥身份密钥已轮换生效",
     "admin/receipt_anomaly": "回执异常", "admin/self_anchor_restart_issued": "自锚受控重启已下发",
     "admin/self_anchor_restart_recovered": "自锚重启恢复回执", "admin/self_anchor_restart_in_progress": "自锚重启写前落盘",
     "estop/engaged": "急停触发", "estop/released": "急停解除", "estop/global_fallback": "全局急停（安全回退）",
@@ -309,7 +333,27 @@ export function humanText(v) {
   t = t.replace(/\bcomment=/g, "意见=");
   t = t.replace(/\brole=/g, "角色=");
   t = t.replace(/\bdays_remaining=/g, "剩余天数=");
-  t = t.replace(/status=([a-z_]+)/g, (m, x) => "状态=" + humanStatus(x));
+  t = t.replace(/\bstate=([a-z_]+)/g, (m, x) => "状态=" + humanStatus(x));
+  t = t.replace(/\bdirection=outbound_expose\b/g, "方向=出站暴露");
+  t = t.replace(/\bdirection=inbound_use\b/g, "方向=入站使用");
+  t = t.replace(/\bdirection=([a-z_]+)/g, (m, x) => "方向=" + humanStatus(x));
+  t = t.replace(/\bmode=([a-z_]+)/g, (m, x) => "模式=" + (x === "grants" ? "能力级授权" : (x === "legacy" ? "仅桥级兼容" : humanStatus(x))));
+  t = t.replace(/\bcorrelation_id=/g, "关联编号=");
+  t = t.replace(/\brotation_id=/g, "轮换申请=");
+  t = t.replace(/\bold_fingerprint=/g, "原指纹=");
+  t = t.replace(/\bnew_fingerprint=/g, "新指纹=");
+  t = t.replace(/\bpeer_id=/g, "对端=");
+  t = t.replace(/\brequested_by=/g, "申请人=");
+  t = t.replace(/\bapproved_by=/g, "审批人=");
+  t = t.replace(/\bgrant_id=/g, "授权=");
+  t = t.replace(/\bskill_id=/g, "Skill=");
+  t = t.replace(/\bmax_sensitivity=/g, "敏感度上限=");
+  t = t.replace(/\bcard_version=/g, "能力卡版本=");
+  t = t.replace(/\bcard_digest=/g, "能力卡摘要=");
+  t = t.replace(/\bmanifest_digest=/g, "细清单摘要=");
+  t = t.replace(/\bcached=(true|false)/g, (m, x) => "缓存=" + (x === "true" ? "是" : "否"));
+  t = t.replace(/\bactor=/g, "操作者=");
+  t = t.replace(/\bstatus=([a-z_]+)/g, (m, x) => "状态=" + humanStatus(x));
   t = t.replace(/outcome=([a-z_]+)/g, (m, x) => "结果=" + humanStatus(x));
   t = t.replace(/decision=([a-z_]+)/g, (m, x) => "决定=" + humanStatus(x));
   t = t.replace(/risk=([a-z_]+)/g, (m, x) => "风险=" + humanStatus(x));

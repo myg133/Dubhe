@@ -51,7 +51,7 @@ func (b *Bridge) handleDescribeSkill(req *pb.DescribeSkill) {
 		cp.Found = true
 		out = cp
 	}
-	if err := sign.SignSkillSummary(b.kp, out); err == nil {
+	if err := sign.SignSkillSummary(b.keyPair(), out); err == nil {
 		_ = b.gw.PublishBuiltinMessage(b.bc.TouchpointID, &pb.TouchpointMessage{ProtocolVersion: "tp.v1", Body: &pb.TouchpointMessage_SkillSummary{SkillSummary: out}})
 	}
 }
@@ -69,7 +69,7 @@ func (b *Bridge) handleFetchSkill(req *pb.FetchSkill) {
 		cp.Found = true
 		out = cp
 	}
-	if err := sign.SignSkillDocument(b.kp, out); err == nil {
+	if err := sign.SignSkillDocument(b.keyPair(), out); err == nil {
 		_ = b.gw.PublishBuiltinMessage(b.bc.TouchpointID, &pb.TouchpointMessage{ProtocolVersion: "tp.v1", Body: &pb.TouchpointMessage_SkillDocument{SkillDocument: out}})
 	}
 }
@@ -119,7 +119,7 @@ func (b *Bridge) rejectReceipt(cmd *pb.Command, kind, decision, outcome, reason 
 		StartedAtMs: b.nowMs(), FinishedAtMs: b.nowMs(), TraceId: cmd.TraceId, TouchpointId: b.bc.TouchpointID,
 		ArgsDigest: cmd.GetApproval().GetArgsDigest(),
 	}
-	_ = sign.SignReceipt(b.kp, r)
+	_ = sign.SignReceipt(b.keyPair(), r)
 	return r
 }
 

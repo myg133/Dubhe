@@ -147,6 +147,8 @@ export function renderTimeline() {
     e("span", { class: "anchor-actor" }, (r.principal && r.principal.user_id) || r.requester_id || "")
   )) : emptyBox(selectedStage ? "本阶段无审计锚点" : "暂无审计记录");
 
+  const fed = task.federation || null;
+  const corr = fed && fed.correlation_id ? fed.correlation_id : "";
   const techRows = [
     ["task_id", task.task_id],
     ["event_id", task.event_id || (event && event.event_id)],
@@ -155,7 +157,9 @@ export function renderTimeline() {
     ["trigger", task.trigger_id],
     ["approvals", approvals.map((a) => a.approval_id).join(", ")],
     ["receipts", receipts.map((r) => r.receipt_id).join(", ")],
-    ["manifest", task.trimmed ? "" : (task.manifest_id || "") + (task.manifest_hash ? " · " + task.manifest_hash : "")]
+    ["manifest", task.trimmed ? "" : (task.manifest_id || "") + (task.manifest_hash ? " · " + task.manifest_hash : "")],
+    ["correlation_id", corr],
+    ["federation", fed ? ["根核 " + (fed.root_core_id || "—"), "第 " + (fed.hop_index || 1) + " 跳", fed.inbound ? "被叫核（入站）" : "发起核（出站）", fed.federated_subject || ""].filter(Boolean).join(" · ") : ""]
   ];
   const techBox = idBox("技术标识", techRows);
 
@@ -188,6 +192,13 @@ export function renderTimeline() {
       statusBadge(task.status),
       e("span", { class: "ts-title" }, humanText(task.intent_summary || "—"))
     ),
+    corr ? e("div", { class: "row wrap mt6" },
+      chip(fed && fed.inbound ? "跨核 · 被叫核任务" : "跨核 · 发起核任务", "info", "sm"),
+      chip("根核 " + ((fed && fed.root_core_id) || "—"), "outline", "sm"),
+      chip("第 " + ((fed && fed.hop_index) || 1) + " 跳 / 上限 " + ((fed && fed.max_hops) || 1), "outline", "sm"),
+      e("code", { class: "mono tiny" }, corr),
+      actionButton("按关联编号串审计", "open-correlation-audit", { correlationId: corr }, { sm: true, cls: "primary" })
+    ) : null,
     task.trimmed ? e("div", { class: "alert warn mb10" }, "已裁剪：当前身份敏感度不足，部分字段已隐藏。") : null,
     rail,
     e("div", { class: "timeline-layout" }, e("div", { class: "stack" }, ...stageCards), side)

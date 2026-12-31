@@ -1,5 +1,6 @@
 import { api } from "../api/client.js";
 import { splitDepts } from "../lib/format.js";
+import { nebulaErrorText } from "../lib/grantsFormat.js";
 import { refreshNow } from "../state/refresh.js";
 import { canOps, readOnly } from "../state/session.js";
 import { state } from "../state/store.js";
@@ -221,6 +222,68 @@ try {
 }
 }
 
+
+export function openKeyRotateRequest() {
+  const u = state.bridgeUi;
+  u.keyRotate = { reason: "", confirm: false };
+  u.error = "";
+  u.busy = false;
+  state.modal = { type: "bridge-key-rotate-request" };
+}
+
+export async function bridgeKeyRotateRequestSubmit() {
+  const u = state.bridgeUi;
+  const f = u.keyRotate;
+  if (u.busy) return;
+  const reason = (f.reason || "").trim();
+  if (!reason) { u.error = "请填写轮换原因"; return; }
+  if (!f.confirm) { u.error = "请勾选强确认后再提交"; return; }
+  u.busy = true;
+  u.error = "";
+  try {
+    await api("/hub/v1/bridge-admin/key-rotation", { method: "POST", body: { reason: reason, confirm: true } });
+    u.busy = false;
+    state.modal = null;
+    showToast("桥身份密钥轮换申请已提交，等待非申请人审批人批准", "ok");
+    await refreshNow();
+  } catch (err) {
+    u.busy = false;
+    if (err.status === 401) return;
+    u.error = nebulaErrorText(err && err.data && (err.data.message || err.data.error), "提交轮换申请失败");
+  }
+}
+
+export function openKeyRotateDecision(rotationId, action) {
+  const u = state.bridgeUi;
+  u.keyRotateDecide = { rotationId: rotationId || "", action: action === "reject" ? "reject" : "approve", comment: "", confirm: false };
+  u.error = "";
+  u.busy = false;
+  state.modal = { type: "bridge-key-rotate-decision" };
+}
+
+export async function bridgeKeyRotateDecisionSubmit() {
+  const u = state.bridgeUi;
+  const f = u.keyRotateDecide;
+  if (u.busy) return;
+  const comment = (f.comment || "").trim();
+  if (f.action === "reject" && !comment) { u.error = "拒绝必须填写理由"; return; }
+  if (!f.confirm) { u.error = "请勾选强确认后再提交"; return; }
+  u.busy = true;
+  u.error = "";
+  try {
+    await api("/hub/v1/bridge-admin/key-rotation/" + encodeURIComponent(f.rotationId) + "/decision", {
+      method: "POST", body: { decision: f.action === "reject" ? "rejected" : "approved", comment: comment, confirm: true },
+    });
+    u.busy = false;
+    state.modal = null;
+    showToast(f.action === "reject" ? "已拒绝桥身份密钥轮换申请" : "已批准并完成桥身份密钥轮换（新密钥生效，写审计）", "ok");
+    await refreshNow();
+  } catch (err) {
+    u.busy = false;
+    if (err.status === 401) return;
+    u.error = nebulaErrorText(err && err.data && (err.data.message || err.data.error), f.action === "reject" ? "拒绝轮换申请失败" : "批准轮换申请失败");
+  }
+}
 
 export async function bridgeDecideJoin(requestId, decision) {
   const u = state.bridgeUi;

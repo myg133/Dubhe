@@ -36,6 +36,7 @@ const (
 type CapabilityGrant = hub.CapabilityGrant
 type CapabilityGrantInput = hub.CapabilityGrantInput
 type CapabilityGrantPatch = hub.CapabilityGrantPatch
+type CapabilityGrantDecisionItem = hub.CapabilityGrantDecisionItem
 
 type GrantDecision struct {
 	Allowed      bool
@@ -937,32 +938,7 @@ func normalizeGrantDecision(decision, comment string) (string, string, error) {
 	return decision, comment, nil
 }
 
-func (b *Bridge) DecideCapabilityGrant(actor, peerID, grantID, decision, comment string) (hub.CapabilityGrant, error) {
-	actor = strings.TrimSpace(actor)
-	if actor == "" {
-		return hub.CapabilityGrant{}, adminErr(http.StatusBadRequest, "bad_request", "approver subject is required")
-	}
-	b.adminMu.Lock()
-	defer b.adminMu.Unlock()
-	if err := b.requireFederationLocked(); err != nil {
-		return hub.CapabilityGrant{}, err
-	}
-	b.ensureGrantsLoadedLocked()
-	now := b.nowMs()
-	g, err := b.loadGrantForMutationLocked(peerID, grantID, now)
-	if err != nil {
-		return hub.CapabilityGrant{}, err
-	}
-	if g.State != GrantStatePendingApproval {
-		return hub.CapabilityGrant{}, adminErr(http.StatusConflict, "conflict", "capability grant is not pending approval (state="+g.State+")")
-	}
-	if actor == g.RequestedBy {
-		return hub.CapabilityGrant{}, adminErr(http.StatusForbidden, "self_approval_forbidden", "applicant cannot approve their own capability grant")
-	}
-	decision, comment, derr := normalizeGrantDecision(decision, comment)
-	if derr != nil {
-		return hub.CapabilityGrant{}, derr
-	}
+func (b *Bridge) applyGrantDecisionLocked(actor string, g hub.CapabilityGrant, decision, comment string, now int64) (hub.CapabilityGrant, error) {
 	entry := hub.CapabilityGrantApproval{Subject: actor, Decision: decision, DecidedAtMs: now, ApprovalRef: newApprovalRef(), Revision: g.Revision, Comment: comment}
 	g.Approvals = append(append([]hub.CapabilityGrantApproval(nil), g.Approvals...), entry)
 	g.UpdatedAtMs = now
@@ -986,6 +962,96 @@ func (b *Bridge) DecideCapabilityGrant(actor, peerID, grantID, decision, comment
 	}
 	b.auditGrant(action, actor, g, extra)
 	return g, nil
+}
+
+func (b *Bridge) checkGrantDecisionLocked(actor, peerID, grantID, decision, comment string, now int64) (hub.CapabilityGrant, string, string, error) {
+	g, err := b.loadGrantForMutationLocked(peerID, grantID, now)
+	if err != nil {
+		return hub.CapabilityGrant{}, "", "", err
+	}
+	if g.State != GrantStatePendingApproval {
+		return hub.CapabilityGrant{}, "", "", adminErr(http.StatusConflict, "conflict", "capability grant is not pending approval (state="+g.State+")")
+	}
+	if actor == g.RequestedBy {
+		return hub.CapabilityGrant{}, "", "", adminErr(http.StatusForbidden, "self_approval_forbidden", "applicant cannot approve their own capability grant")
+	}
+	decision, comment, derr := normalizeGrantDecision(decision, comment)
+	if derr != nil {
+		return hub.CapabilityGrant{}, "", "", derr
+	}
+	return g, decision, comment, nil
+}
+
+func (b *Bridge) DecideCapabilityGrant(actor, peerID, grantID, decision, comment string) (hub.CapabilityGrant, error) {
+	actor = strings.TrimSpace(actor)
+	if actor == "" {
+		return hub.CapabilityGrant{}, adminErr(http.StatusBadRequest, "bad_request", "approver subject is required")
+	}
+	b.adminMu.Lock()
+	defer b.adminMu.Unlock()
+	if err := b.requireFederationLocked(); err != nil {
+		return hub.CapabilityGrant{}, err
+	}
+	b.ensureGrantsLoadedLocked()
+	now := b.nowMs()
+	g, normDecision, normComment, err := b.checkGrantDecisionLocked(actor, peerID, grantID, decision, comment, now)
+	if err != nil {
+		return hub.CapabilityGrant{}, err
+	}
+	return b.applyGrantDecisionLocked(actor, g, normDecision, normComment, now)
+}
+
+func (b *Bridge) BatchDecideCapabilityGrants(actor, decision, comment string, items []hub.CapabilityGrantDecisionItem) ([]hub.CapabilityGrant, error) {
+	actor = strings.TrimSpace(actor)
+	if actor == "" {
+		return nil, adminErr(http.StatusBadRequest, "bad_request", "approver subject is required")
+	}
+	if len(items) == 0 {
+		return nil, adminErr(http.StatusBadRequest, "bad_request", "items must contain at least one explicit grant reference")
+	}
+	if len(items) > 100 {
+		return nil, adminErr(http.StatusBadRequest, "bad_request", "too many grant decisions in one request")
+	}
+	b.adminMu.Lock()
+	defer b.adminMu.Unlock()
+	if err := b.requireFederationLocked(); err != nil {
+		return nil, err
+	}
+	b.ensureGrantsLoadedLocked()
+	now := b.nowMs()
+	seen := map[string]bool{}
+	type checkedGrant struct {
+		g        hub.CapabilityGrant
+		decision string
+		comment  string
+	}
+	checked := make([]checkedGrant, 0, len(items))
+	for _, it := range items {
+		peerID := strings.TrimSpace(it.PeerID)
+		grantID := strings.TrimSpace(it.GrantID)
+		if peerID == "" || grantID == "" {
+			return nil, adminErr(http.StatusBadRequest, "bad_request", "each item requires peer_id and grant_id")
+		}
+		key := peerID + "\x00" + grantID
+		if seen[key] {
+			return nil, adminErr(http.StatusBadRequest, "bad_request", "duplicate grant in batch decision")
+		}
+		seen[key] = true
+		g, normDecision, normComment, err := b.checkGrantDecisionLocked(actor, peerID, grantID, decision, comment, now)
+		if err != nil {
+			return nil, err
+		}
+		checked = append(checked, checkedGrant{g: g, decision: normDecision, comment: normComment})
+	}
+	out := make([]hub.CapabilityGrant, 0, len(checked))
+	for _, cg := range checked {
+		g, err := b.applyGrantDecisionLocked(actor, cg.g, cg.decision, cg.comment, now)
+		if err != nil {
+			return out, err
+		}
+		out = append(out, g)
+	}
+	return out, nil
 }
 
 func (b *Bridge) SuspendCapabilityGrant(actor, peerID, grantID, reason string) (hub.CapabilityGrant, error) {

@@ -373,6 +373,7 @@ A2A 映射：`tasks/pushNotificationConfig/set`、`tasks/pushNotificationConfig/
 | CTR-N-18 | 第二刀控制台补充契约（DEC-121..128，R-17 收口） |
 | CTR-N-19 | 控制台星桥管理契约（R-20，DEC-135） |
 | CTR-N-21 | 北向星桥能力授权镜像（R-23 阶段 1，DEC-142） |
+| CTR-N-22 | 北向星云剩余交互镜像（R-23 增补，DEC-189） |
 | CTR-N-20 | 星门下行回调推送契约（R-21，DEC-138/DEC-139） |
 
 ## 12. 最小可复制示例

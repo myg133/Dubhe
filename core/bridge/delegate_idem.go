@@ -56,7 +56,7 @@ func (b *Bridge) replayReceipt(stored *pb.Receipt) *pb.Receipt {
 	cp := proto.Clone(stored).(*pb.Receipt)
 	cp.IdempotentReplay = true
 	cp.TouchpointId = b.bc.TouchpointID
-	_ = sign.SignReceipt(b.kp, cp)
+	_ = sign.SignReceipt(b.keyPair(), cp)
 	return cp
 }
 
