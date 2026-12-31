@@ -11,8 +11,10 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"agentos/core/audit"
 	"agentos/core/config"
 	"agentos/core/migrate"
+	"agentos/core/retention"
 	"agentos/core/store"
 	pgstore "agentos/core/store/postgres"
 	"agentos/shared/sign"
@@ -225,7 +227,15 @@ func seedLegacyScopeRows(t *testing.T, st *store.Store, nowMs int64) {
 		}); err != nil {
 			return err
 		}
-		return tx.Bucket([]byte(store.BKv)).Put([]byte("funnel_seen:legacy-dedup-a"), []byte("1"))
+		if err := store.PutJSON(dedup, "3:abc", store.DedupRecord{
+			Seq: 1, Source: "shared", Cursor: 1, ExpiresAtMs: nowMs + 60_000,
+		}); err != nil {
+			return err
+		}
+		if err := tx.Bucket([]byte(store.BKv)).Put([]byte("funnel_seen:legacy-dedup-a"), []byte("1")); err != nil {
+			return err
+		}
+		return tx.Bucket([]byte(store.BKv)).Put([]byte("funnel_seen:3:abc"), []byte("1"))
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -246,23 +256,31 @@ func assertLegacyMigrated(t *testing.T, st *store.Store, nowMs int64) {
 	if err != nil || all["tp-a"]["shared"] != 1 || all["tp-a"]["solo"] != 7 || all["tp-b"]["shared"] != 2 {
 		t.Fatalf("legacy all acked=%v err=%v", all, err)
 	}
-	scopedDedup := string(store.DedupStorageKey("tp-a", "legacy-dedup-a"))
-	scopedFunnel := "funnel_seen:" + scopedDedup
-	if err := st.View(func(tx *store.Tx) error {
-		v := tx.Bucket([]byte(store.BDedup)).Get([]byte(scopedDedup))
-		if v == nil {
-			t.Fatalf("legacy dedup not migrated: %s", scopedDedup)
+	for _, legacyKey := range []string{"legacy-dedup-a", "3:abc"} {
+		scopedDedup := string(store.DedupStorageKey("tp-a", legacyKey))
+		scopedFunnel := "funnel_seen:" + scopedDedup
+		if err := st.View(func(tx *store.Tx) error {
+			v := tx.Bucket([]byte(store.BDedup)).Get([]byte(scopedDedup))
+			if v == nil {
+				t.Fatalf("legacy dedup not migrated: %s", scopedDedup)
+			}
+			var d store.DedupRecord
+			if err := json.Unmarshal(v, &d); err != nil || d.TouchpointID != "tp-a" || d.Seq != 1 || !d.Scoped {
+				t.Fatalf("legacy dedup record=%+v err=%v", d, err)
+			}
+			if tx.Bucket([]byte(store.BKv)).Get([]byte(scopedFunnel)) == nil {
+				t.Fatalf("legacy funnel_seen not migrated: %s", scopedFunnel)
+			}
+			if tx.Bucket([]byte(store.BDedup)).Get([]byte(legacyKey)) != nil {
+				t.Fatalf("legacy dedup key still present: %s", legacyKey)
+			}
+			if tx.Bucket([]byte(store.BKv)).Get([]byte("funnel_seen:"+legacyKey)) != nil {
+				t.Fatalf("legacy funnel_seen key still present: %s", legacyKey)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
 		}
-		var d store.DedupRecord
-		if err := json.Unmarshal(v, &d); err != nil || d.TouchpointID != "tp-a" || d.Seq != 1 {
-			t.Fatalf("legacy dedup record=%+v err=%v", d, err)
-		}
-		if tx.Bucket([]byte(store.BKv)).Get([]byte(scopedFunnel)) == nil {
-			t.Fatalf("legacy funnel_seen not migrated: %s", scopedFunnel)
-		}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
 	}
 	recA, err := st.LookupBySourceCursor("tp-a", "shared", 1)
 	if err != nil || recA == nil || recA.Seq != 1 {
@@ -439,6 +457,19 @@ func TestEventScopeLegacyUnattributedEvent(t *testing.T) {
 		if err != nil || found == nil || found.Seq != 1 {
 			t.Fatalf("empty-tp legacy lookup=%+v err=%v", found, err)
 		}
+		ackedA, _ = reopened.AckedCursors("tp-a")
+		if ackedA["solo"] != 1 {
+			t.Fatalf("tp-a acked after resend=%v want 1", ackedA)
+		}
+		res5, err := reopened.AppendEvent("tp-a", eventScopeEvent("tp-a", "solo", 5, "resend-5", "dk-resend-5"), nowMs+2, 60_000)
+		if err != nil || res5.Duplicate || res5.Record == nil || res5.Record.Seq != 2 {
+			t.Fatalf("accepted residual re-ingest for unrecorded cursor5: res=%+v err=%v", res5, err)
+		}
+		ackedA, _ = reopened.AckedCursors("tp-a")
+		all, _ = reopened.AllAckedCursors()
+		if ackedA["solo"] != 5 || all[""]["solo"] != 7 {
+			t.Fatalf("empty-tp watermark semantics mismatch: tp-a=%v all=%v", ackedA, all)
+		}
 	})
 	t.Run("legacy_index_without_watermark", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "core.db")
@@ -483,6 +514,75 @@ func TestEventScopeLegacyUnattributedEvent(t *testing.T) {
 		if ackedA["solo2"] != 1 {
 			t.Fatalf("rebuilt acked cursor=%v", ackedA)
 		}
+	})
+}
+
+func runAliasIndexRetention(t *testing.T, st *store.Store) {
+	t.Helper()
+	nowMs := time.Now().UnixMilli()
+	oldMs := nowMs - 48*3600*1000
+	ev := eventScopeEvent("", "solo", 1, "old-alias", "dk-old-alias")
+	if err := st.Update(func(tx *store.Tx) error {
+		if err := tx.Bucket([]byte(store.BEvents)).Put(eventScopeSeqKey(1), legacyRecordRaw(t, 1, ev, oldMs)); err != nil {
+			return err
+		}
+		if err := tx.Bucket([]byte(store.BMeta)).Put([]byte("evt_seq"), eventScopeSeqKey(1)); err != nil {
+			return err
+		}
+		if err := tx.Bucket([]byte(store.BEventSrc)).Put(store.LegacyEventSrcKey("solo", 1), eventScopeSeqKey(1)); err != nil {
+			return err
+		}
+		return tx.Bucket([]byte(store.BAcked)).Put([]byte("solo"), eventScopeSeqKey(7))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Update(store.MigrateLegacyEventScopeTx); err != nil {
+		t.Fatal(err)
+	}
+	dup, err := st.AppendEvent("tp-a", eventScopeEvent("tp-a", "solo", 1, "resend-alias", "dk-resend-alias"), nowMs, 60_000)
+	if err != nil || !dup.Duplicate || dup.ExistingSeq != 1 {
+		t.Fatalf("seed resend expected duplicate seq1: res=%+v err=%v", dup, err)
+	}
+	if err := st.View(func(tx *store.Tx) error {
+		if v := tx.Bucket([]byte(store.BEventSrc)).Get(store.EventSrcKey("tp-a", "solo", 1)); v == nil {
+			t.Fatalf("lazy alias index missing before retention")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cfg := baseCoreConfig(t)
+	cfg.Retention = config.RetentionConfig{
+		EventRetentionDays: 1, TaskRetentionDays: 1, ApprovalRetentionDays: 1,
+		ReceiptRetentionDays: 1, IdempotencyRetentionDays: 1, UnknownRetentionDays: 1,
+		AuditHotRetentionDays: 1,
+	}
+	cfg.ApplyDefaults()
+	if _, err := retention.Cleanup(cfg, st, audit.New(st), nowMs); err != nil {
+		t.Fatal(err)
+	}
+	recs, err := st.ReadEventsAfter(0, 10)
+	if err != nil || len(recs) != 0 {
+		t.Fatalf("old event not cleaned: recs=%d err=%v", len(recs), err)
+	}
+	res, err := st.AppendEvent("tp-a", eventScopeEvent("tp-a", "solo", 1, "new-after-cleanup", "dk-new-after-cleanup"), nowMs+1, 60_000)
+	if err != nil || res.Duplicate || res.Record == nil || res.Record.Seq != 2 {
+		t.Fatalf("append after retention cleanup dropped: res=%+v err=%v", res, err)
+	}
+	found, err := st.LookupBySourceCursor("tp-a", "solo", 1)
+	if err != nil || found == nil || found.Seq != 2 {
+		t.Fatalf("lookup after cleanup=%+v err=%v", found, err)
+	}
+}
+
+func TestEventScopeAliasIndexRetention(t *testing.T) {
+	t.Run("bbolt", func(t *testing.T) {
+		st := openMS10BoltStore(t)
+		runAliasIndexRetention(t, st)
+	})
+	t.Run("postgres", func(t *testing.T) {
+		st, _ := openMS10PGStore(t)
+		runAliasIndexRetention(t, st)
 	})
 }
 
@@ -614,7 +714,7 @@ func TestEventScopeOfflineMigrationLegacySnapshot(t *testing.T) {
 	if err != nil || !rep.OK {
 		t.Fatalf("offline legacy snapshot migration failed: err=%v report=%+v", err, rep)
 	}
-	if rep.PGTables["events_log"] != 3 || rep.PGTables["source_cursors"] != 3 || rep.PGTables["dedup_keys"] != 1 {
+	if rep.PGTables["events_log"] != 3 || rep.PGTables["source_cursors"] != 3 || rep.PGTables["dedup_keys"] != 2 {
 		t.Fatalf("legacy snapshot projection counts=%+v", rep.PGTables)
 	}
 	var cur int64

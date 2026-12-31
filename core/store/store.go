@@ -275,6 +275,7 @@ type DedupRecord struct {
 	Source       string `json:"source"`
 	Cursor       int64  `json:"cursor"`
 	ExpiresAtMs  int64  `json:"expires_at_ms"`
+	Scoped       bool   `json:"scoped,omitempty"`
 }
 
 func be64(v uint64) []byte {
@@ -330,9 +331,12 @@ func SplitAckedKey(key []byte) (string, string, bool) {
 	return string(key[:pos]), string(key[pos+1:]), true
 }
 
+const dedupStorageKeyMagic = 0x1e
+
 func DedupStorageKey(touchpointID, dedupKey string) []byte {
 	prefix := strconv.Itoa(len(touchpointID)) + ":"
-	k := make([]byte, 0, len(prefix)+len(touchpointID)+len(dedupKey))
+	k := make([]byte, 0, 1+len(prefix)+len(touchpointID)+len(dedupKey))
+	k = append(k, dedupStorageKeyMagic)
 	k = append(k, prefix...)
 	k = append(k, touchpointID...)
 	k = append(k, dedupKey...)
@@ -340,6 +344,10 @@ func DedupStorageKey(touchpointID, dedupKey string) []byte {
 }
 
 func SplitDedupStorageKey(key []byte) (string, string, bool) {
+	if len(key) < 3 || key[0] != dedupStorageKeyMagic {
+		return "", "", false
+	}
+	key = key[1:]
 	i := 0
 	for i < len(key) && key[i] >= '0' && key[i] <= '9' {
 		i++
@@ -529,6 +537,11 @@ func collectLegacyDedupKeys(dedup scopeBucket) ([][]byte, error) {
 	err := dedup.ForEach(func(k, v []byte) error {
 		if _, _, ok := SplitDedupStorageKey(k); !ok {
 			out = append(out, append([]byte(nil), k...))
+			return nil
+		}
+		var d DedupRecord
+		if json.Unmarshal(v, &d) == nil && !d.Scoped {
+			out = append(out, append([]byte(nil), k...))
 		}
 		return nil
 	})
@@ -658,6 +671,7 @@ func migrateLegacyDedup(dedup scopeBucket, legacy [][]byte, rb scopeRebuild) (ma
 			continue
 		}
 		d.TouchpointID = tp
+		d.Scoped = true
 		nk := DedupStorageKey(tp, string(k))
 		rawNew, err := json.Marshal(&d)
 		if err != nil {
@@ -786,7 +800,16 @@ type AppendResult struct {
 func cursorDuplicateSeq(events, srcIdx *Bucket, touchpointID string, ev *pb.Event) (uint64, bool, error) {
 	key := EventSrcKey(touchpointID, ev.Source, ev.Cursor)
 	if v := srcIdx.Get(key); v != nil {
-		return DecodeBE64(v), true, nil
+		seq, ok, derr := duplicateSeqFromIndex(events, v, touchpointID, ev)
+		if derr != nil {
+			return 0, false, derr
+		}
+		if ok {
+			return seq, true, nil
+		}
+		if err := srcIdx.Delete(key); err != nil {
+			return 0, false, err
+		}
 	}
 	seq, ok, err := duplicateSeqFromIndex(events, srcIdx.Get(LegacyEventSrcKey(ev.Source, ev.Cursor)), touchpointID, ev)
 	if err != nil {
@@ -829,7 +852,7 @@ func recordDedupKey(dedup *Bucket, touchpointID string, ev *pb.Event, seq uint64
 	if ev.DedupKey == "" {
 		return nil
 	}
-	d := DedupRecord{Seq: seq, TouchpointID: touchpointID, Source: ev.Source, Cursor: ev.Cursor, ExpiresAtMs: nowMs + dedupWindowMs}
+	d := DedupRecord{Seq: seq, TouchpointID: touchpointID, Source: ev.Source, Cursor: ev.Cursor, ExpiresAtMs: nowMs + dedupWindowMs, Scoped: true}
 	return PutJSON(dedup, string(DedupStorageKey(touchpointID, ev.DedupKey)), d)
 }
 
