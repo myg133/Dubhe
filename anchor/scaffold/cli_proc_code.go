@@ -63,6 +63,10 @@ func cliSudoSupported() bool {
 func cliCapsSupported() bool {
 	return false
 }
+
+func sqlCredentialFileSecure(info os.FileInfo) bool {
+	return true
+}
 `
 
 const generatedCLIProcLinuxGo = `package anchor
@@ -207,6 +211,17 @@ func cliSudoSupported() bool {
 func cliCapsSupported() bool {
 	return true
 }
+
+func sqlCredentialFileSecure(info os.FileInfo) bool {
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return false
+	}
+	if int(stat.Uid) != os.Getuid() {
+		return false
+	}
+	return info.Mode().Perm()&0o077 == 0
+}
 `
 
 const generatedCLIProcDarwinGo = `package anchor
@@ -265,5 +280,16 @@ func cliSudoSupported() bool {
 
 func cliCapsSupported() bool {
 	return false
+}
+
+func sqlCredentialFileSecure(info os.FileInfo) bool {
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return false
+	}
+	if int(stat.Uid) != os.Getuid() {
+		return false
+	}
+	return info.Mode().Perm()&0o077 == 0
 }
 `

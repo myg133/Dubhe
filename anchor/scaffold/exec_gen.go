@@ -50,7 +50,7 @@ func joinManifest(dir string) string {
 
 func addExecManifestFiles(files map[string][]byte, p *plan) {
 	if p.tmpl.ID == "sql" {
-		raw := []byte("{\n  \"driver\": \"\",\n  \"dsn_env\": \"\",\n  \"sql_templates\": []\n}\n")
+		raw := []byte("{\n  \"sql_templates\": []\n}\n")
 		if p.sqlImport != nil {
 			raw = p.sqlImport.Raw
 		}
@@ -81,7 +81,7 @@ func (b *Backend) CallSQLTemplate(def ToolDef, args map[string]any) (map[string]
 	if dir == "" {
 		dir = "sql_templates"
 	}
-	exec, err := NewSQLExecutor(dir, b.Policy.SQLTemplates)
+	exec, err := NewSQLExecutor(dir, b.Policy.SQLTemplates, b.Policy.AllowedPaths)
 	if err != nil {
 		return nil, err
 	}

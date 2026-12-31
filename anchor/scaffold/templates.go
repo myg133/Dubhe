@@ -44,7 +44,7 @@ var templateSpecs = []TemplateSpec{
 		DeployVariant: "service",
 	},
 	{
-		ID: "sql", Kind: "business", Description: "业务系统锚 SQL 模板骨架（命名模板白名单，无自由 SQL）",
+		ID: "sql", Kind: "business", Description: "业务系统锚 SQL 模板骨架（命名模板白名单，外部 CLI/代理执行，无自由 SQL）",
 		Source:        SourceSpec{Kind: "alert-poll", Priority: "NORMAL", Sensitivity: "S1", QuotaPerMin: 30},
 		PolicyLists:   map[string][]string{"allowed_services": {}, "allowed_paths": {}, "allowed_commands": {}, "allowed_targets": {}, "sql_templates": {}, "allowed_hosts": {}},
 		DeployVariant: "service",
@@ -260,7 +260,7 @@ func (p *plan) applySQLImport() {
 	}
 	p.drafts = append(p.drafts, imp.Drafts...)
 	p.warnings = append(p.warnings, imp.Warnings...)
-	p.credentialEnv = append(p.credentialEnv, imp.Manifest.DSNEnv)
+	p.credentialEnv = append(p.credentialEnv, imp.CredentialEnv...)
 }
 
 func (p *plan) applyCLIImport() {
@@ -308,6 +308,7 @@ func buildPolicyMap(tmpl TemplateSpec, p *plan) map[string]any {
 	}
 	if p.sqlImport != nil {
 		pol["sql_templates"] = append([]string(nil), p.sqlImport.TemplateIDs...)
+		pol["allowed_paths"] = append([]string(nil), p.sqlImport.AllowedPaths...)
 	}
 	if p.cliImport != nil {
 		pol["allowed_commands"] = append([]string(nil), p.cliImport.CommandIDs...)

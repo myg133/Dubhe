@@ -176,11 +176,16 @@ func buildFiles(p *plan) (map[string][]byte, *ExitError) {
 		goFiles["internal/anchor/sql_exec.go"] = restoreGeneratedSource(generatedSQLExecGo)
 		goFiles["internal/anchor/sql_exec_test.go"] = restoreGeneratedSource(generatedSQLExecTestGo)
 		goFiles["internal/anchor/sql_glue.go"] = sqlGlueTemplate
+		goFiles["internal/anchor/exec_proc.go"] = restoreGeneratedSource(generatedExecProcessGo)
+		goFiles["internal/anchor/cli_proc_windows.go"] = restoreGeneratedSource(generatedCLIProcWindowsGo)
+		goFiles["internal/anchor/cli_proc_linux.go"] = restoreGeneratedSource(generatedCLIProcLinuxGo)
+		goFiles["internal/anchor/cli_proc_darwin.go"] = restoreGeneratedSource(generatedCLIProcDarwinGo)
 	}
 	if p.tmpl.ID == "cli" {
 		goFiles["internal/anchor/cli_exec.go"] = restoreGeneratedSource(generatedCLIExecGo)
 		goFiles["internal/anchor/cli_exec_test.go"] = restoreGeneratedSource(generatedCLIExecTestGo)
 		goFiles["internal/anchor/cli_glue.go"] = cliGlueTemplate
+		goFiles["internal/anchor/exec_proc.go"] = restoreGeneratedSource(generatedExecProcessGo)
 		goFiles["internal/anchor/cli_proc_windows.go"] = restoreGeneratedSource(generatedCLIProcWindowsGo)
 		goFiles["internal/anchor/cli_proc_linux.go"] = restoreGeneratedSource(generatedCLIProcLinuxGo)
 		goFiles["internal/anchor/cli_proc_darwin.go"] = restoreGeneratedSource(generatedCLIProcDarwinGo)
