@@ -289,7 +289,7 @@ func (s *DesktopService) ownerOfMatch(pid int, res *desktopProcResolver, hashes 
 	if err != nil {
 		return DesktopOwnerMatch{}, chain, err
 	}
-	if !s.pinRootInstance(match) {
+	if !s.pinRootInstance(match, res) {
 		return DesktopOwnerMatch{}, chain, desktopErr(DesktopReasonProcessNotAllowed, "")
 	}
 	return match, chain, nil
@@ -303,10 +303,35 @@ func (s *DesktopService) ownerOf(pid int, res *desktopProcResolver, hashes map[s
 	return match.OwnerID, chain, nil
 }
 
-func (s *DesktopService) pinRootInstance(match DesktopOwnerMatch) bool {
+func (s *DesktopService) pinnedRootAlive(res *desktopProcResolver, pid int, start int64) bool {
+	if _, ok := res.basics[pid]; !ok {
+		return false
+	}
+	info, ok := res.info(pid)
+	if !ok || info.PID == 0 {
+		return false
+	}
+	return info.StartTimeMs > 0 && info.StartTimeMs == start
+}
+
+func (s *DesktopService) pruneRootInstances(res *desktopProcResolver) {
+	for owner, instances := range s.rootPinned {
+		for pid, start := range instances {
+			if !s.pinnedRootAlive(res, pid, start) {
+				delete(instances, pid)
+			}
+		}
+		if len(instances) == 0 {
+			delete(s.rootPinned, owner)
+		}
+	}
+}
+
+func (s *DesktopService) pinRootInstance(match DesktopOwnerMatch, res *desktopProcResolver) bool {
 	if match.OwnerID == "" || match.RootPID <= 0 || match.RootStartMs <= 0 {
 		return false
 	}
+	s.pruneRootInstances(res)
 	for owner, instances := range s.rootPinned {
 		if owner == match.OwnerID {
 			continue
@@ -322,7 +347,8 @@ func (s *DesktopService) pinRootInstance(match DesktopOwnerMatch) bool {
 	if start, ok := pinned[match.RootPID]; ok {
 		return start == match.RootStartMs
 	}
-	if len(pinned) >= desktopAllowedMaxInstances(s.verified, match.OwnerID) {
+	maxInstances := desktopAllowedMaxInstances(s.verified, match.OwnerID)
+	if maxInstances > 0 && len(pinned) >= maxInstances {
 		return false
 	}
 	total := 0

@@ -174,13 +174,7 @@ type DesktopPlatform interface {
 	CurrentSessionID() (int, error)
 	CurrentSecurity() (DesktopProcessSecurity, error)
 	VirtualScreen() DesktopRect
-	FocusWindow(handle uint64) error
-	MouseClick(x, y int, button string, count int) error
-	MouseDrag(x1, y1, x2, y2 int, button string, durationMs int) error
-	MouseScroll(x, y int, deltaX, deltaY int) error
-	KeyPress(keys []string) error
-	TypeText(text string) error
-}
+{{INPUT_PLATFORM_INTERFACE}}}
 
 type DesktopWindowInfo struct {
 	WindowID           string {{BT}}json:"window_id"{{BT}}
@@ -270,6 +264,7 @@ const (
 	DesktopMinMaskStrength      = 8
 	DesktopMaxMaskStrength      = 64
 	DesktopDefaultMaxInstances  = 1
+	DesktopLegacyMaxInstances   = 0
 	DesktopMaxInstancesLimit    = 16
 )
 
@@ -285,10 +280,7 @@ type DesktopConfig struct {
 	Screenshot       DesktopScreenshotConfig       {{BT}}json:"screenshot"{{BT}}
 	LocalRateLimit   DesktopLocalRateLimitConfig   {{BT}}json:"local_rate_limit"{{BT}}
 	DesktopEstop     DesktopEstopConfig            {{BT}}json:"desktop_estop"{{BT}}
-	AuditFile        string                        {{BT}}json:"audit_file,omitempty"{{BT}}
-	Input            DesktopInputConfig            {{BT}}json:"input"{{BT}}
-	SessionApproval  DesktopSessionApprovalConfig  {{BT}}json:"session_approval"{{BT}}
-	LocalConfirm     DesktopLocalConfirmConfig     {{BT}}json:"local_confirm"{{BT}}
+	AuditFile        string                        {{BT}}json:"audit_file,omitempty"{{BT}}{{INPUT_CONFIG_FIELDS}}
 }
 
 type DesktopAllowedProcess struct {
@@ -403,11 +395,7 @@ func (c DesktopConfig) Normalize() (DesktopConfig, error) {
 	if strings.TrimSpace(out.AuditFile) == "" {
 		return DesktopConfig{}, errors.New("desktop: audit_file is required")
 	}
-	out.Input, out.SessionApproval, out.LocalConfirm, err = desktopNormalizeInput(out.Input, out.SessionApproval, out.LocalConfirm)
-	if err != nil {
-		return DesktopConfig{}, err
-	}
-	return out, nil
+{{INPUT_NORMALIZE_BLOCK}}	return out, nil
 }
 
 func desktopNormalizeAllowed(in []DesktopAllowedProcess) ([]DesktopAllowedProcess, error) {
@@ -448,11 +436,8 @@ func desktopNormalizeAllowedProcess(ap DesktopAllowedProcess) (DesktopAllowedPro
 	if err != nil {
 		return DesktopAllowedProcess{}, err
 	}
-	if ap.MaxInstances == 0 {
-		ap.MaxInstances = DesktopDefaultMaxInstances
-	}
-	if ap.MaxInstances < 1 || ap.MaxInstances > DesktopMaxInstancesLimit {
-		return DesktopAllowedProcess{}, fmt.Errorf("max_instances must be 1..%d", DesktopMaxInstancesLimit)
+	if ap.MaxInstances < 0 || ap.MaxInstances > DesktopMaxInstancesLimit {
+		return DesktopAllowedProcess{}, fmt.Errorf("max_instances must be 0 (legacy unlimited) or 1..%d", DesktopMaxInstancesLimit)
 	}
 	ap.ExePath = filepath.Clean(ap.ExePath)
 	ap.SHA256 = hash

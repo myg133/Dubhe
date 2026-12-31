@@ -113,6 +113,7 @@ func (b *Backend) CallDesktopScreenshot(args map[string]any) (map[string]any, er
 	return desktopToMap(res)
 }
 
+{{INPUT_BLOCK_BEGIN}}
 func (b *Backend) CallDesktopWindowFocus(args map[string]any, meta AuditMeta) (map[string]any, error) {
 	svc, err := b.desktopService()
 	if err != nil {
@@ -184,4 +185,5 @@ func (b *Backend) CallDesktopTypeText(args map[string]any, meta AuditMeta) (map[
 	}
 	return desktopToMap(res)
 }
+{{INPUT_BLOCK_END}}
 `

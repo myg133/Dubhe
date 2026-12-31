@@ -60,7 +60,7 @@ type AuditMeta struct {
 	CommandRef   string
 	ApprovalRef  string
 	SessionRef   string
-	SessionGrant string
+	{{INPUT_AUDIT_META_FIELD}}
 }
 
 type AuditLog struct {
@@ -383,24 +383,7 @@ func auditRefValue(v any) string {
 	return s
 }
 
-func auditGrantValue(v any) string {
-	s, ok := v.(string)
-	if !ok {
-		return ""
-	}
-	trimmed := strings.TrimSpace(s)
-	if len(trimmed) == 0 || len(trimmed) > 8192 {
-		return ""
-	}
-	for _, c := range trimmed {
-		if (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '=' || c == '+' || c == '/' {
-			continue
-		}
-		return ""
-	}
-	return trimmed
-}
-
+{{INPUT_AUDIT_GRANT_HELPER}}
 func auditMetaFromRPC(meta map[string]any) AuditMeta {
 	if len(meta) == 0 {
 		return AuditMeta{}
@@ -410,10 +393,10 @@ func auditMetaFromRPC(meta map[string]any) AuditMeta {
 		return AuditMeta{}
 	}
 	return AuditMeta{
-		CommandRef:   auditRefValue(inner["command_ref"]),
-		ApprovalRef:  auditRefValue(inner["approval_ref"]),
-		SessionRef:   auditRefValue(inner["session_ref"]),
-		SessionGrant: auditGrantValue(inner["session_grant"]),
+		CommandRef:  auditRefValue(inner["command_ref"]),
+		ApprovalRef: auditRefValue(inner["approval_ref"]),
+		SessionRef:  auditRefValue(inner["session_ref"]),
+		{{INPUT_AUDIT_META_PARSE}}
 	}
 }
 `

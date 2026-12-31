@@ -31,6 +31,7 @@ func (u desktopUnsupportedPlatform) CurrentSecurity() (DesktopProcessSecurity, e
 	return DesktopProcessSecurity{}, u.fail()
 }
 func (u desktopUnsupportedPlatform) VirtualScreen() DesktopRect { return DesktopRect{} }
+{{INPUT_BLOCK_BEGIN}}
 func (u desktopUnsupportedPlatform) FocusWindow(uint64) error        { return u.fail() }
 func (u desktopUnsupportedPlatform) MouseClick(int, int, string, int) error {
 	return u.fail()
@@ -41,6 +42,7 @@ func (u desktopUnsupportedPlatform) MouseDrag(int, int, int, int, string, int) e
 func (u desktopUnsupportedPlatform) MouseScroll(int, int, int, int) error { return u.fail() }
 func (u desktopUnsupportedPlatform) KeyPress([]string) error              { return u.fail() }
 func (u desktopUnsupportedPlatform) TypeText(string) error                { return u.fail() }
+{{INPUT_BLOCK_END}}
 
 var desktopPlatformFactory = func() DesktopPlatform { return desktopUnsupportedPlatform{} }
 
@@ -94,8 +96,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
-	"time"
-	"unicode/utf16"
+	{{INPUT_PLATFORM_IMPORTS}}
 	"unsafe"
 )
 
@@ -143,9 +144,7 @@ var (
 	desktopProcGetClientRect          = desktopUser32.NewProc("GetClientRect")
 	desktopProcClientToScreen         = desktopUser32.NewProc("ClientToScreen")
 	desktopProcGetForegroundWindow    = desktopUser32.NewProc("GetForegroundWindow")
-	desktopProcSetForegroundWindow    = desktopUser32.NewProc("SetForegroundWindow")
-	desktopProcSendInput              = desktopUser32.NewProc("SendInput")
-	desktopProcMapVirtualKeyW         = desktopUser32.NewProc("MapVirtualKeyW")
+	{{INPUT_PLATFORM_PROCS}}
 	desktopProcGetSystemMetrics       = desktopUser32.NewProc("GetSystemMetrics")
 	desktopProcGetDC                  = desktopUser32.NewProc("GetDC")
 	desktopProcReleaseDC              = desktopUser32.NewProc("ReleaseDC")
@@ -745,6 +744,7 @@ var desktopEnumMonitorsCB = syscall.NewCallback(func(hmon uintptr, hdc uintptr, 
 	return 1
 })
 
+{{INPUT_BLOCK_BEGIN}}
 const (
 	desktopInputTypeMouse    = 0
 	desktopInputTypeKeyboard = 1
@@ -1026,6 +1026,7 @@ func (p *desktopWindowsPlatform) TypeText(text string) error {
 	}
 	return desktopWinSendInputs(events)
 }
+{{INPUT_BLOCK_END}}
 
 func (p *desktopWindowsPlatform) Displays() []DesktopRect {
 	desktopEnumMonitorMu.Lock()

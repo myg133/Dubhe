@@ -139,6 +139,30 @@ func TestScaffoldUIAnchor(t *testing.T) {
 			t.Errorf("default ui template must not generate input tool %s", tool)
 		}
 	}
+	for _, rel := range []string{"internal/anchor/desktop_input.go", "internal/anchor/desktop_input_test.go"} {
+		if _, statErr := os.Stat(filepath.Join(res.Dir, filepath.FromSlash(rel))); statErr == nil {
+			t.Errorf("default ui template must not generate input source %s", rel)
+		}
+	}
+	for _, rel := range []string{
+		"internal/anchor/desktop_config.go",
+		"internal/anchor/desktop_service.go",
+		"internal/anchor/desktop_platform_windows.go",
+		"internal/anchor/desktop_platform.go",
+		"internal/anchor/desktop_glue.go",
+		"internal/anchor/backend.go",
+		"internal/anchor/audit.go",
+	} {
+		src, readErr := os.ReadFile(filepath.Join(res.Dir, filepath.FromSlash(rel)))
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		for _, token := range []string{"SendInput", "FocusWindow", "MouseClick", "desktop_mouse_click", "desktop_window_focus", "SessionGrant", "desktop_input"} {
+			if strings.Contains(string(src), token) {
+				t.Errorf("default ui template source %s must not contain %s", rel, token)
+			}
+		}
+	}
 	for _, field := range []string{"display", "scale", "window_id", "desktop.screenshot"} {
 		if !strings.Contains(string(toolsGen), field) {
 			t.Errorf("screenshot input schema missing %s", field)
@@ -267,7 +291,7 @@ func TestScaffoldUIAnchorWithDesktopInput(t *testing.T) {
 	if rerr != nil {
 		t.Fatal(rerr)
 	}
-	for _, token := range []string{"--with-desktop-input", "session_grant", "shadow_read", "local_confirm", "max_instances", "masked_regions_truncated"} {
+	for _, token := range []string{"--with-desktop-input", "session_grant", "anchor_id", "window_scope", "shadow_read", "local_confirm", "max_instances", "masked_regions_truncated", "state_file"} {
 		if !strings.Contains(string(readmeRaw), token) {
 			t.Fatalf("input README missing %s", token)
 		}

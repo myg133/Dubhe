@@ -14,7 +14,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strings"
 	"time"
 	"unicode"
@@ -34,6 +33,7 @@ const (
 	DesktopLocalConfirmDefaultTTL  = 60000
 	DesktopLocalConfirmMinTTL      = 1000
 	DesktopLocalConfirmMaxTTL      = 600000
+	DesktopSessionStateVersion     = "desktop-session-state.v1"
 	DesktopMaxTypeTextRunes        = 2000
 	DesktopMaxDragDurationMs       = 2000
 	DesktopDefaultDragDurationMs   = 200
@@ -96,25 +96,35 @@ type DesktopInputResult struct {
 	TextSHA256         string   {{BT}}json:"text_sha256,omitempty"{{BT}}
 }
 
+type DesktopWindowScope struct {
+	WindowID           string {{BT}}json:"window_id"{{BT}}
+	PID                int    {{BT}}json:"pid"{{BT}}
+	ProcessStartTimeMs int64  {{BT}}json:"process_start_time_ms"{{BT}}
+	SnapshotDigest     string {{BT}}json:"snapshot_digest"{{BT}}
+}
+
 type DesktopSessionGrant struct {
-	SessionID        string   {{BT}}json:"session_id"{{BT}}
-	TaskID           string   {{BT}}json:"task_id,omitempty"{{BT}}
-	SkillRef         string   {{BT}}json:"skill_ref,omitempty"{{BT}}
-	ApprovalID       string   {{BT}}json:"approval_id"{{BT}}
-	AllowedTools     []string {{BT}}json:"allowed_tools"{{BT}}
-	WindowScope      []string {{BT}}json:"window_scope,omitempty"{{BT}}
-	AllowedProcesses []string {{BT}}json:"allowed_processes,omitempty"{{BT}}
-	MaxSteps         int      {{BT}}json:"max_steps"{{BT}}
-	MaxChars         int      {{BT}}json:"max_chars"{{BT}}
-	IssuedAtMs       int64    {{BT}}json:"issued_at_ms"{{BT}}
-	ExpiresAtMs      int64    {{BT}}json:"expires_at_ms"{{BT}}
-	Nonce            string   {{BT}}json:"nonce"{{BT}}
-	PolicyVersion    string   {{BT}}json:"policy_version"{{BT}}
-	Signature        string   {{BT}}json:"signature,omitempty"{{BT}}
+	SessionID        string               {{BT}}json:"session_id"{{BT}}
+	AnchorID         string               {{BT}}json:"anchor_id"{{BT}}
+	TaskID           string               {{BT}}json:"task_id,omitempty"{{BT}}
+	SkillRef         string               {{BT}}json:"skill_ref,omitempty"{{BT}}
+	ApprovalID       string               {{BT}}json:"approval_id"{{BT}}
+	AllowedTools     []string             {{BT}}json:"allowed_tools"{{BT}}
+	WindowScope      []DesktopWindowScope {{BT}}json:"window_scope,omitempty"{{BT}}
+	AllowedProcesses []string             {{BT}}json:"allowed_processes,omitempty"{{BT}}
+	MaxSteps         int                  {{BT}}json:"max_steps"{{BT}}
+	MaxChars         int                  {{BT}}json:"max_chars"{{BT}}
+	IssuedAtMs       int64                {{BT}}json:"issued_at_ms"{{BT}}
+	ExpiresAtMs      int64                {{BT}}json:"expires_at_ms"{{BT}}
+	Nonce            string               {{BT}}json:"nonce"{{BT}}
+	PolicyVersion    string               {{BT}}json:"policy_version"{{BT}}
+	Signature        string               {{BT}}json:"signature,omitempty"{{BT}}
 }
 
 type desktopSessionState struct {
+	Version  string                          {{BT}}json:"version"{{BT}}
 	Sessions map[string]desktopSessionRecord {{BT}}json:"sessions"{{BT}}
+	Nonces   map[string]string               {{BT}}json:"nonces,omitempty"{{BT}}
 }
 
 type desktopSessionRecord struct {
@@ -229,6 +239,8 @@ var desktopDefaultSessionTools = []string{
 }
 
 var desktopRefPattern = regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9._:-]{2,127}$")
+
+var desktopLstat = os.Lstat
 
 var desktopCredentialPatterns = []*regexp.Regexp{
 	regexp.MustCompile("(?i)\\b(password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key)\\s*[:=]"),
@@ -706,6 +718,9 @@ func desktopValidateGrantStructure(g DesktopSessionGrant, cfg DesktopSessionAppr
 	if !desktopRefPattern.MatchString(g.SessionID) || !desktopRefPattern.MatchString(g.ApprovalID) || !desktopRefPattern.MatchString(g.Nonce) {
 		return errors.New("grant identifiers invalid")
 	}
+	if g.AnchorID == "" || g.AnchorID != AnchorID {
+		return errors.New("grant anchor binding invalid")
+	}
 	if len(g.AllowedTools) == 0 || len(g.AllowedTools) > len(desktopInputToolNames) {
 		return errors.New("grant allowed tools invalid")
 	}
@@ -716,10 +731,21 @@ func desktopValidateGrantStructure(g DesktopSessionGrant, cfg DesktopSessionAppr
 		}
 		seen[tool] = true
 	}
-	for _, win := range g.WindowScope {
-		if _, err := DesktopParseWindowID(win); err != nil {
+	if len(g.WindowScope) > 16 {
+		return errors.New("grant window scope invalid")
+	}
+	seenWindow := map[string]bool{}
+	for _, scope := range g.WindowScope {
+		if _, err := DesktopParseWindowID(scope.WindowID); err != nil {
 			return errors.New("grant window scope invalid")
 		}
+		if scope.PID <= 0 || scope.ProcessStartTimeMs <= 0 || !desktopHashPattern.MatchString(strings.ToLower(strings.TrimSpace(scope.SnapshotDigest))) {
+			return errors.New("grant window scope invalid")
+		}
+		if seenWindow[scope.WindowID] {
+			return errors.New("grant window scope duplicate")
+		}
+		seenWindow[scope.WindowID] = true
 	}
 	for _, owner := range g.AllowedProcesses {
 		if !desktopIDPattern.MatchString(owner) {
@@ -800,6 +826,9 @@ func (s *DesktopService) prepareInputSession(tool string, meta AuditMeta, chars 
 	if err != nil {
 		return nil, desktopErr(DesktopReasonSessionStateFailed, "")
 	}
+	if assigned, ok := state.Nonces[grant.Nonce]; ok && assigned != grant.SessionID {
+		return nil, desktopErr(DesktopReasonSessionInvalid, "")
+	}
 	record, found := state.Sessions[grant.SessionID]
 	if found {
 		if record.ApprovalID != grant.ApprovalID || record.GrantDigest != digest || record.ExpiresAtMs != grant.ExpiresAtMs {
@@ -844,7 +873,11 @@ func (s *DesktopService) consumeInputSession(sess *desktopPreparedSession, chars
 	if sess.state.Sessions == nil {
 		sess.state.Sessions = map[string]desktopSessionRecord{}
 	}
+	if sess.state.Nonces == nil {
+		sess.state.Nonces = map[string]string{}
+	}
 	sess.state.Sessions[sess.record.SessionID] = sess.record
+	sess.state.Nonces[sess.grant.Nonce] = sess.grant.SessionID
 	if err := desktopSaveSessionState(s.cfg.SessionApproval.StateFile, sess.state); err != nil {
 		return desktopErr(DesktopReasonSessionStateFailed, "")
 	}
@@ -852,7 +885,7 @@ func (s *DesktopService) consumeInputSession(sess *desktopPreparedSession, chars
 }
 
 func desktopLoadSessionState(path string) (desktopSessionState, error) {
-	state := desktopSessionState{Sessions: map[string]desktopSessionRecord{}}
+	state := desktopSessionState{Version: DesktopSessionStateVersion, Sessions: map[string]desktopSessionRecord{}, Nonces: map[string]string{}}
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -861,14 +894,17 @@ func desktopLoadSessionState(path string) (desktopSessionState, error) {
 		return state, err
 	}
 	if len(bytes.TrimSpace(raw)) == 0 {
-		return state, nil
+		return state, errors.New("session state file is empty or truncated")
 	}
 	var parsed desktopSessionState
 	if err := json.Unmarshal(raw, &parsed); err != nil {
 		return state, err
 	}
-	if parsed.Sessions == nil {
-		parsed.Sessions = map[string]desktopSessionRecord{}
+	if parsed.Version != DesktopSessionStateVersion || parsed.Sessions == nil {
+		return state, errors.New("session state file invalid")
+	}
+	if parsed.Nonces == nil {
+		parsed.Nonces = map[string]string{}
 	}
 	return parsed, nil
 }
@@ -876,6 +912,13 @@ func desktopLoadSessionState(path string) (desktopSessionState, error) {
 func desktopSaveSessionState(path string, state desktopSessionState) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
+	}
+	state.Version = DesktopSessionStateVersion
+	if state.Sessions == nil {
+		state.Sessions = map[string]desktopSessionRecord{}
+	}
+	if state.Nonces == nil {
+		state.Nonces = map[string]string{}
 	}
 	raw, err := json.Marshal(state)
 	if err != nil {
@@ -886,102 +929,6 @@ func desktopSaveSessionState(path string, state desktopSessionState) error {
 		return err
 	}
 	return os.Rename(tmp, path)
-}
-
-func desktopAuditIntValue(v any) (int, bool) {
-	switch t := v.(type) {
-	case int:
-		return t, true
-	case int64:
-		return int(t), true
-	case float64:
-		if t != float64(int(t)) {
-			return 0, false
-		}
-		return int(t), true
-	}
-	return 0, false
-}
-
-func desktopAuditSafeString(s string, max int) string {
-	if len(s) == 0 || len(s) > max {
-		return ""
-	}
-	for _, r := range s {
-		if r < 0x21 || r > 0x7e {
-			return ""
-		}
-		if r == '"' || r == '\\' || r == '\'' {
-			return ""
-		}
-	}
-	return s
-}
-
-func desktopAuditArgs(raw map[string]any) map[string]any {
-	out := map[string]any{}
-	if raw == nil {
-		return out
-	}
-	for _, key := range []string{"window_id", "format", "button", "snapshot_digest"} {
-		if s, ok := raw[key].(string); ok {
-			if safe := desktopAuditSafeString(s, 80); safe != "" {
-				out[key] = safe
-			}
-		}
-	}
-	for _, key := range []string{"display", "scale", "limit", "x", "y", "x1", "y1", "x2", "y2", "count", "duration_ms", "delta_x", "delta_y"} {
-		if v, ok := raw[key]; ok {
-			if n, ok := desktopAuditIntValue(v); ok && n >= -100000 && n <= 100000 {
-				out[key] = n
-			}
-		}
-	}
-	if keysRaw, ok := raw["keys"].([]any); ok {
-		keys := make([]string, 0, len(keysRaw))
-		valid := true
-		for i, item := range keysRaw {
-			if i >= 8 {
-				valid = false
-				break
-			}
-			s, ok := item.(string)
-			if !ok {
-				valid = false
-				break
-			}
-			safe := desktopAuditSafeString(s, 16)
-			if safe == "" {
-				valid = false
-				break
-			}
-			keys = append(keys, safe)
-		}
-		if valid && len(keys) > 0 {
-			out["keys"] = keys
-		}
-	}
-	if keys, ok := raw["keys"].([]string); ok && len(keys) > 0 && len(keys) <= 8 {
-		itemList := make([]string, 0, len(keys))
-		valid := true
-		for _, s := range keys {
-			safe := desktopAuditSafeString(s, 16)
-			if safe == "" {
-				valid = false
-				break
-			}
-			itemList = append(itemList, safe)
-		}
-		if valid {
-			out["keys"] = itemList
-		}
-	}
-	if text, ok := raw["text"].(string); ok {
-		out["text_len"] = utf8.RuneCountInString(text)
-		sum := sha256.Sum256([]byte(text))
-		out["text_sha256"] = "sha256:" + hex.EncodeToString(sum[:])
-	}
-	return out
 }
 
 func (s *DesktopService) inputNeedsLocalConfirm(tool string) bool {
@@ -1013,7 +960,7 @@ func (s *DesktopService) consumeLocalConfirm(tool string, rawArgs map[string]any
 	if err != nil {
 		return desktopErr(DesktopReasonLocalConfirmInvalid, "")
 	}
-	info, lerr := os.Lstat(path)
+	info, lerr := desktopLstat(path)
 	if lerr != nil {
 		if os.IsNotExist(lerr) {
 			return desktopErr(DesktopReasonLocalConfirmRequired, "")
@@ -1189,8 +1136,19 @@ func (s *DesktopService) inputSnapshotAndValidate(req *desktopInputRequest, sess
 	if req.SnapshotDigest != "" && !strings.EqualFold(req.SnapshotDigest, target.Snapshot) {
 		return desktopInputTarget{}, desktopErr(DesktopReasonWindowChanged, "snapshot digest mismatch")
 	}
-	if len(sess.grant.WindowScope) > 0 && !desktopContainsString(sess.grant.WindowScope, target.WindowID) {
-		return desktopInputTarget{}, desktopErr(DesktopReasonSessionWindowDenied, "")
+	if len(sess.grant.WindowScope) > 0 {
+		matched := false
+		for _, scope := range sess.grant.WindowScope {
+			if scope.WindowID == target.WindowID && scope.PID == target.PID &&
+				scope.ProcessStartTimeMs == target.StartTimeMs &&
+				strings.EqualFold(strings.TrimSpace(scope.SnapshotDigest), target.Snapshot) {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return desktopInputTarget{}, desktopErr(DesktopReasonSessionWindowDenied, "")
+		}
 	}
 	if len(sess.grant.AllowedProcesses) > 0 && !desktopContainsString(sess.grant.AllowedProcesses, target.OwnerID) {
 		return desktopInputTarget{}, desktopErr(DesktopReasonProcessNotAllowed, "")
@@ -1411,9 +1369,4 @@ func (s *DesktopService) TypeText(rawArgs map[string]any, meta AuditMeta) (Deskt
 	return s.runInput("desktop.type_text", rawArgs, meta, desktopParseTypeTextInput)
 }
 
-func desktopSortedCopy(in []string) []string {
-	out := append([]string(nil), in...)
-	sort.Strings(out)
-	return out
-}
 `

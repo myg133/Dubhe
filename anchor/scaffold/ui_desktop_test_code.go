@@ -3,9 +3,7 @@ package scaffold
 const uiDesktopTestGo = `package anchor
 
 import (
-	"crypto/ed25519"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -40,18 +38,6 @@ type fakeUIDesktopPlatform struct {
 	displaysCalls     int
 	captureCalls      int
 	captureHook       func(*fakeUIDesktopPlatform)
-	focusCalls        []uint64
-	clickCalls        []string
-	dragCalls         []string
-	scrollCalls       []string
-	keyCalls          [][]string
-	typeCalls         []string
-	focusHook         func(handle uint64) error
-	clickHook         func(x, y int, button string, count int) error
-	dragHook          func(x1, y1, x2, y2 int, button string, durationMs int) error
-	scrollHook        func(x, y int, deltaX, deltaY int) error
-	keyHook           func(keys []string) error
-	typeHook          func(text string) error
 }
 
 func (f *fakeUIDesktopPlatform) ListWindows() ([]DesktopRawWindow, error) {
@@ -120,76 +106,6 @@ func (f *fakeUIDesktopPlatform) VirtualScreen() DesktopRect {
 	return DesktopRect{0, 0, 240, 120}
 }
 
-func (f *fakeUIDesktopPlatform) FocusWindow(handle uint64) error {
-	f.focusCalls = append(f.focusCalls, handle)
-	if f.focusHook != nil {
-		if err := f.focusHook(handle); err != nil {
-			return err
-		}
-	}
-	f.fg = handle
-	return nil
-}
-
-func (f *fakeUIDesktopPlatform) MouseClick(x, y int, button string, count int) error {
-	f.clickCalls = append(f.clickCalls, button+":"+string(rune('0'+count))+":"+desktopItoa(x)+","+desktopItoa(y))
-	if f.clickHook != nil {
-		return f.clickHook(x, y, button, count)
-	}
-	return nil
-}
-
-func (f *fakeUIDesktopPlatform) MouseDrag(x1, y1, x2, y2 int, button string, durationMs int) error {
-	f.dragCalls = append(f.dragCalls, button+":"+desktopItoa(x1)+","+desktopItoa(y1)+"->"+desktopItoa(x2)+","+desktopItoa(y2)+":"+desktopItoa(durationMs))
-	if f.dragHook != nil {
-		return f.dragHook(x1, y1, x2, y2, button, durationMs)
-	}
-	return nil
-}
-
-func (f *fakeUIDesktopPlatform) MouseScroll(x, y int, deltaX, deltaY int) error {
-	f.scrollCalls = append(f.scrollCalls, desktopItoa(x)+","+desktopItoa(y)+":"+desktopItoa(deltaX)+","+desktopItoa(deltaY))
-	if f.scrollHook != nil {
-		return f.scrollHook(x, y, deltaX, deltaY)
-	}
-	return nil
-}
-
-func (f *fakeUIDesktopPlatform) KeyPress(keys []string) error {
-	f.keyCalls = append(f.keyCalls, append([]string(nil), keys...))
-	if f.keyHook != nil {
-		return f.keyHook(keys)
-	}
-	return nil
-}
-
-func (f *fakeUIDesktopPlatform) TypeText(text string) error {
-	f.typeCalls = append(f.typeCalls, text)
-	if f.typeHook != nil {
-		return f.typeHook(text)
-	}
-	return nil
-}
-
-func desktopItoa(v int) string {
-	if v == 0 {
-		return "0"
-	}
-	neg := v < 0
-	if neg {
-		v = -v
-	}
-	buf := make([]byte, 0, 12)
-	for v > 0 {
-		buf = append([]byte{byte('0' + v%10)}, buf...)
-		v /= 10
-	}
-	if neg {
-		return "-" + string(buf)
-	}
-	return string(buf)
-}
-
 func makeUIDesktopTestScreen(w, h int) *image.RGBA {
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
 	for y := 0; y < h; y++ {
@@ -217,8 +133,6 @@ type uidFixture struct {
 	cloakedWin  string
 	verifyCalls []string
 	verifyErr   error
-	priv        ed25519.PrivateKey
-	pub         ed25519.PublicKey
 	nowMs       int64
 }
 
@@ -226,7 +140,7 @@ func uidTestSignature() *DesktopSignature {
 	return &DesktopSignature{Required: true, Type: "authenticode", Subject: "O=Test Publisher"}
 }
 
-func newUIDesktopFixture(t *testing.T, mut func(*DesktopConfig), mutPlat func(*fakeUIDesktopPlatform)) *uidFixture {
+func buildUIDesktopFixtureEnv(t *testing.T, mut func(*DesktopConfig), mutPlat func(*fakeUIDesktopPlatform)) *uidFixture {
 	t.Helper()
 	dir := t.TempDir()
 	exe := filepath.Join(dir, "client.exe")
@@ -245,9 +159,6 @@ func newUIDesktopFixture(t *testing.T, mut func(*DesktopConfig), mutPlat func(*f
 	if err != nil {
 		t.Fatal(err)
 	}
-	seed := sha256.Sum256([]byte("agentos-desktop-session-test-key"))
-	priv := ed25519.NewKeyFromSeed(seed[:])
-	pub := priv.Public().(ed25519.PublicKey)
 	cfg := DesktopConfig{
 		Enabled: true,
 		AllowedProcesses: []DesktopAllowedProcess{{
@@ -262,12 +173,6 @@ func newUIDesktopFixture(t *testing.T, mut func(*DesktopConfig), mutPlat func(*f
 		LocalRateLimit: DesktopLocalRateLimitConfig{PerMinute: 30, MaxConcurrent: 1},
 		DesktopEstop:   DesktopEstopConfig{LatchFile: filepath.Join(dir, "estop.latch")},
 		AuditFile:      filepath.Join(dir, "audit.jsonl"),
-		Input:          DesktopInputConfig{Enabled: true},
-		SessionApproval: DesktopSessionApprovalConfig{
-			Enabled: true, CorePublicKey: base64.StdEncoding.EncodeToString(pub),
-			MaxSteps: 8, TTLMs: 300000, MaxChars: 4000, AllowedTools: desktopInputToolNames,
-			StateFile: filepath.Join(dir, "session-state.json"),
-		},
 	}
 	if mut != nil {
 		mut(&cfg)
@@ -311,10 +216,14 @@ func newUIDesktopFixture(t *testing.T, mut func(*DesktopConfig), mutPlat func(*f
 		rootWin: DesktopFormatWindowID(0x1234), childWin: DesktopFormatWindowID(0x7777),
 		minWin: DesktopFormatWindowID(0x5555), otherWin: DesktopFormatWindowID(0x9999),
 		evilWin: DesktopFormatWindowID(0x8888), cloakedWin: DesktopFormatWindowID(0x6666),
-		priv: priv, pub: pub, nowMs: 1700000100000,
+		nowMs: 1700000100000,
 	}
-	svc, err := NewDesktopService(cfg, DesktopOptions{
-		Platform: plat, Audit: NewDesktopAuditLog(cfg.AuditFile),
+	return f
+}
+
+func uidServiceForFixture(f *uidFixture, plat DesktopPlatform) (*DesktopService, error) {
+	return NewDesktopService(f.cfg, DesktopOptions{
+		Platform: plat, Audit: NewDesktopAuditLog(f.cfg.AuditFile),
 		Now: func() time.Time { return time.UnixMilli(f.nowMs) },
 		VerifySignature: func(path, subject string) error {
 			f.verifyCalls = append(f.verifyCalls, path+"|"+subject)
@@ -324,6 +233,12 @@ func newUIDesktopFixture(t *testing.T, mut func(*DesktopConfig), mutPlat func(*f
 			return nil
 		},
 	})
+}
+
+func newUIDesktopFixture(t *testing.T, mut func(*DesktopConfig), mutPlat func(*fakeUIDesktopPlatform)) *uidFixture {
+	t.Helper()
+	f := buildUIDesktopFixtureEnv(t, mut, mutPlat)
+	svc, err := uidServiceForFixture(f, f.plat)
 	if err != nil {
 		t.Fatalf("new desktop service: %v", err)
 	}
@@ -902,10 +817,14 @@ func TestUIDesktopSignatureSessionEstopAudit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	seenNewInstance := false
 	for _, w := range pinnedList.Windows {
-		if w.PID == 100 || w.PID == 200 {
-			t.Fatalf("PID reuse with changed start time must be rejected: %+v", w)
+		if w.PID == 100 && w.ProcessStartTimeMs == 1700000009999 {
+			seenNewInstance = true
 		}
+	}
+	if !seenNewInstance {
+		t.Fatalf("restarted root instance with new start time must recover after reclaim: %+v", pinnedList)
 	}
 	detailBad := newUIDesktopFixture(t, nil, func(p *fakeUIDesktopPlatform) {
 		delete(p.details, 100)
@@ -1032,6 +951,19 @@ func TestUIDesktopRateLimitAndTempTTL(t *testing.T) {
 			t.Fatal("screenshot temp file was not removed after TTL without another call")
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestUIDesktopReadOnlyRateLimitAdmissionOrder(t *testing.T) {
+	f := newUIDesktopFixture(t, func(c *DesktopConfig) { c.LocalRateLimit.PerMinute = 1 }, nil)
+	if _, err := f.svc.WindowList(map[string]any{"bogus": 1}); desktopReasonCode(err) != DesktopReasonInvalidParams {
+		t.Fatalf("read-only invalid params expected: %v", err)
+	}
+	if _, err := f.svc.WindowList(nil); err != nil {
+		t.Fatalf("read-only invalid params must not consume rate budget: %v", err)
+	}
+	if _, err := f.svc.WindowList(nil); desktopReasonCode(err) != DesktopReasonLocalRateLimited {
+		t.Fatalf("read-only call after parsed attempts must be rate limited: %v", err)
 	}
 }
 
@@ -1208,5 +1140,137 @@ func TestUIDesktopScreenshotRevalidatesDisplaysAndProcesses(t *testing.T) {
 		t.Fatalf("process snapshot must be re-resolved: processes=%d list=%d capture=%d", proc.plat.processesCalls, proc.plat.listCalls, proc.plat.captureCalls)
 	}
 	verifyUIDesktopMosaic(t, proc, pres, uidDefaultAllowed(proc, wide))
+}
+
+func TestUIDesktopInstanceLimitPruneLegacyAndRecovery(t *testing.T) {
+	legacy := newUIDesktopFixture(t, func(c *DesktopConfig) { c.AllowedProcesses[0].MaxInstances = 0 }, nil)
+	lwl, err := legacy.svc.WindowList(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lwl.Count != 3 || len(lwl.Windows) != 3 {
+		t.Fatalf("legacy config without max_instances must keep baseline multi-instance behavior: %+v", lwl)
+	}
+	lpl, err := legacy.svc.ProcessList(nil)
+	if err != nil || lpl.Count != 3 {
+		t.Fatalf("legacy config process list wrong: %+v %v", lpl, err)
+	}
+	tight := newUIDesktopFixture(t, func(c *DesktopConfig) { c.AllowedProcesses[0].MaxInstances = 1 }, nil)
+	twl, err := tight.svc.WindowList(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if twl.Count != 2 || len(twl.Windows) != 2 {
+		t.Fatalf("max_instances=1 must allow a single live root instance chain: %+v", twl)
+	}
+	for _, w := range twl.Windows {
+		if w.PID == 101 {
+			t.Fatalf("second concurrently live root instance must be denied: %+v", w)
+		}
+	}
+	tpl, err := tight.svc.ProcessList(nil)
+	if err != nil || tpl.Count != 2 {
+		t.Fatalf("max_instances=1 process list wrong: %+v %v", tpl, err)
+	}
+	baseDetail := tight.plat.details[100]
+	replace := func(pid int, handle uint64, title string, start int64) {
+		tight.plat.windows = []DesktopRawWindow{{Handle: handle, PID: pid, Title: title, Rect: DesktopRect{20, 20, 120, 60}, ClientRect: DesktopRect{20, 40, 120, 40}, Visible: true}}
+		tight.plat.procs = []DesktopProcessBasic{{PID: pid, ParentPID: 0, Name: "client.exe"}}
+		d := baseDetail
+		d.StartTimeMs = start
+		tight.plat.details = map[int]DesktopProcessDetail{pid: d}
+	}
+	replace(500, 0x2222, "重启后窗口", 1700000200000)
+	rwl, err := tight.svc.WindowList(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rwl.Count != 1 || len(rwl.Windows) != 1 || rwl.Windows[0].PID != 500 {
+		t.Fatalf("restarted target must recover and release old instance slot: %+v", rwl)
+	}
+	if len(tight.svc.rootPinned["erp-client"]) != 1 {
+		t.Fatalf("stale pinned instance must be reclaimed: %+v", tight.svc.rootPinned)
+	}
+	replace(600, 0x3333, "新实例窗口", 1700000300000)
+	nwl, err := tight.svc.WindowList(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if nwl.Count != 1 || len(nwl.Windows) != 1 || nwl.Windows[0].PID != 600 {
+		t.Fatalf("exited instance slot must be released for new root: %+v", nwl)
+	}
+	if len(tight.svc.rootPinned["erp-client"]) != 1 {
+		t.Fatalf("pinned instance map must not grow across restarts: %+v", tight.svc.rootPinned)
+	}
+	d600 := tight.plat.details[600]
+	d600.StartTimeMs = 1700000399999
+	tight.plat.details[600] = d600
+	uwl, err := tight.svc.WindowList(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := false
+	for _, w := range uwl.Windows {
+		if w.PID == 600 && w.ProcessStartTimeMs == 1700000399999 {
+			seen = true
+		}
+	}
+	if !seen || len(tight.svc.rootPinned["erp-client"]) != 1 {
+		t.Fatalf("PID reuse with new start time must reclaim and repin: %+v %+v", uwl, tight.svc.rootPinned)
+	}
+	invalid := tight.cfg
+	entry := invalid.AllowedProcesses[0]
+	entry.MaxInstances = 17
+	invalid.AllowedProcesses = []DesktopAllowedProcess{entry}
+	if _, err := invalid.Normalize(); err == nil {
+		t.Fatal("max_instances above limit must be rejected")
+	}
+	negative := tight.cfg
+	entry = negative.AllowedProcesses[0]
+	entry.MaxInstances = -1
+	negative.AllowedProcesses = []DesktopAllowedProcess{entry}
+	if _, err := negative.Normalize(); err == nil {
+		t.Fatal("negative max_instances must be rejected")
+	}
+}
+
+func TestUIDesktopMaskedRegionsTruncationMarker(t *testing.T) {
+	overlays := make([]DesktopRawWindow, 0, 30)
+	for i := 0; i < 30; i++ {
+		x := 200 + (i%5)*8
+		y := 100 + (i/5)*4
+		overlays = append(overlays, DesktopRawWindow{
+			Handle: uint64(0x9000 + i), PID: 400, Title: "masked", Rect: DesktopRect{x, y, 6, 3}, ClientRect: DesktopRect{x, y, 6, 3}, Visible: true,
+		})
+	}
+	f := newUIDesktopFixture(t, nil, func(p *fakeUIDesktopPlatform) {
+		base := []DesktopRawWindow{
+			{Handle: 0x1234, PID: 100, Title: "root", Rect: DesktopRect{20, 20, 120, 60}, ClientRect: DesktopRect{20, 40, 120, 40}, Visible: true},
+		}
+		p.windows = append(base, overlays...)
+		p.displays = []DesktopRect{{0, 0, 120, 120}, {120, 0, 120, 120}}
+	})
+	res, err := f.svc.Screenshot(map[string]any{"display": 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.MaskedRegions) != DesktopMaxMaskedRegions || !res.MaskedRegionsTruncated {
+		t.Fatalf("masked region truncation marker missing: len=%d truncated=%v omitted=%d", len(res.MaskedRegions), res.MaskedRegionsTruncated, res.MaskedRegionsOmitted)
+	}
+	if res.MaskedRegionsOmitted <= 0 {
+		t.Fatalf("masked regions omitted count must be positive: %+v", res)
+	}
+	found := false
+	for _, rec := range readUIDesktopAudit(t, f.audit) {
+		if rec["tool"] == "desktop.screenshot" && rec["decision"] == "allowed" {
+			if rec["masked_regions_truncated"] != true || rec["masked_regions_omitted"] == nil {
+				t.Fatalf("audit truncation marker missing: %v", rec)
+			}
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("screenshot success audit record missing")
+	}
 }
 `

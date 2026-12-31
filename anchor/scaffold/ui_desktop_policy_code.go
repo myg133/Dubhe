@@ -134,13 +134,10 @@ func desktopResolveOwnerChain(vs []DesktopVerifiedProcess, chain []DesktopProces
 func desktopAllowedMaxInstances(vs []DesktopVerifiedProcess, ownerID string) int {
 	for _, v := range vs {
 		if v.Allowed.ID == ownerID {
-			if v.Allowed.MaxInstances <= 0 {
-				return DesktopDefaultMaxInstances
-			}
 			return v.Allowed.MaxInstances
 		}
 	}
-	return 0
+	return DesktopLegacyMaxInstances
 }
 
 func desktopValidateProcessSecurity(node DesktopProcessInfo, anchor DesktopProcessSecurity) error {

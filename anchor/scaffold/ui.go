@@ -345,18 +345,18 @@ func buildUIReadmeSection(p *plan) string {
 	b.WriteString("\n## UI 视觉锚路径（Windows 宿主）\n\n")
 	b.WriteString("- 目标平台：本模板显式面向 Windows 宿主桌面会话，生成物内置 Windows 只读桌面适配器与 `deploy/install.ps1`（安装到 `" + root + "` 并以交互式受限令牌计划任务启动 `" + p.opts.ID + "-mcp.exe`）；非 Windows 平台返回 fail-closed `desktop_unavailable`。\n")
 	b.WriteString("- 受控配置：`deploy/touchpoint.json` 的 `desktop` 节；`desktop.allowed_processes[0]` 为占位的 `" + clientID + "`，部署前必须把 `exe_path`、`sha256` 与 `signature.subject` 替换为目标 C/S 客户端可执行文件的绝对路径、实际 SHA-256 与 Authenticode 签名主体。Windows 强制嵌入式 Authenticode 签名核验（目录签名 catalog 不支持并保持 fail-closed），`signature.subject` 只支持 `CN=<值>`、`O=<值>` 或两者逗号组合，逐项与证书 subject 精确全等匹配，不支持子串匹配；配置缺 `signature`、类型非 `authenticode`、主体格式非法或 WinVerifyTrust/主体校验失败一律启动或调用 fail-closed。\n")
-	b.WriteString("- 进程实例白名单：`allowed_processes[].max_instances` 默认 1（显式可配 1..16）；根进程首次核验后按 PID+启动时间钉住，仅允许该实例及其允许子进程链，超出实例数的新同 exe 进程 fail-closed `process_not_allowed`。多实例客户端必须显式调高 `max_instances`；该收紧改变多实例场景下只读枚举/截图可见范围（只保留最先核验通过的实例），属有意口径收紧。\n")
+	b.WriteString("- 进程实例白名单：`allowed_processes[].max_instances` 省略或为 0 时保持存量基线口径（不限同 exe 同时存活实例数，仅受总钉住实例上限 256 约束；存量只读锚升级不丢窗口）；显式配置 1..16 时为「同时存活的根实例上限」，超出并发实例的新同 exe 进程 fail-closed `process_not_allowed`；新模板显式写 1。根实例首次核验后按 PID+启动时间钉住，实例退出、PID 启动时间不再匹配或查询不到时自动回收并释放名额，目标重启/崩溃/更新/重登后锚自动重新绑定新实例，无需重启锚；多实例客户端需显式调高该值。\n")
 	b.WriteString("- 只读桌面工具：`desktop.window_list`、`desktop.process_list`、`desktop.screenshot`（READ_ONLY，S1，无审批）；窗口归属按 PID/进程树、根进程启动时间与当前会话、可执行文件哈希与签名核验，领地外进程与窗口不可见、不可操作，非白名单窗口请求返回 `process_not_allowed`。\n")
 	b.WriteString("- 区域锁与截图遮罩：`desktop.screenshot` 按显示器矩形逐像素裁剪可见区域，只保留白名单窗口且位于 `region_lock.allow_displays` 允许显示器内的像素（配置显式声明 `allow_displays: [1]`；为空时默认仅主显示器 1，不再放行全部）；领地外默认按 `mask_strength` 像素块打码（`outside_policy=mosaic`），可改为裁剪（`outside_policy=crop`）。取屏后重新解析窗口集合/几何/置顶顺序、显示器布局、进程实例与安全属性，并复验哈希/签名；任一变化丢弃本次取屏并有限重试，仍变化返回 `window_changed`；越界目标在取屏前拒绝。仅取屏瞬间出现、前后两次枚举都消失的覆盖窗口（ABA）属于已知残余风险，详见设计文档。\n")
 	b.WriteString("- 枚举与列表脱敏：`desktop.window_list` / `desktop.process_list` 返回可执行文件名与路径摘要（`exe_name`、`exe_path_digest`）而非完整路径，窗口标题返回有界摘要（`title_summary`）与 `title_digest`；窗口/进程归属校验目标与锚自身用户 SID、完整性级别一致且不越权（不同用户 `target_user_mismatch`、高完整性/提权 `target_elevated`、低完整性 `target_integrity_mismatch`）；`window_list` 排除 Cloaked/其他虚拟桌面窗口；枚举工具同样校验安全桌面与本地限速。\n")
-	b.WriteString("- 本地急停、限速与审计：`desktop_estop.latch_file` 存在即锁存并拒绝全部桌面工具调用；`local_rate_limit.per_minute` 在锚侧滑动窗口强制执行，超限返回 `local_rate_limited`；限速按请求尝试计费——急停、禁用能力、参数语法错误在准入前拒绝且不消耗预算，通过语法校验后的调用（含后续归属/越权/快照/审批/会话拒绝）消耗 1 次预算，防止用被拒调用洪泛绕过限速；每次工具调用（含急停、参数错误、哈希/签名失败、安全桌面、越界、不可用等拒绝）以及审计路径已知时的初始化失败（`desktop.init`）都追加本地 JSONL 审计（`audit_file`，截图成功记录含 `sha256`、`bytes`、`region`、`visible_window_ids`、`masked_regions` 等；拒绝记录补记安全请求参数 `window_id`/`display`/`scale`/`format`/`limit`/坐标/按键/`text_len`/`text_sha256` 等，不落文本原文、未知字段或凭据）；审计写失败返回 `local_audit_failed` 并 fail-closed；临时 PNG 在 `temp_ttl_ms` 到期后自动删除。配置文件不可读或非法 JSON 导致审计路径未知时无法写初始化审计，详见设计文档覆盖边界。\n")
+	b.WriteString("- 本地急停、限速与审计：`desktop_estop.latch_file` 存在即锁存并拒绝全部桌面工具调用；`local_rate_limit.per_minute` 在锚侧滑动窗口强制执行，超限返回 `local_rate_limited`；限速按请求尝试计费——急停、禁用能力、参数语法错误在准入前拒绝且不消耗预算，通过语法校验后的调用（含后续归属/越权/快照/审批/会话拒绝）消耗 1 次预算，防止用被拒调用洪泛绕过限速。**需注意**：`desktop.window_list`/`desktop.process_list`/`desktop.screenshot` 三个只读工具也采用先解析参数后限速的准入顺序（原实现先限速后解析），因此只读工具的参数语法错误/非法参数拒绝不再消耗限速预算，通过解析后的拒绝仍消耗，这是对存量只读锚的可观测行为变化。每次工具调用（含急停、参数错误、哈希/签名失败、安全桌面、越界、不可用等拒绝）以及审计路径已知时的初始化失败（`desktop.init`）都追加本地 JSONL 审计（`audit_file`，截图成功记录含 `sha256`、`bytes`、`region`、`visible_window_ids`、`masked_regions` 等；拒绝记录补记安全请求参数 `window_id`/`display`/`scale`/`format`/`limit`/坐标/按键/`text_len`/`text_sha256` 等，不落文本原文、未知字段或凭据）；审计写失败返回 `local_audit_failed` 并 fail-closed；临时 PNG 在 `temp_ttl_ms` 到期后自动删除。配置文件不可读或非法 JSON 导致审计路径未知时无法写初始化审计，详见设计文档覆盖边界。\n")
 	b.WriteString("- 遮罩截断标注：`masked_regions` 最多返回 24 项；超过时在结果与审计中显式标记 `masked_regions_truncated=true` 与 `masked_regions_omitted=<省略数量>`，不再静默截断。\n")
 	b.WriteString("- 部署目录 ACL：`deploy/install.ps1` 创建 `" + root + "` 后关闭 ACL 继承、移除 Users 等继承/宽泛 ACE，仅保留 `SYSTEM` 与 `Administrators` 完全控制、当前运行账号 `Modify`；二进制、配置、skill、证书、密钥引用、截图与审计均位于该收紧目录树内，不使用管理员令牌或明文密钥落盘。\n")
 	if p.opts.WithDesktopInput {
-		b.WriteString("- 输入能力（显式开启 · Phase 3）：本锚以 `--with-desktop-input --shadow` 生成六个 S2 可逆写输入工具 `desktop.window_focus` / `desktop.mouse_click` / `desktop.mouse_drag` / `desktop.mouse_scroll` / `desktop.key_press` / `desktop.type_text` 与基线 skill `desktop_input`（`skills.shadow.desktop_input.stage=shadow_read` 起步，验收达标后人工改为 `active`，模板不会自动放开）；敏感度 S2、审批要求 `approval=session` 与有界预算 `max_steps=8 / ttl_ms=300000 / max_chars=4000 / max_text_chars=2000` 在工具契约与 skill manifest 双重声明。配置 `desktop.input.enabled` 默认关闭，且 `session_approval.enabled=true` + `core_public_key`（占位 `AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=` 必须在部署前替换为星核 ed25519 公钥）+ `state_file` 必填；输入调用必须携带 `_meta.agentos.approval_ref` 与 `_meta.agentos.session_grant`（星锚按 pinned ed25519 公钥验签的一次性会话授权：`session_id`/`approval_id`/`allowed_tools`/可选 `window_scope`/可选 `allowed_processes`/`max_steps`/`max_chars`/`issued_at_ms`/`expires_at_ms`/`nonce`/`policy_version=desktop-session.v1`），缺失 `approval_required`、验签失败或绑定不符 `session_invalid`、过期 `session_expired`、超步数 `session_step_limit`、超字符 `session_char_limit`、工具不在授权 `session_tool_forbidden`、窗口/进程不在授权范围 `session_window_mismatch`/`process_not_allowed`；步数/字符预算持久化到 `session_approval.state_file`，重启不重置。动作前后三次快照校验（两次动作前 + 一次动作后）复验窗口归属/进程实例/几何/置顶/前台一致，变化即 `window_changed` 且不注入或停报；坐标点必须位于客户区、允许显示器且坐标处最顶层窗口为目标窗口（被非白名单窗口遮挡 `target_not_allowed`）；键盘/文本要求目标窗口在前台（`window_not_foreground`）。高敏动作本地确认 `local_confirm.enabled` 默认关闭，启用后在 `confirm_dir` 下按工具+参数摘要放置新鲜 `.confirm` 文件（本地管理员创建，一次消费，缺失 `local_confirmation_required`、过期 `local_confirmation_expired`、非普通文件/符号链接 `local_confirmation_invalid`）。本地急停/限速/审计对输入工具同样生效，审计不落输入文本原文（仅 `text_len`/`text_sha256`）或会话授权令牌。\n")
+		b.WriteString("- 输入能力（显式开启 · Phase 3）：本锚以 `--with-desktop-input --shadow` 生成六个 S2 可逆写输入工具 `desktop.window_focus` / `desktop.mouse_click` / `desktop.mouse_drag` / `desktop.mouse_scroll` / `desktop.key_press` / `desktop.type_text` 与基线 skill `desktop_input`（`skills.shadow.desktop_input.stage=shadow_read` 起步，验收达标后人工改为 `active`，模板不会自动放开）；敏感度 S2、审批要求 `approval=session` 与有界预算 `max_steps=8 / ttl_ms=300000 / max_chars=4000 / max_text_chars=2000` 在工具契约与 skill manifest 双重声明。配置 `desktop.input.enabled` 默认关闭，且 `session_approval.enabled=true` + `core_public_key`（占位 `AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=` 必须在部署前替换为星核 ed25519 公钥）+ `state_file` 必填；输入调用必须携带 `_meta.agentos.approval_ref` 与 `_meta.agentos.session_grant`（星锚按 pinned ed25519 公钥验签的会话授权：`session_id`/`anchor_id`（必须等于锚实例标识 `AnchorID`，绑定锚实例，跨锚重放 `session_invalid`）/`approval_id`/`allowed_tools`/可选 `window_scope`（对象数组：`window_id`+`pid`+`process_start_time_ms`+`snapshot_digest`，绑定窗口实例级身份，句柄复用/标题/几何变化 `session_window_mismatch`）/可选 `allowed_processes`/`max_steps`/`max_chars`/`issued_at_ms`/`expires_at_ms`/`nonce`/`policy_version=desktop-session.v1`），缺失 `approval_required`、验签失败或绑定不符 `session_invalid`、过期 `session_expired`、超步数 `session_step_limit`、超字符 `session_char_limit`、工具不在授权 `session_tool_forbidden`、窗口/进程不在授权范围 `session_window_mismatch`/`process_not_allowed`；步数/字符/非重放台账持久化到 `session_approval.state_file`（带版本号校验；状态文件损坏或被截断为空 fail-closed `session_state_failed`，重启不重置；**残余**：本地管理员/同账号删除 state_file 仍可重置预算，依赖部署目录 ACL 与审计约束；同一逻辑 `anchor_id` 克隆到不同主机无法区分，属残余）。动作前进行两次预检 + 本地确认后注入前终检（三次快照校验窗口归属/进程实例/几何/置顶/前台），动作后复验窗口存在且归属同一白名单进程实例（句柄/PID/owner/根实例启动时间/exe hash/进程启动时间）以及非安全桌面/急停，身份变化即 `window_changed` 并停报；动作本身导致的标题/几何/前台变化不在动作后判失败，下一次动作前按当前快照重新校验（`window_scope` 绑定快照变化则 `session_window_mismatch`）；坐标点必须位于客户区、允许显示器且坐标处最顶层窗口为目标窗口（被非白名单窗口遮挡 `target_not_allowed`）；键盘/文本要求目标窗口在前台（`window_not_foreground`）。高敏动作本地确认 `local_confirm.enabled` 默认关闭，启用后在 `confirm_dir` 下按工具+参数摘要放置新鲜 `.confirm` 文件（本地管理员创建，一次消费，缺失 `local_confirmation_required`、过期 `local_confirmation_expired`、非普通文件/符号链接 `local_confirmation_invalid`）。本地急停/限速/审计对输入工具同样生效，审计不落输入文本原文（仅 `text_len`/`text_sha256`）或会话授权令牌。\n")
 		b.WriteString("- 输入能力范围与残余：输入注入仅在 Windows 适配器实现（`SendInput` 绝对坐标/Unicode 字符逐字符注入、不走剪贴板；非 Windows fail-closed `desktop_unavailable`）；本模板测试使用注入式假平台，不在真实桌面执行任何输入动作，真实 Windows 输入注入与拖拽/滚动时序需部署验收。`session_grant` 的星核签发与 touchpointd 透传为后续协议只增字段衔接项（当前仅锚侧验证接口与本地测试键）；`SessionApproval` 不覆盖 S3/不可逆写（由 skill 提升到 S3 并走逐动作双人审批）。\n")
 	} else {
-		b.WriteString("- 影子模式与放开：默认只启用只读基线 skill `desktop_sense`（S1，无审批）；本模板默认不生成任何输入类工具，输入工具仅在显式使用 `--with-desktop-input --shadow` 时生成并置于 `shadow_read` 起步。业务动作 skill 由人工按目标客户端界面编写，须先跑只读审计对账再人工批准放开对应 skill，不能由模板自动放开。\n")
+		b.WriteString("- 影子模式与放开：默认只启用只读基线 skill `desktop_sense`（S1，无审批）；本模板默认不生成任何输入类工具、输入注入实现源码（含平台 `SendInput`/鼠标键盘适配）与输入分发入口，只有显式使用 `--with-desktop-input --shadow` 才生成输入工具代码、分发 case、`desktop_input` skill 与输入配置，并置于 `shadow_read` 起步。运行时开关 `desktop.input.enabled` 仍为第二层防线（关闭时返回 `input_disabled`）。业务动作 skill 由人工按目标客户端界面编写，须先跑只读审计对账再人工批准放开对应 skill，不能由模板自动放开。\n")
 	}
 	b.WriteString("- 桌面能力边界：本模板生成只读桌面工具（Phase 2 已做部分）与显式开启的输入工具（Phase 3）；X11/Wayland 适配器与真实 Windows 桌面冒烟尚未完成，真实输入注入未在本机桌面实测。\n")
 	b.WriteString("- 校验：`anchor skill lint skills --with-desktop --anchor-config deploy/touchpoint.json`；LINT-18 要求桌面 skill 引用 `allowed_processes` 领地、声明区域锁且不得跳过遮罩。\n")
@@ -454,34 +454,109 @@ func main() {
 `, "__MODULE__", p.module, "__ID__", p.opts.ID)
 }
 
-func uiDesktopFileTemplates() map[string]string {
-	return map[string]string{
-		"internal/anchor/desktop_types.go":            restoreGeneratedSource(uiDesktopTypesGo),
-		"internal/anchor/desktop_config.go":           restoreGeneratedSource(uiDesktopConfigGo),
-		"internal/anchor/desktop_policy.go":           restoreGeneratedSource(uiDesktopPolicyGo),
-		"internal/anchor/desktop_audit.go":            restoreGeneratedSource(uiDesktopAuditGo),
-		"internal/anchor/desktop_mask.go":             restoreGeneratedSource(uiDesktopMaskGo),
-		"internal/anchor/desktop_args.go":             restoreGeneratedSource(uiDesktopArgsGo),
-		"internal/anchor/desktop_service.go":          restoreGeneratedSource(uiDesktopServiceGo),
-		"internal/anchor/desktop_input.go":            restoreGeneratedSource(uiDesktopInputGo),
-		"internal/anchor/desktop_platform.go":         restoreGeneratedSource(uiDesktopPlatformGo),
-		"internal/anchor/desktop_platform_windows.go": restoreGeneratedSource(uiDesktopPlatformWindowsGo),
-		"internal/anchor/desktop_platform_linux.go":   restoreGeneratedSource(uiDesktopPlatformLinuxGo),
-		"internal/anchor/desktop_platform_darwin.go":  restoreGeneratedSource(uiDesktopPlatformDarwinGo),
-		"internal/anchor/desktop_glue.go":             restoreGeneratedSource(uiDesktopGlueGo),
-		"internal/anchor/desktop_test.go":             restoreGeneratedSource(uiDesktopTestGo),
-		"internal/anchor/desktop_input_test.go":       restoreGeneratedSource(uiDesktopInputTestGo),
+func generatedAuditFor(p *plan) string {
+	withInput := p.tmpl.ID == "ui" && p.opts.WithDesktopInput
+	return renderInputMarkers(generatedAuditGo, withInput)
+}
+
+func renderInputMarkers(src string, withInput bool) string {
+	begin := "{{INPUT_BLOCK_BEGIN}}"
+	end := "{{INPUT_BLOCK_END}}"
+	for {
+		i := strings.Index(src, begin)
+		if i < 0 {
+			break
+		}
+		j := strings.Index(src[i+len(begin):], end)
+		if j < 0 {
+			break
+		}
+		j += i + len(begin)
+		if withInput {
+			src = src[:i] + src[i+len(begin):j] + src[j+len(end):]
+		} else {
+			src = src[:i] + src[j+len(end):]
+		}
 	}
+	replacements := map[string][2]string{
+		"{{INPUT_CONFIG_FIELDS}}": {
+			"\n\tInput DesktopInputConfig {{BT}}json:\"input\"{{BT}}\n\tSessionApproval DesktopSessionApprovalConfig {{BT}}json:\"session_approval\"{{BT}}\n\tLocalConfirm DesktopLocalConfirmConfig {{BT}}json:\"local_confirm\"{{BT}}",
+			"",
+		},
+		"{{INPUT_NORMALIZE_BLOCK}}": {
+			"\tout.Input, out.SessionApproval, out.LocalConfirm, err = desktopNormalizeInput(out.Input, out.SessionApproval, out.LocalConfirm)\n\tif err != nil {\n\t\treturn DesktopConfig{}, err\n\t}\n",
+			"",
+		},
+		"{{INPUT_PLATFORM_INTERFACE}}": {
+			"\tFocusWindow(handle uint64) error\n\tMouseClick(x, y int, button string, count int) error\n\tMouseDrag(x1, y1, x2, y2 int, button string, durationMs int) error\n\tMouseScroll(x, y int, deltaX, deltaY int) error\n\tKeyPress(keys []string) error\n\tTypeText(text string) error\n",
+			"",
+		},
+		"{{INPUT_PLATFORM_IMPORTS}}": {
+			"\"time\"\n\t\"unicode/utf16\"",
+			"",
+		},
+		"{{INPUT_PLATFORM_PROCS}}": {
+			"desktopProcSetForegroundWindow = desktopUser32.NewProc(\"SetForegroundWindow\")\n\tdesktopProcSendInput = desktopUser32.NewProc(\"SendInput\")\n\tdesktopProcMapVirtualKeyW = desktopUser32.NewProc(\"MapVirtualKeyW\")",
+			"",
+		},
+		"{{INPUT_AUDIT_META_FIELD}}": {
+			"SessionGrant string",
+			"",
+		},
+		"{{INPUT_AUDIT_GRANT_HELPER}}": {
+			"func auditGrantValue(v any) string {\n\ts, ok := v.(string)\n\tif !ok {\n\t\treturn \"\"\n\t}\n\ttrimmed := strings.TrimSpace(s)\n\tif len(trimmed) == 0 || len(trimmed) > 8192 {\n\t\treturn \"\"\n\t}\n\tfor _, c := range trimmed {\n\t\tif (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '=' || c == '+' || c == '/' {\n\t\t\tcontinue\n\t\t}\n\t\treturn \"\"\n\t}\n\treturn trimmed\n}\n\n",
+			"",
+		},
+		"{{INPUT_AUDIT_META_PARSE}}": {
+			"SessionGrant: auditGrantValue(inner[\"session_grant\"]),",
+			"",
+		},
+	}
+	for marker, pair := range replacements {
+		v := pair[1]
+		if withInput {
+			v = pair[0]
+		}
+		src = strings.ReplaceAll(src, marker, v)
+	}
+	return src
+}
+
+func uiDesktopFileTemplates(p *plan) map[string]string {
+	withInput := p.opts.WithDesktopInput
+	files := map[string]string{
+		"internal/anchor/desktop_types.go":            restoreGeneratedSource(renderInputMarkers(uiDesktopTypesGo, withInput)),
+		"internal/anchor/desktop_config.go":           restoreGeneratedSource(renderInputMarkers(uiDesktopConfigGo, withInput)),
+		"internal/anchor/desktop_policy.go":           restoreGeneratedSource(renderInputMarkers(uiDesktopPolicyGo, withInput)),
+		"internal/anchor/desktop_audit.go":            restoreGeneratedSource(renderInputMarkers(uiDesktopAuditGo, withInput)),
+		"internal/anchor/desktop_audit_args.go":       restoreGeneratedSource(uiDesktopAuditArgsGo),
+		"internal/anchor/desktop_mask.go":             restoreGeneratedSource(renderInputMarkers(uiDesktopMaskGo, withInput)),
+		"internal/anchor/desktop_args.go":             restoreGeneratedSource(renderInputMarkers(uiDesktopArgsGo, withInput)),
+		"internal/anchor/desktop_service.go":          restoreGeneratedSource(renderInputMarkers(uiDesktopServiceGo, withInput)),
+		"internal/anchor/desktop_platform.go":         restoreGeneratedSource(renderInputMarkers(uiDesktopPlatformGo, withInput)),
+		"internal/anchor/desktop_platform_windows.go": restoreGeneratedSource(renderInputMarkers(uiDesktopPlatformWindowsGo, withInput)),
+		"internal/anchor/desktop_platform_linux.go":   restoreGeneratedSource(renderInputMarkers(uiDesktopPlatformLinuxGo, withInput)),
+		"internal/anchor/desktop_platform_darwin.go":  restoreGeneratedSource(renderInputMarkers(uiDesktopPlatformDarwinGo, withInput)),
+		"internal/anchor/desktop_glue.go":             restoreGeneratedSource(renderInputMarkers(uiDesktopGlueGo, withInput)),
+		"internal/anchor/desktop_test.go":             restoreGeneratedSource(renderInputMarkers(uiDesktopTestGo, withInput)),
+	}
+	if withInput {
+		files["internal/anchor/desktop_input.go"] = restoreGeneratedSource(renderInputMarkers(uiDesktopInputGo, withInput))
+		files["internal/anchor/desktop_input_test.go"] = restoreGeneratedSource(renderInputMarkers(uiDesktopInputTestGo, withInput))
+	}
+	return files
 }
 
 func applyUIBackendCases(p *plan, cases *strings.Builder) {
 	cases.WriteString("\tcase \"desktop_window_list\":\n\t\treturn b.CallDesktopWindowList(args)\n")
 	cases.WriteString("\tcase \"desktop_process_list\":\n\t\treturn b.CallDesktopProcessList(args)\n")
 	cases.WriteString("\tcase \"desktop_screenshot\":\n\t\treturn b.CallDesktopScreenshot(args)\n")
-	cases.WriteString("\tcase \"desktop_window_focus\":\n\t\treturn b.CallDesktopWindowFocus(args, meta)\n")
-	cases.WriteString("\tcase \"desktop_mouse_click\":\n\t\treturn b.CallDesktopMouseClick(args, meta)\n")
-	cases.WriteString("\tcase \"desktop_mouse_drag\":\n\t\treturn b.CallDesktopMouseDrag(args, meta)\n")
-	cases.WriteString("\tcase \"desktop_mouse_scroll\":\n\t\treturn b.CallDesktopMouseScroll(args, meta)\n")
-	cases.WriteString("\tcase \"desktop_key_press\":\n\t\treturn b.CallDesktopKeyPress(args, meta)\n")
-	cases.WriteString("\tcase \"desktop_type_text\":\n\t\treturn b.CallDesktopTypeText(args, meta)\n")
+	if p.opts.WithDesktopInput {
+		cases.WriteString("\tcase \"desktop_window_focus\":\n\t\treturn b.CallDesktopWindowFocus(args, meta)\n")
+		cases.WriteString("\tcase \"desktop_mouse_click\":\n\t\treturn b.CallDesktopMouseClick(args, meta)\n")
+		cases.WriteString("\tcase \"desktop_mouse_drag\":\n\t\treturn b.CallDesktopMouseDrag(args, meta)\n")
+		cases.WriteString("\tcase \"desktop_mouse_scroll\":\n\t\treturn b.CallDesktopMouseScroll(args, meta)\n")
+		cases.WriteString("\tcase \"desktop_key_press\":\n\t\treturn b.CallDesktopKeyPress(args, meta)\n")
+		cases.WriteString("\tcase \"desktop_type_text\":\n\t\treturn b.CallDesktopTypeText(args, meta)\n")
+	}
 }
