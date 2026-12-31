@@ -377,7 +377,7 @@ func (b *Backend) InvokeWithMeta(def ToolDef, args map[string]any, meta AuditMet
 	}
 	res, callErr := b.invokeTool(def, args)
 	if aerr := b.recordAudit(def, args, res, callErr, meta); aerr != nil {
-		return nil, errors.New("local_audit_failed")
+		return nil, errors.New("local_audit_failed_after_exec")
 	}
 	return res, callErr
 }

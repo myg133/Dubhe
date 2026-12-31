@@ -312,6 +312,8 @@ func cliImportValidateManifest(m *cliImportManifest) error {
 		return errors.New("too many cli commands")
 	}
 	seen := map[string]bool{}
+	needSudo := false
+	hasCaps := false
 	for i := range m.CLICommands {
 		c := &m.CLICommands[i]
 		if err := cliImportValidateCommand(c); err != nil {
@@ -321,6 +323,15 @@ func cliImportValidateManifest(m *cliImportManifest) error {
 			return fmt.Errorf("duplicate command id %q", c.ID)
 		}
 		seen[c.ID] = true
+		if c.Sudo != nil && c.Sudo.Enabled {
+			needSudo = true
+		}
+		if len(c.Capabilities) > 0 {
+			hasCaps = true
+		}
+	}
+	if needSudo && hasCaps {
+		return errors.New("manifest must not mix sudo and capabilities")
 	}
 	return nil
 }
@@ -471,21 +482,26 @@ func cliImportBase(p string) string {
 	return p[idx+1:]
 }
 
-func cliImportSudoExecTokenValid(tok string) bool {
-	if tok == "" || len(tok) > 1024 || strings.ContainsRune(tok, 0) || strings.ContainsAny(tok, "\r\n\t ,=[]{}*?") {
+func cliImportSudoTokenCharsSafe(tok string, maxLen int) bool {
+	if tok == "" || len(tok) > maxLen {
 		return false
 	}
-	return !strings.EqualFold(tok, "ALL")
-}
-
-func cliImportSudoValueTokenValid(tok string) bool {
-	if tok == "" || len(tok) > 256 || strings.ContainsRune(tok, 0) || strings.ContainsAny(tok, "\r\n\t ,:=[]{}*?") {
-		return false
-	}
-	if strings.EqualFold(tok, "ALL") {
+	for i := 0; i < len(tok); i++ {
+		c := tok[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '/' || c == '-' || c == '+' {
+			continue
+		}
 		return false
 	}
 	return true
+}
+
+func cliImportSudoExecTokenValid(tok string) bool {
+	return cliImportSudoTokenCharsSafe(tok, 1024) && !strings.EqualFold(tok, "ALL")
+}
+
+func cliImportSudoValueTokenValid(tok string) bool {
+	return cliImportSudoTokenCharsSafe(tok, 256) && !strings.EqualFold(tok, "ALL")
 }
 
 func cliImportValidateSudoToken(c *cliImportCommand, tok string) error {
@@ -518,20 +534,22 @@ func cliImportValidateSudoToken(c *cliImportCommand, tok string) error {
 func cliImportForbiddenSudoExe(base string) bool {
 	b := strings.ToLower(strings.TrimSuffix(base, ".exe"))
 	switch b {
-	case "sh", "bash", "zsh", "dash", "ksh", "fish", "csh", "tcsh", "env", "sudo", "su", "doas",
-		"awk", "gawk", "mawk", "nawk", "busybox", "nodejs", "deno", "bun", "tclsh", "wish", "luajit", "Rscript":
+	case "sh", "bash", "zsh", "dash", "ksh", "mksh", "ash", "yash", "fish", "csh", "tcsh",
+		"xargs", "nice", "find", "timeout", "systemd-run", "nohup", "env", "sudo", "su", "doas",
+		"chroot", "setpriv", "runuser", "nsenter", "unshare", "stdbuf", "ionice", "taskset",
+		"flock", "watch", "parallel", "make", "gmake", "sed", "ssh", "scp", "rsync", "tar",
+		"zip", "unzip", "less", "more", "man", "vim", "vi", "nano", "emacs", "git", "docker",
+		"podman", "kubectl", "crontab", "at", "batch", "screen", "tmux", "script", "expect",
+		"socat", "nc", "ncat", "netcat", "curl", "wget":
 		return true
 	}
-	prefixes := []string{"python", "perl", "ruby", "php", "node", "lua", "pwsh", "powershell", "cmd", "awk"}
+	prefixes := []string{
+		"busybox", "python", "perl", "ruby", "php", "node", "lua", "rscript", "julia",
+		"tclsh", "wish", "pwsh", "powershell", "cmd", "deno", "bun", "awk", "gawk", "mawk", "nawk",
+	}
 	for _, p := range prefixes {
-		if b == p {
+		if strings.HasPrefix(b, p) {
 			return true
-		}
-		if strings.HasPrefix(b, p) && len(b) > len(p) {
-			c := b[len(p)]
-			if (c >= '0' && c <= '9') || c == '.' || c == '-' || c == '_' {
-				return true
-			}
 		}
 	}
 	return false

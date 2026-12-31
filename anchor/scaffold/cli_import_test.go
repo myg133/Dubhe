@@ -141,7 +141,7 @@ func TestScaffoldCLITemplateAnchor(t *testing.T) {
 func TestScaffoldCLISudoAndCapabilityWhitelist(t *testing.T) {
 	maxLen := 64
 	hash := strings.Repeat("a", 64)
-	m := cliImportManifest{CLICommands: []cliImportCommand{
+	sudoManifest := cliImportManifest{CLICommands: []cliImportCommand{
 		{
 			ID: "service_restart", Executable: "/usr/bin/systemctl", ExecutableSHA256: hash,
 			Subcommand: "restart", AllowedSubcommands: []string{"restart"},
@@ -157,15 +157,8 @@ func TestScaffoldCLISudoAndCapabilityWhitelist(t *testing.T) {
 				Rules: [][]string{{"/usr/bin/systemctl", "restart", "{unit}"}},
 			},
 		},
-		{
-			ID: "net_listen", Executable: "/usr/bin/ss", ExecutableSHA256: hash,
-			ArgTemplate: []string{"-lnt"}, Params: map[string]cliImportParam{},
-			Cwd: "/", TimeoutMs: 3000, MaxOutputBytes: 4096,
-			SideEffect: "read_only", Sensitivity: "S1", Approval: "none",
-			Capabilities: []string{"CAP_NET_BIND_SERVICE"},
-		},
 	}}
-	manifestDir := writeCLIManifestForTest(t, m)
+	manifestDir := writeCLIManifestForTest(t, sudoManifest)
 	opts := validBlankOpts(t)
 	opts.Template = "cli"
 	opts.ID = "ops-anchor"
@@ -190,8 +183,8 @@ func TestScaffoldCLISudoAndCapabilityWhitelist(t *testing.T) {
 	if merr != nil {
 		t.Fatal(merr)
 	}
-	if !strings.Contains(string(manifestRaw), "\"sudo\"") || !strings.Contains(string(manifestRaw), "CAP_NET_BIND_SERVICE") {
-		t.Fatalf("generated manifest missing sudo/capabilities: %s", string(manifestRaw))
+	if !strings.Contains(string(manifestRaw), "\"sudo\"") {
+		t.Fatalf("generated manifest missing sudo: %s", string(manifestRaw))
 	}
 	policyRaw, perr := os.ReadFile(filepath.Join(res.Dir, "deploy", "anchor-policy.json"))
 	if perr != nil {
@@ -207,6 +200,36 @@ func TestScaffoldCLISudoAndCapabilityWhitelist(t *testing.T) {
 	}
 	if policy["audit_file"] == "" {
 		t.Fatalf("audit_file missing from policy: %v", policy)
+	}
+	capManifest := cliImportManifest{CLICommands: []cliImportCommand{
+		{
+			ID: "net_listen", Executable: "/usr/bin/ss", ExecutableSHA256: hash,
+			ArgTemplate: []string{"-lnt"}, Params: map[string]cliImportParam{},
+			Cwd: "/", TimeoutMs: 3000, MaxOutputBytes: 4096,
+			SideEffect: "read_only", Sensitivity: "S1", Approval: "none",
+			Capabilities: []string{"CAP_NET_BIND_SERVICE"},
+		},
+	}}
+	capDir := writeCLIManifestForTest(t, capManifest)
+	capOpts := validBlankOpts(t)
+	capOpts.Template = "cli"
+	capOpts.ID = "ops-cap-anchor"
+	capOpts.System = "ops"
+	capOpts.CLICommands = capDir
+	capRes, err := New(capOpts)
+	if err != nil {
+		t.Fatalf("scaffold cli capability failed: %+v", err)
+	}
+	capManifestRaw, cmerr := os.ReadFile(filepath.Join(capRes.Dir, "cli_commands", "manifest.json"))
+	if cmerr != nil {
+		t.Fatal(cmerr)
+	}
+	if !strings.Contains(string(capManifestRaw), "CAP_NET_BIND_SERVICE") {
+		t.Fatalf("generated cap manifest missing capabilities: %s", string(capManifestRaw))
+	}
+	sudoersCap, _ := os.ReadFile(filepath.Join(capRes.Dir, "deploy", "ops-cap-anchor.sudoers.example"))
+	if len(sudoersCap) != 0 {
+		t.Fatalf("capability-only anchor must not generate sudoers example: %s", string(sudoersCap))
 	}
 }
 
@@ -269,6 +292,81 @@ func TestScaffoldCLIRejectsBadSudoAndCapabilities(t *testing.T) {
 			c.Executable = "/bin/busybox"
 			c.Sudo = &cliImportSudo{Enabled: true, BinarySHA256: sha, Rules: [][]string{{"/bin/busybox"}}}
 		}},
+		{"Rscript_rule", func(c *cliImportCommand) {
+			c.Executable = "/usr/bin/Rscript"
+			c.Sudo = &cliImportSudo{Enabled: true, BinarySHA256: sha, Rules: [][]string{{"/usr/bin/Rscript"}}}
+		}},
+		{"xargs_rule", func(c *cliImportCommand) {
+			c.Executable = "/usr/bin/xargs"
+			c.Sudo = &cliImportSudo{Enabled: true, BinarySHA256: sha, Rules: [][]string{{"/usr/bin/xargs"}}}
+		}},
+		{"nice_rule", func(c *cliImportCommand) {
+			c.Executable = "/usr/bin/nice"
+			c.Sudo = &cliImportSudo{Enabled: true, BinarySHA256: sha, Rules: [][]string{{"/usr/bin/nice"}}}
+		}},
+		{"find_rule", func(c *cliImportCommand) {
+			c.Executable = "/usr/bin/find"
+			c.Sudo = &cliImportSudo{Enabled: true, BinarySHA256: sha, Rules: [][]string{{"/usr/bin/find"}}}
+		}},
+		{"timeout_rule", func(c *cliImportCommand) {
+			c.Executable = "/usr/bin/timeout"
+			c.Sudo = &cliImportSudo{Enabled: true, BinarySHA256: sha, Rules: [][]string{{"/usr/bin/timeout"}}}
+		}},
+		{"systemd_run_rule", func(c *cliImportCommand) {
+			c.Executable = "/usr/bin/systemd-run"
+			c.Sudo = &cliImportSudo{Enabled: true, BinarySHA256: sha, Rules: [][]string{{"/usr/bin/systemd-run"}}}
+		}},
+		{"nohup_rule", func(c *cliImportCommand) {
+			c.Executable = "/usr/bin/nohup"
+			c.Sudo = &cliImportSudo{Enabled: true, BinarySHA256: sha, Rules: [][]string{{"/usr/bin/nohup"}}}
+		}},
+		{"busybox_static_rule", func(c *cliImportCommand) {
+			c.Executable = "/bin/busybox-static"
+			c.Sudo = &cliImportSudo{Enabled: true, BinarySHA256: sha, Rules: [][]string{{"/bin/busybox-static"}}}
+		}},
+		{"busybox_nosuid_rule", func(c *cliImportCommand) {
+			c.Executable = "/bin/busybox.nosuid"
+			c.Sudo = &cliImportSudo{Enabled: true, BinarySHA256: sha, Rules: [][]string{{"/bin/busybox.nosuid"}}}
+		}},
+		{"token_hash", func(c *cliImportCommand) {
+			c.Sudo = &cliImportSudo{Enabled: true, BinarySHA256: sha, Rules: [][]string{{"/usr/bin/systemctl", "restart", "#"}}}
+		}},
+		{"token_hash_mid", func(c *cliImportCommand) {
+			c.Sudo = &cliImportSudo{Enabled: true, BinarySHA256: sha, Rules: [][]string{{"/usr/bin/systemctl", "restart", "x#y"}}}
+		}},
+		{"token_regex", func(c *cliImportCommand) {
+			c.Sudo = &cliImportSudo{Enabled: true, BinarySHA256: sha, Rules: [][]string{{"/usr/bin/systemctl", "restart", "^.+$"}}}
+		}},
+		{"token_backslash", func(c *cliImportCommand) {
+			c.Sudo = &cliImportSudo{Enabled: true, BinarySHA256: sha, Rules: [][]string{{"/usr/bin/systemctl", "restart", "x\\"}}}
+		}},
+		{"token_backslash_mid", func(c *cliImportCommand) {
+			c.Sudo = &cliImportSudo{Enabled: true, BinarySHA256: sha, Rules: [][]string{{"/usr/bin/systemctl", "restart", "x\\y"}}}
+		}},
+		{"token_vtab", func(c *cliImportCommand) {
+			c.Sudo = &cliImportSudo{Enabled: true, BinarySHA256: sha, Rules: [][]string{{"/usr/bin/systemctl", "restart", "x\x0bALL"}}}
+		}},
+		{"token_ff", func(c *cliImportCommand) {
+			c.Sudo = &cliImportSudo{Enabled: true, BinarySHA256: sha, Rules: [][]string{{"/usr/bin/systemctl", "restart", "x\x0cALL"}}}
+		}},
+		{"token_semicolon", func(c *cliImportCommand) {
+			c.Sudo = &cliImportSudo{Enabled: true, BinarySHA256: sha, Rules: [][]string{{"/usr/bin/systemctl", "restart", ";"}}}
+		}},
+		{"token_squote", func(c *cliImportCommand) {
+			c.Sudo = &cliImportSudo{Enabled: true, BinarySHA256: sha, Rules: [][]string{{"/usr/bin/systemctl", "restart", "'"}}}
+		}},
+		{"token_dquote", func(c *cliImportCommand) {
+			c.Sudo = &cliImportSudo{Enabled: true, BinarySHA256: sha, Rules: [][]string{{"/usr/bin/systemctl", "restart", "\""}}}
+		}},
+		{"token_percent", func(c *cliImportCommand) {
+			c.Sudo = &cliImportSudo{Enabled: true, BinarySHA256: sha, Rules: [][]string{{"/usr/bin/systemctl", "restart", "%"}}}
+		}},
+		{"token_bang", func(c *cliImportCommand) {
+			c.Sudo = &cliImportSudo{Enabled: true, BinarySHA256: sha, Rules: [][]string{{"/usr/bin/systemctl", "restart", "!"}}}
+		}},
+		{"token_tilde", func(c *cliImportCommand) {
+			c.Sudo = &cliImportSudo{Enabled: true, BinarySHA256: sha, Rules: [][]string{{"/usr/bin/systemctl", "restart", "~"}}}
+		}},
 		{"placeholder_without_enum", func(c *cliImportCommand) {
 			c.Params["arg"] = cliImportParam{Type: "string"}
 			c.ArgTemplate = append(c.ArgTemplate, "{arg}")
@@ -305,7 +403,7 @@ func TestScaffoldCLIRejectsBadSudoAndCapabilities(t *testing.T) {
 
 func TestScaffoldCLISudoEnumInjectionRejected(t *testing.T) {
 	sha := strings.Repeat("b", 64)
-	badValues := []string{"cron.service\nALL", "cron.service,/bin/sh", "ALL", "all", "cron service", "a=b", "a:b", "a[b]", "a*b", "a?b", "{unit}"}
+	badValues := []string{"cron.service\nALL", "cron.service,/bin/sh", "ALL", "all", "cron service", "a=b", "a:b", "a[b]", "a*b", "a?b", "{unit}", "#", "x#y", "^.+$", "x\\", ";", "'", "\"", "%", "!", "~", "x\\y", "x\x0bALL", "x\x0cALL"}
 	for _, bad := range badValues {
 		m := sampleCLIImportManifest()
 		c := &m.CLICommands[1]
@@ -324,6 +422,22 @@ func TestScaffoldCLISudoEnumInjectionRejected(t *testing.T) {
 }
 
 func intPtr(v int) *int { return &v }
+
+func TestScaffoldCLIRejectsMixedSudoAndCapabilities(t *testing.T) {
+	sha := strings.Repeat("b", 64)
+	m := sampleCLIImportManifest()
+	m.CLICommands[0].Capabilities = []string{"CAP_KILL"}
+	m.CLICommands[1].Sudo = &cliImportSudo{Enabled: true, BinarySHA256: sha, Rules: [][]string{{"/usr/bin/systemctl", "restart", "{unit}"}}}
+	manifestDir := writeCLIManifestForTest(t, m)
+	opts := validBlankOpts(t)
+	opts.Template = "cli"
+	opts.ID = "mixed-cli-anchor"
+	opts.System = "ops"
+	opts.CLICommands = manifestDir
+	if _, err := New(opts); err == nil || err.Code != 2 || !strings.Contains(err.Message, "mix sudo and capabilities") {
+		t.Fatalf("mixed sudo+capabilities manifest must be rejected with exit 2, got %+v", err)
+	}
+}
 
 func TestScaffoldCLITemplateRejectsBadManifest(t *testing.T) {
 	m := sampleCLIImportManifest()

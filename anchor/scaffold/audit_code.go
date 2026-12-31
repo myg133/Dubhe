@@ -609,6 +609,39 @@ func TestAuditReconcileDump(t *testing.T) {
 	}
 }
 
+func TestAuditPostExecFailureDistinguishesError(t *testing.T) {
+	var hits atomic.Int32
+	dir := t.TempDir()
+	auditPath := filepath.Join(dir, "audit.jsonl")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		_ = os.Remove(auditPath)
+		_ = os.MkdirAll(auditPath, 0o755)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+	host := strings.TrimPrefix(srv.URL, "http://")
+	rawPolicy, _ := json.Marshal(map[string]any{
+		"rate_per_minute": 100, "audit_file": auditPath,
+		"base_url": srv.URL, "allowed_hosts": []string{host},
+	})
+	policyPath := filepath.Join(dir, "policy.json")
+	if err := os.WriteFile(policyPath, rawPolicy, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	b, err := NewBackend(policyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = b.Invoke(ToolDef{Name: System + ".probe", Kind: "http", Method: "GET", Path: "/probe"}, map[string]any{})
+	if err == nil || err.Error() != "local_audit_failed_after_exec" {
+		t.Fatalf("expected local_audit_failed_after_exec, got %v", err)
+	}
+	if hits.Load() != 1 {
+		t.Fatalf("post-exec audit failure must happen after side effect: hits=%d", hits.Load())
+	}
+}
+
 func TestAuditFailurePreventsSideEffect(t *testing.T) {
 	var hits atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

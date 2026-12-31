@@ -54,16 +54,18 @@ type AnchorReconcileOptions struct {
 }
 
 type AnchorReconcileReport struct {
-	OK                bool     `json:"ok"`
-	AnchorID          string   `json:"anchor_id"`
-	System            string   `json:"system"`
-	LocalCount        int      `json:"local_count"`
-	CoreReceiptCount  int      `json:"core_receipt_count"`
-	Matched           int      `json:"matched"`
-	LocalOnlySeqs     []uint64 `json:"local_only_seqs,omitempty"`
-	CoreOnlyReceiptID []string `json:"core_only_receipt_ids,omitempty"`
-	ChainValid        bool     `json:"chain_valid"`
-	Mismatches        []string `json:"mismatches,omitempty"`
+	OK                   bool     `json:"ok"`
+	AnchorID             string   `json:"anchor_id"`
+	System               string   `json:"system"`
+	LocalCount           int      `json:"local_count"`
+	CoreReceiptCount     int      `json:"core_receipt_count"`
+	Matched              int      `json:"matched"`
+	LocalOnlySeqs        []uint64 `json:"local_only_seqs,omitempty"`
+	CoreOnlyReceiptID    []string `json:"core_only_receipt_ids,omitempty"`
+	DanglingStartedCount int      `json:"dangling_started_count,omitempty"`
+	DanglingStartedSeqs  []uint64 `json:"dangling_started_seqs,omitempty"`
+	ChainValid           bool     `json:"chain_valid"`
+	Mismatches           []string `json:"mismatches,omitempty"`
 }
 
 type coreReceiptEntry struct {
@@ -113,8 +115,12 @@ func ParseAnchorAuditJSONL(raw []byte) ([]AnchorAuditRecord, error) {
 func ParseAnchorAuditExport(raw []byte) (AnchorAuditExport, error) {
 	var export AnchorAuditExport
 	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
 	if err := dec.Decode(&export); err != nil {
 		return AnchorAuditExport{}, err
+	}
+	if err := dec.Decode(&struct{}{}); err != io.EOF {
+		return AnchorAuditExport{}, errors.New("anchor audit export has trailing data")
 	}
 	return export, nil
 }
@@ -228,6 +234,64 @@ func anchorMatchCore(entries []*coreReceiptEntry, local AnchorAuditRecord, maxSk
 	return -1
 }
 
+type anchorPendingKey struct {
+	tool    string
+	kind    string
+	argsDig string
+}
+
+func anchorPendingRecord(rec AnchorAuditRecord) bool {
+	return rec.EventType == "tool_call" && (rec.Outcome == "started" || rec.Decision == "pending")
+}
+
+func anchorPendingKeyOf(rec AnchorAuditRecord) anchorPendingKey {
+	return anchorPendingKey{tool: rec.Tool, kind: rec.ToolKind, argsDig: rec.ArgsDigest}
+}
+
+func anchorConsumePending(pending map[anchorPendingKey][]uint64, rec AnchorAuditRecord) {
+	key := anchorPendingKeyOf(rec)
+	seqs := pending[key]
+	for i, seq := range seqs {
+		if seq >= rec.Seq {
+			continue
+		}
+		remaining := append([]uint64(nil), seqs[:i]...)
+		remaining = append(remaining, seqs[i+1:]...)
+		pending[key] = remaining
+		return
+	}
+}
+
+func anchorCollectPending(recs []AnchorAuditRecord) (map[anchorPendingKey][]uint64, []uint64) {
+	pending := map[anchorPendingKey][]uint64{}
+	order := []uint64{}
+	for _, rec := range recs {
+		if !anchorPendingRecord(rec) {
+			continue
+		}
+		key := anchorPendingKeyOf(rec)
+		pending[key] = append(pending[key], rec.Seq)
+		order = append(order, rec.Seq)
+	}
+	return pending, order
+}
+
+func anchorLeftoverPending(order []uint64, pending map[anchorPendingKey][]uint64) []uint64 {
+	left := map[uint64]bool{}
+	for _, seqs := range pending {
+		for _, seq := range seqs {
+			left[seq] = true
+		}
+	}
+	out := []uint64{}
+	for _, seq := range order {
+		if left[seq] {
+			out = append(out, seq)
+		}
+	}
+	return out
+}
+
 func ReconcileAnchorAudit(records []Record, export AnchorAuditExport, opts AnchorReconcileOptions) AnchorReconcileReport {
 	report := AnchorReconcileReport{
 		AnchorID: export.AnchorID, System: export.System, ChainValid: true,
@@ -244,10 +308,12 @@ func ReconcileAnchorAudit(records []Record, export AnchorAuditExport, opts Ancho
 	}
 	entries := anchorCoreReceiptEntries(records, export.AnchorID)
 	report.CoreReceiptCount = len(entries)
+	pending, pendingOrder := anchorCollectPending(export.Records)
 	for _, local := range export.Records {
-		if local.EventType != "tool_call" || local.Outcome == "started" {
+		if local.EventType != "tool_call" || anchorPendingRecord(local) {
 			continue
 		}
+		anchorConsumePending(pending, local)
 		report.LocalCount++
 		idx := anchorMatchCore(entries, local, maxSkew)
 		if idx < 0 {
@@ -257,10 +323,15 @@ func ReconcileAnchorAudit(records []Record, export AnchorAuditExport, opts Ancho
 		entries[idx].used = true
 		report.Matched++
 	}
+	report.DanglingStartedSeqs = anchorLeftoverPending(pendingOrder, pending)
+	report.DanglingStartedCount = len(report.DanglingStartedSeqs)
 	for _, ce := range entries {
 		if !ce.used {
 			report.CoreOnlyReceiptID = append(report.CoreOnlyReceiptID, ce.receiptID)
 		}
+	}
+	if len(report.DanglingStartedSeqs) > 0 {
+		report.Mismatches = append(report.Mismatches, "unclosed_started_records")
 	}
 	if len(report.LocalOnlySeqs) > 0 {
 		report.Mismatches = append(report.Mismatches, "local_only_records")

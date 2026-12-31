@@ -127,6 +127,45 @@ func TestAnchorAuditJSONLParse(t *testing.T) {
 	if _, err := ParseAnchorAuditJSONL([]byte(`{"seq":1} trailing`)); err == nil {
 		t.Fatalf("trailing bytes must be rejected")
 	}
+	if _, err := ParseAnchorAuditExport([]byte(`{"ok":true} trailing`)); err == nil {
+		t.Fatalf("trailing bytes in export must be rejected")
+	}
+	if _, err := ParseAnchorAuditExport([]byte(`{"ok":true,"unknown_field":1}`)); err == nil {
+		t.Fatalf("unknown fields in export must be rejected")
+	}
+}
+
+func TestAnchorAuditOrphanStartedFailsReconcile(t *testing.T) {
+	argsDigest, _ := sign.DigestValue(map[string]any{"x": 1})
+	resultDigest, _ := sign.DigestValue(map[string]any{"ok": true})
+	recs := buildAnchorRecords(t, []AnchorAuditRecord{
+		{TimestampMs: 1000, EventType: "anchor_init", Tool: "anchor.init", Decision: "allowed", Outcome: "started"},
+		{TimestampMs: 1100, EventType: "tool_call", Tool: "sys.read", Decision: "pending", Outcome: "started", ArgsDigest: argsDigest},
+	})
+	exp, err := AnchorExportFromRecords(recs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rep := ReconcileAnchorAudit(nil, exp, AnchorReconcileOptions{})
+	if rep.OK || rep.ChainValid == false || rep.DanglingStartedCount != 1 || len(rep.DanglingStartedSeqs) != 1 || rep.DanglingStartedSeqs[0] != 2 {
+		t.Fatalf("orphan started must be visible and fail reconciliation: %+v", rep)
+	}
+	if rep.LocalCount != 0 || rep.Matched != 0 {
+		t.Fatalf("orphan started must not count as completed tool call: %+v", rep)
+	}
+	if len(rep.Mismatches) == 0 || rep.Mismatches[0] != "unclosed_started_records" {
+		t.Fatalf("unclosed started mismatch missing: %+v", rep.Mismatches)
+	}
+	matchedRecs := buildAnchorRecords(t, []AnchorAuditRecord{
+		{TimestampMs: 1200, EventType: "tool_call", Tool: "sys.read", Decision: "allowed", Outcome: "succeeded", ArgsDigest: argsDigest, ResultDigest: resultDigest},
+		{TimestampMs: 1300, EventType: "tool_call", Tool: "sys.read", Decision: "pending", Outcome: "started", ArgsDigest: argsDigest},
+	})
+	exp2, _ := AnchorExportFromRecords(matchedRecs)
+	core := []Record{{EventType: TypeReceipt, TouchpointID: "erp-anchor", ReceiptID: "rcpt-1", Decision: "allowed", ArgsDigest: argsDigest, ResultDigest: resultDigest, Detail: "outcome=succeeded reason=", TimestampMs: 1250}}
+	rep2 := ReconcileAnchorAudit(core, exp2, AnchorReconcileOptions{})
+	if rep2.OK || rep2.Matched != 1 || rep2.DanglingStartedCount != 1 || rep2.DanglingStartedSeqs[0] != 2 {
+		t.Fatalf("mixed orphan started must fail reconciliation: %+v", rep2)
+	}
 }
 
 func TestAnchorAuditZeroTimestampFailsReconcile(t *testing.T) {
