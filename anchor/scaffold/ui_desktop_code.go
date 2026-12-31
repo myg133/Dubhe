@@ -20,6 +20,9 @@ const (
 	DesktopReasonLocalEstop          = "local_estop"
 	DesktopReasonLocalAuditFailed    = "local_audit_failed"
 	DesktopReasonLocalRateLimited    = "local_rate_limited"
+	DesktopReasonTargetElevated      = "target_elevated"
+	DesktopReasonTargetIntegrity     = "target_integrity_mismatch"
+	DesktopReasonTargetUserMismatch  = "target_user_mismatch"
 )
 
 type DesktopToolError struct {
@@ -118,19 +121,31 @@ type DesktopProcessBasic struct {
 	Name      string
 }
 
+type DesktopProcessSecurity struct {
+	UserSID        string
+	IntegrityLevel string
+	Elevated       bool
+}
+
 type DesktopProcessDetail struct {
-	ExePath     string
-	StartTimeMs int64
-	SessionID   int
+	ExePath        string
+	StartTimeMs    int64
+	SessionID      int
+	UserSID        string
+	IntegrityLevel string
+	Elevated       bool
 }
 
 type DesktopProcessInfo struct {
-	PID         int
-	ParentPID   int
-	Name        string
-	ExePath     string
-	StartTimeMs int64
-	SessionID   int
+	PID            int
+	ParentPID      int
+	Name           string
+	ExePath        string
+	StartTimeMs    int64
+	SessionID      int
+	UserSID        string
+	IntegrityLevel string
+	Elevated       bool
 }
 
 type DesktopPlatform interface {
@@ -142,6 +157,7 @@ type DesktopPlatform interface {
 	SecureDesktop() bool
 	Displays() []DesktopRect
 	CurrentSessionID() (int, error)
+	CurrentSecurity() (DesktopProcessSecurity, error)
 	VirtualScreen() DesktopRect
 }
 
@@ -314,6 +330,22 @@ func DesktopLoadConfig(path string) (DesktopConfig, error) {
 	return cfg, nil
 }
 
+func DesktopPeekAuditFile(path string) string {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	var probe struct {
+		Desktop struct {
+			AuditFile string {{BT}}json:"audit_file"{{BT}}
+		} {{BT}}json:"desktop"{{BT}}
+	}
+	if err := json.Unmarshal(raw, &probe); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(probe.Desktop.AuditFile)
+}
+
 func (c DesktopConfig) Normalize() (DesktopConfig, error) {
 	out := c
 	if !out.Enabled {
@@ -457,12 +489,76 @@ func desktopNormalizeSignature(sig *DesktopSignature) (*DesktopSignature, error)
 	if sig.Type != "authenticode" {
 		return nil, fmt.Errorf("signature.type %q must be authenticode", sig.Type)
 	}
-	if strings.TrimSpace(sig.Subject) == "" {
-		return nil, errors.New("signature.subject is required")
+	subject := strings.TrimSpace(sig.Subject)
+	if _, err := desktopParseSubjectRequirement(subject); err != nil {
+		return nil, err
 	}
 	out := *sig
-	out.Subject = strings.TrimSpace(out.Subject)
+	out.Subject = subject
 	return &out, nil
+}
+
+type desktopSubjectAttr struct {
+	Key   string
+	Value string
+}
+
+func desktopParseSubjectRequirement(subject string) ([]desktopSubjectAttr, error) {
+	if strings.TrimSpace(subject) == "" {
+		return nil, errors.New("signature.subject is required")
+	}
+	parts := desktopSplitSubjectParts(subject)
+	if len(parts) > 2 {
+		return nil, errors.New("signature.subject supports CN= and/or O= only")
+	}
+	seen := map[string]bool{}
+	out := make([]desktopSubjectAttr, 0, len(parts))
+	for _, raw := range parts {
+		seg := strings.TrimSpace(raw)
+		if strings.HasPrefix(seg, ",") || strings.HasSuffix(seg, ",") {
+			return nil, errors.New("signature.subject must use CN=<value> or O=<value>")
+		}
+		eq := strings.Index(seg, "=")
+		if eq <= 0 {
+			return nil, errors.New("signature.subject must use CN=<value> or O=<value>")
+		}
+		key := strings.ToUpper(strings.TrimSpace(seg[:eq]))
+		value := strings.TrimSpace(seg[eq+1:])
+		if key != "CN" && key != "O" {
+			return nil, errors.New("signature.subject supports CN= and/or O= only")
+		}
+		if value == "" {
+			return nil, errors.New("signature.subject value is required")
+		}
+		if seen[key] {
+			return nil, errors.New("signature.subject duplicate attribute " + key)
+		}
+		seen[key] = true
+		out = append(out, desktopSubjectAttr{Key: key, Value: value})
+	}
+	return out, nil
+}
+
+func desktopSplitSubjectParts(subject string) []string {
+	parts := []string{}
+	start := 0
+	for i := 0; i < len(subject); i++ {
+		if subject[i] != ',' {
+			continue
+		}
+		j := i + 1
+		for j < len(subject) && subject[j] == ' ' {
+			j++
+		}
+		isCN := j+2 < len(subject) && strings.EqualFold(subject[j:j+2], "CN") && subject[j+2] == '='
+		isO := j+1 < len(subject) && (subject[j] == 'O' || subject[j] == 'o') && subject[j+1] == '='
+		if isCN || isO {
+			parts = append(parts, subject[start:i])
+			start = i + 1
+		}
+	}
+	parts = append(parts, subject[start:])
+	return parts
 }
 
 func DesktopNormalizeHash(h string) (string, error) {

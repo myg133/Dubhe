@@ -92,23 +92,76 @@ func desktopBuildChain(table map[int]DesktopProcessInfo, pid int) []DesktopProce
 	return chain
 }
 
-func desktopResolveOwnerChain(vs []DesktopVerifiedProcess, chain []DesktopProcessInfo, hashes map[string]string, expectedSession int) (string, bool) {
-	if len(chain) == 0 || expectedSession <= 0 {
-		return "", false
+func desktopResolveOwnerChain(vs []DesktopVerifiedProcess, chain []DesktopProcessInfo, hashes map[string]string, expectedSession int, anchor DesktopProcessSecurity) (string, error) {
+	if len(chain) == 0 || expectedSession <= 0 || anchor.UserSID == "" || anchor.IntegrityLevel == "" {
+		return "", desktopErr(DesktopReasonProcessNotAllowed, "")
 	}
-	if v := desktopMatchRoot(vs, chain[0].ExePath); v != nil && desktopNodeAllowed(*v, chain[0], hashes) && desktopRootInstanceValid(chain[0], expectedSession) {
-		return v.Allowed.ID, true
+	first := chain[0]
+	if v := desktopMatchRoot(vs, first.ExePath); v != nil && desktopNodeAllowed(*v, first, hashes) {
+		if !desktopRootInstanceValid(first, expectedSession) {
+			return "", desktopErr(DesktopReasonProcessNotAllowed, "")
+		}
+		if err := desktopValidateProcessSecurity(first, anchor); err != nil {
+			return "", err
+		}
+		return v.Allowed.ID, nil
 	}
 	for depth := 1; depth < len(chain); depth++ {
 		v := desktopMatchRoot(vs, chain[depth].ExePath)
 		if v == nil || !v.Allowed.MatchChildren || !desktopRootInstanceValid(chain[depth], expectedSession) {
 			continue
 		}
-		if desktopChainAllowed(*v, chain[:depth], chain[depth].SessionID, hashes) {
-			return v.Allowed.ID, true
+		if err := desktopValidateProcessSecurity(chain[depth], anchor); err != nil {
+			return "", err
+		}
+		ok, err := desktopChainAllowed(*v, chain[:depth], chain[depth].SessionID, hashes, anchor)
+		if err != nil {
+			return "", err
+		}
+		if ok {
+			return v.Allowed.ID, nil
 		}
 	}
-	return "", false
+	return "", desktopErr(DesktopReasonProcessNotAllowed, "")
+}
+
+func desktopValidateProcessSecurity(node DesktopProcessInfo, anchor DesktopProcessSecurity) error {
+	if node.UserSID == "" || node.IntegrityLevel == "" {
+		return desktopErr(DesktopReasonProcessNotAllowed, "")
+	}
+	if !strings.EqualFold(node.UserSID, anchor.UserSID) {
+		return desktopErr(DesktopReasonTargetUserMismatch, "")
+	}
+	if node.Elevated && !anchor.Elevated {
+		return desktopErr(DesktopReasonTargetElevated, "")
+	}
+	if !strings.EqualFold(node.IntegrityLevel, anchor.IntegrityLevel) {
+		if desktopIntegrityRank(node.IntegrityLevel) > desktopIntegrityRank(anchor.IntegrityLevel) || node.Elevated {
+			return desktopErr(DesktopReasonTargetElevated, "")
+		}
+		return desktopErr(DesktopReasonTargetIntegrity, "")
+	}
+	if node.Elevated != anchor.Elevated {
+		return desktopErr(DesktopReasonTargetElevated, "")
+	}
+	return nil
+}
+
+func desktopIntegrityRank(level string) int {
+	switch strings.ToLower(strings.TrimSpace(level)) {
+	case "untrusted":
+		return 0
+	case "low":
+		return 1
+	case "medium":
+		return 2
+	case "high":
+		return 3
+	case "system":
+		return 4
+	default:
+		return -1
+	}
 }
 
 func desktopRootInstanceValid(node DesktopProcessInfo, expectedSession int) bool {
@@ -142,16 +195,19 @@ func desktopNodeAllowed(v DesktopVerifiedProcess, node DesktopProcessInfo, hashe
 	return false
 }
 
-func desktopChainAllowed(v DesktopVerifiedProcess, descendants []DesktopProcessInfo, rootSession int, hashes map[string]string) bool {
+func desktopChainAllowed(v DesktopVerifiedProcess, descendants []DesktopProcessInfo, rootSession int, hashes map[string]string, anchor DesktopProcessSecurity) (bool, error) {
 	for _, node := range descendants {
 		if node.SessionID != rootSession || node.StartTimeMs <= 0 {
-			return false
+			return false, nil
 		}
 		if !desktopNodeAllowed(v, node, hashes) {
-			return false
+			return false, nil
+		}
+		if err := desktopValidateProcessSecurity(node, anchor); err != nil {
+			return false, err
 		}
 	}
-	return true
+	return true, nil
 }
 
 func desktopVerifySignatures(cfg DesktopConfig, verifier func(path, subject string) error) error {

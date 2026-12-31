@@ -97,6 +97,18 @@ func TestScaffoldUIAnchor(t *testing.T) {
 	if !strings.Contains(string(readmeRaw), "deploy\\install.ps1") || !strings.Contains(string(readmeRaw), "Windows 宿主") {
 		t.Fatalf("ui README missing windows deployment guidance: %s", string(readmeRaw))
 	}
+	if !strings.Contains(string(readmeRaw), "CN=<值>") || !strings.Contains(string(readmeRaw), "Audit") && !strings.Contains(string(readmeRaw), "审计") {
+		t.Fatalf("ui README signature/audit wording missing: %s", string(readmeRaw))
+	}
+	installRaw, ierr := os.ReadFile(filepath.Join(res.Dir, "deploy", "install.ps1"))
+	if ierr != nil {
+		t.Fatal(ierr)
+	}
+	for _, token := range []string{"/inheritance:r", "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F", ":(OI)(CI)M", "LogonType Interactive", "RunLevel Limited"} {
+		if !strings.Contains(string(installRaw), token) {
+			t.Fatalf("install.ps1 missing hardened ACL/task token %s", token)
+		}
+	}
 	contracts, _ := cfg["tool_contracts"].(map[string]any)
 	for _, tool := range []string{"desktop.window_list", "desktop.process_list", "desktop.screenshot"} {
 		tc, found := contracts[tool].(map[string]any)

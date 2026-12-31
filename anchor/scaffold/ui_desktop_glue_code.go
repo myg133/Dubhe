@@ -38,14 +38,26 @@ func (b *Backend) desktopService() (*DesktopService, error) {
 	}
 	cfg, err := DesktopLoadConfig(path)
 	if err != nil {
-		desktopSvcErr = desktopErr(DesktopReasonDesktopUnavailable, "")
+		reason := DesktopReasonDesktopUnavailable
+		if auditPath := DesktopPeekAuditFile(path); auditPath != "" {
+			if aerr := desktopAuditInit(NewDesktopAuditLog(auditPath), time.Now(), reason); aerr != nil {
+				desktopSvcErr = aerr
+				desktopSvcResolved = true
+				return nil, desktopSvcErr
+			}
+		}
+		desktopSvcErr = desktopErr(reason, "")
 		desktopSvcResolved = true
 		return nil, desktopSvcErr
 	}
 	svc, err := NewDesktopService(cfg, DesktopOptions{Audit: NewDesktopAuditLog(cfg.AuditFile), Now: time.Now})
 	desktopSvc = svc
 	if err != nil {
-		desktopSvcErr = desktopErr(DesktopReasonDesktopUnavailable, "")
+		if desktopReasonCode(err) == "" || desktopReasonCode(err) == "error" {
+			desktopSvcErr = desktopErr(DesktopReasonDesktopUnavailable, "")
+		} else {
+			desktopSvcErr = err
+		}
 	} else {
 		desktopSvcErr = nil
 	}

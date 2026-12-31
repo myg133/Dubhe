@@ -27,7 +27,10 @@ func (u desktopUnsupportedPlatform) CaptureScreen() (*image.RGBA, DesktopRect, e
 func (u desktopUnsupportedPlatform) SecureDesktop() bool         { return false }
 func (u desktopUnsupportedPlatform) Displays() []DesktopRect     { return nil }
 func (u desktopUnsupportedPlatform) CurrentSessionID() (int, error) { return 0, u.fail() }
-func (u desktopUnsupportedPlatform) VirtualScreen() DesktopRect  { return DesktopRect{} }
+func (u desktopUnsupportedPlatform) CurrentSecurity() (DesktopProcessSecurity, error) {
+	return DesktopProcessSecurity{}, u.fail()
+}
+func (u desktopUnsupportedPlatform) VirtualScreen() DesktopRect { return DesktopRect{} }
 
 var desktopPlatformFactory = func() DesktopPlatform { return desktopUnsupportedPlatform{} }
 
@@ -76,6 +79,8 @@ const uiDesktopPlatformWindowsGo = `package anchor
 import (
 	"errors"
 	"image"
+	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -93,7 +98,9 @@ const (
 	desktopTh32csSnapProcess = 0x00000002
 	desktopProcessQueryInfo  = 0x1000
 	desktopTokenQuery        = 0x0008
+	desktopTokenUser         = 1
 	desktopTokenElevation    = 20
+	desktopTokenIntegrity    = 25
 	desktopReadObjects       = 0x0001
 	desktopSwitchDesktop     = 0x0100
 	desktopUoiName           = 2
@@ -149,6 +156,8 @@ var (
 	desktopProcCloseHandle            = desktopKernel32.NewProc("CloseHandle")
 	desktopProcOpenProcessToken       = desktopAdvapi32.NewProc("OpenProcessToken")
 	desktopProcGetTokenInformation    = desktopAdvapi32.NewProc("GetTokenInformation")
+	desktopProcConvertSIDToStringW    = desktopAdvapi32.NewProc("ConvertSidToStringSidW")
+	desktopProcLocalFree              = desktopKernel32.NewProc("LocalFree")
 	desktopProcWinVerifyTrust         = desktopWintrust.NewProc("WinVerifyTrust")
 	desktopProcProvDataFromStateData  = desktopWintrust.NewProc("WTHelperProvDataFromStateData")
 	desktopProcProvSignerFromChain    = desktopWintrust.NewProc("WTHelperGetProvSignerFromChain")
@@ -275,7 +284,7 @@ func desktopVerifyAuthenticode(path, subject string) error {
 	stateData := data.StateData
 	var verifyErr error
 	if int32(r1) != 0 {
-		verifyErr = errors.New("authenticode verification failed")
+		verifyErr = errors.New("embedded authenticode signature required or verification failed")
 	} else if strings.TrimSpace(subject) != "" {
 		if err := desktopCheckSignerSubject(stateData, subject); err != nil {
 			verifyErr = err
@@ -287,6 +296,10 @@ func desktopVerifyAuthenticode(path, subject string) error {
 }
 
 func desktopCheckSignerSubject(stateData uintptr, want string) error {
+	attrs, err := desktopParseSubjectRequirement(want)
+	if err != nil {
+		return err
+	}
 	if stateData == 0 {
 		return errors.New("authenticode signer state missing")
 	}
@@ -307,20 +320,131 @@ func desktopCheckSignerSubject(stateData uintptr, want string) error {
 	if certContext == 0 {
 		return errors.New("authenticode certificate context missing")
 	}
-	n, _, _ := desktopProcCertGetNameStringW.Call(certContext, 2, 0, 0, 0, 0)
-	if n <= 1 {
-		return errors.New("authenticode subject unavailable")
-	}
-	buf := make([]uint16, n)
-	written, _, _ := desktopProcCertGetNameStringW.Call(certContext, 2, 0, 0, uintptr(unsafe.Pointer(&buf[0])), uintptr(n))
-	if written <= 1 {
-		return errors.New("authenticode subject unavailable")
-	}
-	name := syscall.UTF16ToString(buf[:written-1])
-	if !strings.Contains(strings.ToLower(name), strings.ToLower(strings.TrimSpace(want))) {
-		return errors.New("authenticode subject mismatch")
+	for _, attr := range attrs {
+		oid := "2.5.4.3"
+		if attr.Key == "O" {
+			oid = "2.5.4.10"
+		}
+		oidPtr, berr := syscall.BytePtrFromString(oid)
+		if berr != nil {
+			return errors.New("authenticode subject oid invalid")
+		}
+		n, _, _ := desktopProcCertGetNameStringW.Call(certContext, 3, 0, uintptr(unsafe.Pointer(oidPtr)), 0, 0)
+		runtime.KeepAlive(oidPtr)
+		if n <= 1 {
+			return errors.New("authenticode subject attribute missing")
+		}
+		buf := make([]uint16, n)
+		written, _, _ := desktopProcCertGetNameStringW.Call(certContext, 3, 0, uintptr(unsafe.Pointer(oidPtr)), uintptr(unsafe.Pointer(&buf[0])), uintptr(n))
+		runtime.KeepAlive(oidPtr)
+		runtime.KeepAlive(buf)
+		if written <= 1 {
+			return errors.New("authenticode subject attribute unavailable")
+		}
+		value := syscall.UTF16ToString(buf[:written-1])
+		if value != attr.Value {
+			return errors.New("authenticode subject mismatch")
+		}
 	}
 	return nil
+}
+
+func desktopUTF16PtrToString(p *uint16) string {
+	if p == nil {
+		return ""
+	}
+	out := make([]uint16, 0, 64)
+	for i := 0; i < 512; i++ {
+		ch := *(*uint16)(unsafe.Add(unsafe.Pointer(p), uintptr(i)*2))
+		if ch == 0 {
+			break
+		}
+		out = append(out, ch)
+	}
+	return syscall.UTF16ToString(out)
+}
+
+func desktopSIDToString(sid uintptr) (string, error) {
+	if sid == 0 {
+		return "", errors.New("sid missing")
+	}
+	var strPtr *uint16
+	r, _, _ := desktopProcConvertSIDToStringW.Call(sid, uintptr(unsafe.Pointer(&strPtr)))
+	if r == 0 || strPtr == nil {
+		return "", errors.New("sid conversion failed")
+	}
+	defer desktopProcLocalFree.Call(uintptr(unsafe.Pointer(strPtr)))
+	return desktopUTF16PtrToString(strPtr), nil
+}
+
+func desktopIntegrityFromSID(sid string) string {
+	idx := strings.LastIndex(sid, "-")
+	if idx < 0 || idx+1 >= len(sid) {
+		return ""
+	}
+	rid, err := strconv.Atoi(sid[idx+1:])
+	if err != nil {
+		return ""
+	}
+	switch {
+	case rid >= 0x4000:
+		return "system"
+	case rid >= 0x3000:
+		return "high"
+	case rid >= 0x2000:
+		return "medium"
+	case rid >= 0x1000:
+		return "low"
+	default:
+		return "untrusted"
+	}
+}
+
+func desktopTokenSecurity(tok uintptr) (DesktopProcessSecurity, error) {
+	var out DesktopProcessSecurity
+	var needed uint32
+	_, _, _ = desktopProcGetTokenInformation.Call(tok, desktopTokenUser, 0, 0, uintptr(unsafe.Pointer(&needed)))
+	if needed == 0 {
+		return out, errors.New("token user size unavailable")
+	}
+	userBuf := make([]byte, needed)
+	r1, _, _ := desktopProcGetTokenInformation.Call(tok, desktopTokenUser, uintptr(unsafe.Pointer(&userBuf[0])), uintptr(needed), uintptr(unsafe.Pointer(&needed)))
+	if r1 == 0 {
+		return out, errors.New("token user unavailable")
+	}
+	userSID := *(*uintptr)(unsafe.Pointer(&userBuf[0]))
+	sid, err := desktopSIDToString(userSID)
+	if err != nil {
+		return out, err
+	}
+	out.UserSID = sid
+	var elev uint32
+	var retLen uint32
+	r2, _, _ := desktopProcGetTokenInformation.Call(tok, desktopTokenElevation, uintptr(unsafe.Pointer(&elev)), 4, uintptr(unsafe.Pointer(&retLen)))
+	if r2 == 0 {
+		return out, errors.New("token elevation unavailable")
+	}
+	out.Elevated = elev != 0
+	needed = 0
+	_, _, _ = desktopProcGetTokenInformation.Call(tok, desktopTokenIntegrity, 0, 0, uintptr(unsafe.Pointer(&needed)))
+	if needed == 0 {
+		return out, errors.New("token integrity size unavailable")
+	}
+	integBuf := make([]byte, needed)
+	r3, _, _ := desktopProcGetTokenInformation.Call(tok, desktopTokenIntegrity, uintptr(unsafe.Pointer(&integBuf[0])), uintptr(needed), uintptr(unsafe.Pointer(&needed)))
+	if r3 == 0 {
+		return out, errors.New("token integrity unavailable")
+	}
+	integSID := *(*uintptr)(unsafe.Pointer(&integBuf[0]))
+	integStr, err := desktopSIDToString(integSID)
+	if err != nil {
+		return out, err
+	}
+	out.IntegrityLevel = desktopIntegrityFromSID(integStr)
+	if out.IntegrityLevel == "" {
+		return out, errors.New("token integrity unknown")
+	}
+	return out, nil
 }
 
 func desktopSetDPIAwareness() {
@@ -478,17 +602,40 @@ func (p *desktopWindowsPlatform) ProcessDetail(pid int) (DesktopProcessDetail, e
 	if sidOK == 0 || sid == 0 {
 		return DesktopProcessDetail{}, errors.New("process session unavailable")
 	}
-	return DesktopProcessDetail{ExePath: syscall.UTF16ToString(buf[:size]), StartTimeMs: desktopFiletimeToUnixMs(creation), SessionID: int(sid)}, nil
+	var procTok uintptr
+	tokOK, _, _ := desktopProcOpenProcessToken.Call(h, desktopTokenQuery, uintptr(unsafe.Pointer(&procTok)))
+	if tokOK == 0 || procTok == 0 {
+		return DesktopProcessDetail{}, errors.New("process token unavailable")
+	}
+	defer desktopProcCloseHandle.Call(procTok)
+	sec, err := desktopTokenSecurity(procTok)
+	if err != nil {
+		return DesktopProcessDetail{}, err
+	}
+	return DesktopProcessDetail{
+		ExePath: syscall.UTF16ToString(buf[:size]), StartTimeMs: desktopFiletimeToUnixMs(creation), SessionID: int(sid),
+		UserSID: sec.UserSID, IntegrityLevel: sec.IntegrityLevel, Elevated: sec.Elevated,
+	}, nil
 }
 
 func (p *desktopWindowsPlatform) CurrentSessionID() (int, error) {
-	proc, _ := syscall.GetCurrentProcess()
 	var sid uint32
-	r, _, _ := desktopProcProcessIDToSessionID.Call(uintptr(proc), uintptr(unsafe.Pointer(&sid)))
+	r, _, _ := desktopProcProcessIDToSessionID.Call(uintptr(uint32(syscall.Getpid())), uintptr(unsafe.Pointer(&sid)))
 	if r == 0 || sid == 0 {
 		return 0, errors.New("current session unavailable")
 	}
 	return int(sid), nil
+}
+
+func (p *desktopWindowsPlatform) CurrentSecurity() (DesktopProcessSecurity, error) {
+	proc, _ := syscall.GetCurrentProcess()
+	var tok uintptr
+	r, _, _ := desktopProcOpenProcessToken.Call(uintptr(proc), desktopTokenQuery, uintptr(unsafe.Pointer(&tok)))
+	if r == 0 || tok == 0 {
+		return DesktopProcessSecurity{}, errors.New("current token unavailable")
+	}
+	defer desktopProcCloseHandle.Call(tok)
+	return desktopTokenSecurity(tok)
 }
 
 func (p *desktopWindowsPlatform) ForegroundWindow() (uint64, error) {
