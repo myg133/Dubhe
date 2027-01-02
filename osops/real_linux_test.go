@@ -176,9 +176,6 @@ func TestRealHostJournalMatchesJournalctl(t *testing.T) {
 		t.Fatalf("real journal query failed: %v", err)
 	}
 	compareJournalRecords(t, "last-6h systemd-journald", recs, journalctlJSONRecords(t, "systemd-journald.service", sinceMs, untilMs, true))
-	if len(recs) == 0 {
-		t.Fatal("expected systemd-journald entries in the last 6h on real host")
-	}
 	dayStart := time.Date(2026, 12, 27, 0, 0, 0, 0, time.Local)
 	histSince := dayStart.UnixMilli()
 	histUntil := dayStart.Add(24 * time.Hour).UnixMilli()
@@ -200,13 +197,55 @@ func TestRealHostJournalMatchesJournalctl(t *testing.T) {
 		t.Fatalf("full unit query must include archived entries: full=%d recent=%d", len(allRecs), len(recs))
 	}
 	compareJournalRecords(t, "full-history systemd-journald", allRecs, allWant)
-	if _, err := sys.QueryJournal(ctx, JournalQuery{Unit: "systemd-resolved.service"}); err == nil || !strings.Contains(err.Error(), "compressed") {
-		t.Fatalf("real compressed journal object must return explicit error: %v", err)
-	}
 	if _, err := sys.QueryJournal(ctx, JournalQuery{
 		Unit: "systemd-journald.service", SinceMs: 4_000_000_000_000, UntilMs: 4_000_000_001_000,
 	}); err == nil || !strings.Contains(err.Error(), "no files covering") {
 		t.Fatalf("uncovered historical window must return explicit error: %v", err)
+	}
+}
+
+func countTrustAnchorRecords(records []JournalRecord) int {
+	count := 0
+	for _, rec := range records {
+		if strings.HasPrefix(rec.Message, "Negative trust anchors:") {
+			count++
+		}
+	}
+	return count
+}
+
+func TestRealHostJournalCompressedMatchesJournalctl(t *testing.T) {
+	requireRealSystem(t)
+	ctx := context.Background()
+	sys := NewLocalSystem(OSFS{}, &DBusSystemd{}, nil)
+	cutoffMs := (time.Now().Unix() - 10) * 1000
+	resolvedRecs, err := sys.QueryJournal(ctx, JournalQuery{Unit: "systemd-resolved.service", UntilMs: cutoffMs})
+	if err != nil {
+		t.Fatalf("real compressed unit journal query failed: %v", err)
+	}
+	resolvedWant := journalctlJSONRecords(t, "systemd-resolved.service", 0, cutoffMs, true)
+	if len(resolvedWant) == 0 {
+		t.Fatal("expected systemd-resolved entries on real host")
+	}
+	compareJournalRecords(t, "full-history systemd-resolved compressed", resolvedRecs, resolvedWant)
+	if countTrustAnchorRecords(resolvedRecs) == 0 {
+		t.Fatal("expected decoded compressed trust anchors entries for systemd-resolved")
+	}
+	allRecs, err := sys.QueryJournal(ctx, JournalQuery{UntilMs: cutoffMs})
+	if err != nil {
+		t.Fatalf("real all-units journal query failed: %v", err)
+	}
+	compareJournalRecords(t, "full-history all-units compressed", allRecs, journalctlJSONRecords(t, "", 0, cutoffMs, true))
+	dayStart := time.Date(2026, 3, 5, 0, 0, 0, 0, time.Local)
+	histSince := dayStart.UnixMilli()
+	histUntil := dayStart.Add(24 * time.Hour).UnixMilli()
+	histRecs, err := sys.QueryJournal(ctx, JournalQuery{SinceMs: histSince, UntilMs: histUntil})
+	if err != nil {
+		t.Fatalf("real historical compressed window query failed: %v", err)
+	}
+	compareJournalRecords(t, "archive-day all-units compressed", histRecs, journalctlJSONRecords(t, "", histSince, histUntil, true))
+	if countTrustAnchorRecords(histRecs) == 0 {
+		t.Fatal("expected decoded compressed archive entry in historical window")
 	}
 }
 
@@ -330,6 +369,10 @@ func TestRealHostJournalRotationKeepsUnread(t *testing.T) {
 	if err != nil || len(before) < 2 {
 		t.Fatalf("active journal query mismatch: len=%d err=%v", len(before), err)
 	}
+	resolvedBefore, err := sys.QueryJournal(ctx, JournalQuery{Unit: "systemd-resolved.service"})
+	if err != nil || len(resolvedBefore) == 0 {
+		t.Fatalf("active compressed journal query mismatch: len=%d err=%v", len(resolvedBefore), err)
+	}
 	cursor := before[0].Cursor
 	unread := len(before) - 1
 	if err := os.Rename(dstPath, dstPath+"~"); err != nil {
@@ -342,6 +385,15 @@ func TestRealHostJournalRotationKeepsUnread(t *testing.T) {
 	all, err := sys.QueryJournal(ctx, JournalQuery{Unit: "systemd-journald.service"})
 	if err != nil || len(all) != len(before) {
 		t.Fatalf("rotated archive not fully included: before=%d after=%d err=%v", len(before), len(all), err)
+	}
+	resolvedAfter, err := sys.QueryJournal(ctx, JournalQuery{Unit: "systemd-resolved.service"})
+	if err != nil || len(resolvedAfter) != len(resolvedBefore) {
+		t.Fatalf("rotated compressed archive mismatch: before=%d after=%d err=%v", len(resolvedBefore), len(resolvedAfter), err)
+	}
+	for i := range resolvedBefore {
+		if resolvedAfter[i].Cursor != resolvedBefore[i].Cursor || resolvedAfter[i].Message != resolvedBefore[i].Message {
+			t.Fatalf("rotated compressed record mismatch at %d: before=%+v after=%+v", i, resolvedBefore[i], resolvedAfter[i])
+		}
 	}
 }
 

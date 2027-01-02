@@ -263,8 +263,22 @@ func TestLocalSystemJournalQueries(t *testing.T) {
 	if err != nil || len(zeroRecs) == 0 {
 		t.Fatalf("zero head/tail realtime archive must still be scanned: len=%d err=%v", len(zeroRecs), err)
 	}
-	if _, err := sys.QueryJournal(context.Background(), JournalQuery{Unit: "systemd-resolved.service"}); err == nil || !strings.Contains(err.Error(), "compressed") {
-		t.Fatalf("compressed real journal data must return explicit error: %v", err)
+	resolved, err := sys.QueryJournal(context.Background(), JournalQuery{Unit: "systemd-resolved.service"})
+	if err != nil || len(resolved) != 21 {
+		t.Fatalf("compressed journal data must decode: len=%d err=%v", len(resolved), err)
+	}
+	compressedSeen := 0
+	for _, rec := range resolved {
+		if !strings.HasPrefix(rec.Message, "Negative trust anchors:") {
+			continue
+		}
+		compressedSeen++
+		if rec.Unit != "systemd-resolved.service" || rec.Identifier == "" {
+			t.Fatalf("compressed journal record mismatch: %+v", rec)
+		}
+	}
+	if compressedSeen != 2 {
+		t.Fatalf("expected 2 decoded compressed records, got %d", compressedSeen)
 	}
 	missing := NewLocalSystem(newFakeOSFS(), &fakeSystemd{}, nil)
 	if _, err := missing.QueryJournal(context.Background(), JournalQuery{Unit: "systemd-journald.service"}); err == nil {
@@ -286,6 +300,47 @@ func TestLocalSystemJournalQueries(t *testing.T) {
 	)
 	if _, err := NewLocalSystem(badArchive, &fakeSystemd{}, nil).QueryJournal(context.Background(), JournalQuery{Unit: "systemd-journald.service"}); err == nil {
 		t.Fatal("corrupt archived journal file must error explicitly")
+	}
+}
+
+func singleJournalFS(raw string) *fakeOSFS {
+	f := newFakeOSFS()
+	f.files["/var/log/journal/machine/system.journal"] = raw
+	f.addDir("/var/log/journal", fakeOSEntry{name: "machine", dir: true})
+	f.addDir("/var/log/journal/machine", fakeOSEntry{name: "system.journal", dir: false})
+	return f
+}
+
+func TestJournalCompressedDecodeErrors(t *testing.T) {
+	base := loadJournalFixture(t, "journal-current.journal.gz")
+	magic := []byte{0x28, 0xb5, 0x2f, 0xfd}
+	idx := bytes.Index([]byte(base), magic)
+	if idx < journalDataHeaderCompact {
+		t.Fatalf("fixture missing zstd compressed data object: idx=%d", idx)
+	}
+	flagsPos := idx - journalDataHeaderCompact + 1
+	if byte(base[flagsPos]) != journalCompressedZSTD {
+		t.Fatalf("fixture compressed object flags mismatch: 0x%x", base[flagsPos])
+	}
+	corrupt := []byte(base)
+	corrupt[idx] = 0x00
+	if _, err := NewLocalSystem(singleJournalFS(string(corrupt)), &fakeSystemd{}, nil).QueryJournal(context.Background(), JournalQuery{Unit: "systemd-resolved.service"}); err == nil || !strings.Contains(err.Error(), "compressed") {
+		t.Fatalf("corrupt zstd journal data must return explicit error: %v", err)
+	}
+	for _, tc := range []struct {
+		name  string
+		flags byte
+	}{
+		{name: "xz", flags: journalCompressedXZ},
+		{name: "lz4", flags: journalCompressedLZ4},
+		{name: "multiple", flags: journalCompressedXZ | journalCompressedZSTD},
+	} {
+		raw := []byte(base)
+		raw[flagsPos] = tc.flags
+		_, err := NewLocalSystem(singleJournalFS(string(raw)), &fakeSystemd{}, nil).QueryJournal(context.Background(), JournalQuery{Unit: "systemd-resolved.service"})
+		if err == nil || !strings.Contains(err.Error(), "compressed") {
+			t.Fatalf("%s compressed journal data must return explicit error: %v", tc.name, err)
+		}
 	}
 }
 

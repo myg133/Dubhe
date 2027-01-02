@@ -1,14 +1,18 @@
 package osops
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/klauspost/compress/zstd"
 )
 
 const (
@@ -26,6 +30,9 @@ const (
 	journalEntryItemCompact    = 4
 	journalMaxDataObjectBytes  = 8 << 20
 	journalCompressedFlagsMask = 0x07
+	journalCompressedXZ        = 1 << 0
+	journalCompressedLZ4       = 1 << 1
+	journalCompressedZSTD      = 1 << 2
 )
 
 type journalHeader struct {
@@ -51,20 +58,11 @@ type journalCandidate struct {
 }
 
 type journalFileEntry struct {
-	record          JournalRecord
-	seq             uint64
-	tsUs            uint64
-	offset          uint64
-	fileOrder       int
-	compressedFlags byte
-}
-
-type journalCompressedError struct {
-	flags byte
-}
-
-func (e journalCompressedError) Error() string {
-	return fmt.Sprintf("journal data object compressed (flags=0x%x)", e.flags)
+	record    JournalRecord
+	seq       uint64
+	tsUs      uint64
+	offset    uint64
+	fileOrder int
 }
 
 func journalCursor(seq, tsUs, offset uint64) string {
@@ -262,9 +260,6 @@ func readJournalData(f File, fileSize int64, hdr journalHeader, off int64) (stri
 	if objSize < 16 || objSize > fileSize-off {
 		return "", "", fmt.Errorf("journal data object invalid size %d at %d", objSize, off)
 	}
-	if flags&journalCompressedFlagsMask != 0 {
-		return "", "", journalCompressedError{flags: flags}
-	}
 	if flags&^byte(journalCompressedFlagsMask) != 0 {
 		return "", "", fmt.Errorf("journal data object unsupported flags 0x%x at %d", flags, off)
 	}
@@ -282,11 +277,55 @@ func readJournalData(f File, fileSize int64, hdr journalHeader, off int64) (stri
 			return "", "", err
 		}
 	}
+	payload, err := decodeJournalDataPayload(payload, flags&journalCompressedFlagsMask, off)
+	if err != nil {
+		return "", "", err
+	}
 	field, value, ok := strings.Cut(string(payload), "=")
 	if !ok || field == "" {
 		return "", "", fmt.Errorf("journal data object payload malformed at %d", off)
 	}
 	return field, value, nil
+}
+
+func decodeJournalDataPayload(payload []byte, flags byte, off int64) ([]byte, error) {
+	if flags == 0 {
+		return payload, nil
+	}
+	if flags&(flags-1) != 0 {
+		return nil, fmt.Errorf("journal data object has invalid compressed flags 0x%x at %d", flags, off)
+	}
+	switch flags {
+	case journalCompressedZSTD:
+		return decodeJournalZSTD(payload, off)
+	case journalCompressedXZ:
+		return nil, fmt.Errorf("journal data object compressed with unsupported format xz (flags=0x%x) at %d", flags, off)
+	case journalCompressedLZ4:
+		return nil, fmt.Errorf("journal data object compressed with unsupported format lz4 (flags=0x%x) at %d", flags, off)
+	default:
+		return nil, fmt.Errorf("journal data object compressed with unsupported format (flags=0x%x) at %d", flags, off)
+	}
+}
+
+func decodeJournalZSTD(payload []byte, off int64) ([]byte, error) {
+	dec, err := zstd.NewReader(bytes.NewReader(payload),
+		zstd.WithDecoderConcurrency(1),
+		zstd.WithDecoderLowmem(true),
+		zstd.WithDecoderMaxWindow(uint64(journalMaxDataObjectBytes)),
+		zstd.WithDecoderMaxMemory(uint64(journalMaxDataObjectBytes)),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("journal data object compressed zstd decoder init failed at %d: %w", off, err)
+	}
+	defer dec.Close()
+	out, err := io.ReadAll(io.LimitReader(dec, journalMaxDataObjectBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("journal data object compressed zstd decode failed at %d: %w", off, err)
+	}
+	if len(out) > journalMaxDataObjectBytes {
+		return nil, fmt.Errorf("journal data object compressed zstd payload too large at %d", off)
+	}
+	return out, nil
 }
 
 func buildJournalEntry(off int64, seq, realtime uint64, fields map[string]string) journalFileEntry {
@@ -340,7 +379,6 @@ func parseJournalEntryObject(f File, fileSize, off, objSize int64, hdr journalHe
 	}
 	nItems := (objSize - journalEntryHeaderSize) / itemWidth
 	fields := map[string]string{}
-	compressedFlags := byte(0)
 	for i := int64(0); i < nItems; i++ {
 		pos := journalEntryHeaderSize + i*itemWidth
 		var dataOff int64
@@ -354,11 +392,6 @@ func parseJournalEntryObject(f File, fileSize, off, objSize int64, hdr journalHe
 		}
 		field, value, err := readJournalData(f, fileSize, hdr, dataOff)
 		if err != nil {
-			var compressed journalCompressedError
-			if errors.As(err, &compressed) {
-				compressedFlags |= compressed.flags
-				continue
-			}
 			return journalFileEntry{}, fmt.Errorf("journal entry at %d item %d: %w", off, i, err)
 		}
 		if _, exists := fields[field]; !exists {
@@ -367,7 +400,6 @@ func parseJournalEntryObject(f File, fileSize, off, objSize int64, hdr journalHe
 	}
 	entry := buildJournalEntry(off, seq, realtime, fields)
 	entry.fileOrder = fileOrder
-	entry.compressedFlags = compressedFlags
 	return entry, nil
 }
 
@@ -613,9 +645,6 @@ func queryLocalJournal(fs FS, dirs []string, q JournalQuery, nowMs int64) ([]Jou
 	for _, e := range entries {
 		if !entryMatchesQuery(e, q, hasT, cursorTs, cursorX, hasX) {
 			continue
-		}
-		if e.compressedFlags != 0 {
-			return nil, fmt.Errorf("journal entry at offset %d contains compressed data (flags=0x%x); unsupported", e.offset, e.compressedFlags)
 		}
 		out = append(out, e.record)
 	}
