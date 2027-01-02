@@ -78,20 +78,24 @@ func (w *workflowExec) run(ctx context.Context, args map[string]any, resolve Cre
 			return nil, serr
 		}
 		stepOutputs[step.Name] = map[string]any{
-			"response": map[string]any{"status": res.Status, "body": res.Body},
+			"response": map[string]any{"status": res.Status, "body": res.Body, "body_present": res.HasBody},
 		}
 		results = append(results, map[string]any{
-			"name": step.Name, "endpoint": step.Endpoint, "status": res.Status, "body": res.Body,
+			"name": step.Name, "endpoint": step.Endpoint, "status": res.Status,
+			"body": res.Body, "body_present": res.HasBody,
 		})
 		if res.Status >= 400 {
 			return nil, fail("workflow_step_failed", "step %q returned %d", step.Name, res.Status)
 		}
 	}
 	var outputs any
+	outputsPresent := false
 	if len(results) > 0 {
-		outputs = results[len(results)-1]["body"]
+		last := results[len(results)-1]
+		outputs = last["body"]
+		outputsPresent, _ = last["body_present"].(bool)
 	}
-	return map[string]any{"status": "ok", "steps": results, "outputs": outputs}, nil
+	return map[string]any{"status": "ok", "steps": results, "outputs": outputs, "outputs_present": outputsPresent}, nil
 }
 
 func (w *workflowExec) runStep(ctx context.Context, step *WorkflowStep, inputObj map[string]any, stepOutputs map[string]any, resolve CredentialResolver) (*httpCallResult, error) {
@@ -172,6 +176,19 @@ func resolveBody(src map[string]string, inputObj, stepOutputs map[string]any) (a
 	return out, nil
 }
 
+func stepBodyAbsent(root any) bool {
+	m, ok := root.(map[string]any)
+	if !ok {
+		return false
+	}
+	resp, ok := m["response"].(map[string]any)
+	if !ok {
+		return false
+	}
+	present, ok := resp["body_present"].(bool)
+	return ok && !present
+}
+
 func resolveValue(raw string, inputObj, stepOutputs map[string]any) (any, error) {
 	ref, err := parseInputRef(raw)
 	if err != nil {
@@ -195,6 +212,9 @@ func lookupStepOutput(ref inputRef, stepOutputs map[string]any) (any, error) {
 	root, ok := stepOutputs[ref.Step]
 	if !ok {
 		return nil, fail("ir_error", "step output %q not available", ref.Step)
+	}
+	if stepBodyAbsent(root) {
+		return nil, fail("ir_error", "step %q response has no body", ref.Step)
 	}
 	cur := root
 	for _, p := range ref.Path {

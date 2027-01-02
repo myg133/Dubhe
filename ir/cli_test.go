@@ -28,6 +28,19 @@ func TestHelperProcess(t *testing.T) {
 		os.Exit(0)
 	}
 	opts := parseHelperArgs(rawArgs)
+	if opts.mode == "empty" {
+		os.Exit(0)
+	}
+	if opts.message == "orphan" {
+		cmd := exec.Command(os.Args[0], "-test.run=TestHelperProcess", "--", "child")
+		cmd.Env = os.Environ()
+		cmd.Stdout = os.Stdout
+		cmd.Stderr = os.Stderr
+		if err := cmd.Start(); err != nil {
+			os.Exit(9)
+		}
+		os.Exit(0)
+	}
 	if opts.message == "spawn" || opts.spawn {
 		cmd := exec.Command(os.Args[0], "-test.run=TestHelperProcess", "--", "child")
 		cmd.Env = os.Environ()
@@ -261,6 +274,35 @@ func TestCLINonZeroExitDoesNotLeakStderrSecret(t *testing.T) {
 	}
 }
 
+func TestCLIEmptyOutputForStructuredFormatsFails(t *testing.T) {
+	t.Setenv("GO_WANT_HELPER_PROCESS", "1")
+	cases := []struct {
+		output string
+		code   string
+	}{
+		{"json", "invalid_json_output"},
+		{"yaml", "invalid_yaml_output"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.output, func(t *testing.T) {
+			tool := loadCLIHelperTool(t, tc.output, 4096, []string{"GO_WANT_HELPER_PROCESS", "SystemRoot"}, nil)
+			res := tool.Invoke(context.Background(), map[string]any{"message": "m", "mode": "empty"}, nil)
+			if res == nil || !res.IsError || !strings.Contains(res.RawText(), tc.code) {
+				t.Fatalf("empty %s stdout must fail with %s: %+v", tc.output, tc.code, res)
+			}
+		})
+	}
+	for _, output := range []string{"text", "none"} {
+		t.Run(output, func(t *testing.T) {
+			tool := loadCLIHelperTool(t, output, 4096, []string{"GO_WANT_HELPER_PROCESS", "SystemRoot"}, nil)
+			res := tool.Invoke(context.Background(), map[string]any{"message": "m", "mode": "empty"}, nil)
+			if res == nil || res.IsError {
+				t.Fatalf("empty %s stdout should succeed: %+v", output, res)
+			}
+		})
+	}
+}
+
 func TestCLIExecutableHashRecheckedPerInvocation(t *testing.T) {
 	dir := t.TempDir()
 	exe, sha := writeExecutable(t, dir, "demo-tool", "original-binary")
@@ -285,6 +327,79 @@ func TestCLIExecutableHashRecheckedPerInvocation(t *testing.T) {
 	if res == nil || !res.IsError || !strings.Contains(res.RawText(), "hash mismatch") {
 		t.Fatalf("per-exec hash mismatch must fail closed: %+v", res)
 	}
+}
+
+func loadCLITimeoutHelperTool(t *testing.T, timeoutMs int) *Tool {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(raw)
+	sha := hex.EncodeToString(sum[:])
+	base := "http://127.0.0.1:1"
+	cliSpec := map[string]any{"tools": []any{helperToolSpec("json")}}
+	tool := map[string]any{
+		"name": "test.cli", "kind": "cli", "target": "helper", "sensitivity": "S1", "side_effect": "read_only",
+		"permissions": []string{"test.cli"}, "idempotent": true, "rollback": "none", "sensitivity_confirmed": true,
+		"cli": map[string]any{
+			"executable": exe, "sha256": sha, "allowed_paths": []string{filepath.Dir(exe)},
+			"env_allowlist": []string{"GO_WANT_HELPER_PROCESS", "HELPER_PIDFILE", "SystemRoot"},
+			"timeout_ms":    timeoutMs, "max_output_bytes": 1024,
+		},
+	}
+	dir, declRaw := writeIRPackage(t, minimalSpec(base, paramsMap(endpoint("GET", "/x", nil, nil))), cliSpec, nil, baseDecl(base, tool))
+	pkg, err := LoadPackage(dir, declRaw, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pkg.Tools[0]
+}
+
+func waitForPidFile(t *testing.T, path string) int {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		raw, err := os.ReadFile(path)
+		if err == nil {
+			pid, perr := strconv.Atoi(strings.TrimSpace(string(raw)))
+			if perr == nil && pid > 0 {
+				return pid
+			}
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	t.Fatalf("child pid file missing: %s", path)
+	return 0
+}
+
+func waitProcessDead(t *testing.T, pid int) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for testProcessAlive(pid) && time.Now().Before(deadline) {
+		time.Sleep(50 * time.Millisecond)
+	}
+	if testProcessAlive(pid) {
+		testKillProcess(pid)
+		t.Fatalf("child process %d still alive after timeout", pid)
+	}
+}
+
+func TestCLITimeoutKillsOrphanedGrandchild(t *testing.T) {
+	t.Setenv("GO_WANT_HELPER_PROCESS", "1")
+	pidFile := filepath.Join(t.TempDir(), "orphan.pid")
+	t.Setenv("HELPER_PIDFILE", pidFile)
+	tool := loadCLITimeoutHelperTool(t, 900)
+	res := tool.Invoke(context.Background(), map[string]any{"message": "orphan"}, nil)
+	if res == nil || !res.IsError || !strings.Contains(res.RawText(), "tool_timeout") {
+		t.Fatalf("orphan timeout expected: %+v", res)
+	}
+	pid := waitForPidFile(t, pidFile)
+	waitProcessDead(t, pid)
 }
 
 func TestCLITimeoutKillsProcessTree(t *testing.T) {

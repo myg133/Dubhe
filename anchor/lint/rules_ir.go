@@ -76,12 +76,12 @@ func checkIRSkillContract(ctx *evalCtx, p *pkg, t *ir.ToolDeclaration) *RuleOutc
 	if !ok {
 		skillSens = 0
 	}
-	if sensitivityStrength(t.Sensitivity) > skillSens {
+	if ir.SensitivityStrength(t.Sensitivity) > skillSens {
 		out := failOutcome(fmt.Sprintf("skill sensitivity %s is below ir tool %q sensitivity %s", p.Manifest.Sensitivity, t.Name, t.Sensitivity), p.relPath(ctx, "manifest.json"), 0, "raise skill sensitivity to the max bound ir tool sensitivity")
 		return &out
 	}
 	declared := declaredSideEffect(p)
-	if declared != "" && sideEffectStrength(t.SideEffect) > sideEffectStrength(declared) {
+	if declared != "" && ir.SideEffectStrength(t.SideEffect) > ir.SideEffectStrength(declared) {
 		out := failOutcome(fmt.Sprintf("skill side_effects %s is below ir tool %q side_effect %s", declared, t.Name, t.SideEffect), p.relPath(ctx, "manifest.json"), 0, "raise skill side_effects or split the skill")
 		return &out
 	}
@@ -98,45 +98,6 @@ func rule33(ctx *evalCtx, p *pkg) RuleOutcome {
 
 func rule34(ctx *evalCtx, p *pkg) RuleOutcome {
 	return irRuleOutcome(ctx, p, "LINT-34", "workflow", checkIRWorkflowContracts)
-}
-
-func writeMethodMinSideEffect(method ir.HttpMethod) string {
-	switch method {
-	case ir.MethodGet, ir.MethodHead, ir.MethodOptions:
-		return "read_only"
-	case ir.MethodPost, ir.MethodPut, ir.MethodPatch:
-		return "reversible_write"
-	case ir.MethodDelete:
-		return "irreversible_write"
-	default:
-		return "irreversible_write"
-	}
-}
-
-func sideEffectStrength(label string) int {
-	switch label {
-	case "read_only":
-		return 0
-	case "reversible_write":
-		return 1
-	case "irreversible_write":
-		return 2
-	default:
-		return 3
-	}
-}
-
-func sensitivityStrength(label string) int {
-	switch label {
-	case "S1":
-		return 1
-	case "S2":
-		return 2
-	case "S3":
-		return 3
-	default:
-		return 4
-	}
 }
 
 func checkIRWorkflowContracts(ctx *evalCtx, p *pkg, pkg *ir.Package) *RuleOutcome {
@@ -157,30 +118,9 @@ func checkIRWorkflowTool(ctx *evalCtx, p *pkg, pkg *ir.Package, t *ir.ToolDeclar
 		out := failOutcome(fmt.Sprintf("workflow tool %q target %q not found", t.Name, t.Target), p.relPath(ctx, "manifest.json"), 0, "fix ir tool target")
 		return &out
 	}
-	minSideEffect := "read_only"
-	for _, step := range wf.Steps {
-		ep, ok := pkg.Spec.Endpoints[step.Endpoint]
-		if !ok {
-			continue
-		}
-		req := writeMethodMinSideEffect(ep.Method)
-		if sideEffectStrength(req) > sideEffectStrength(minSideEffect) {
-			minSideEffect = req
-		}
-	}
-	if sideEffectStrength(t.SideEffect) < sideEffectStrength(minSideEffect) {
-		out := failOutcome(fmt.Sprintf("workflow tool %q side_effect %s is below workflow step maximum %s", t.Name, t.SideEffect, minSideEffect), p.relPath(ctx, "manifest.json"), 0, "raise tool side_effect to the max of workflow steps")
+	if err := ir.ValidateWorkflowToolContract(t, wf, pkg.Spec); err != nil {
+		out := failOutcome(err.Error(), p.relPath(ctx, "manifest.json"), 0, "raise tool side_effect/sensitivity to workflow step maximum")
 		return &out
-	}
-	if minSideEffect != "read_only" && sensitivityStrength(t.Sensitivity) < 2 {
-		out := failOutcome(fmt.Sprintf("workflow tool %q write workflow requires sensitivity at least S2", t.Name), p.relPath(ctx, "manifest.json"), 0, "raise sensitivity to S2 or higher")
-		return &out
-	}
-	if t.Workflow != nil && t.Workflow.BoundedExecution {
-		if t.SideEffect == "irreversible_write" || t.Sensitivity == "S3" {
-			out := failOutcome(fmt.Sprintf("workflow tool %q bounded execution forbids S3/irreversible", t.Name), p.relPath(ctx, "manifest.json"), 0, "disable bounded_execution or lower scope")
-			return &out
-		}
 	}
 	return nil
 }

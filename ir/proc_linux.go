@@ -12,13 +12,14 @@ func applyProcessGroup(cmd *exec.Cmd) error {
 	if cmd.SysProcAttr == nil {
 		cmd.SysProcAttr = &syscall.SysProcAttr{}
 	}
-	cmd.SysProcAttr.Setpgid = true
+	cmd.SysProcAttr.Setsid = true
 	return nil
 }
 
 type procStat struct {
 	pid   int
 	ppid  int
+	pgrp  int
 	start string
 }
 
@@ -40,7 +41,11 @@ func readProcStat(pid int) (procStat, bool) {
 	if perr != nil {
 		return procStat{}, false
 	}
-	return procStat{pid: pid, ppid: ppid, start: fields[19]}, true
+	pgrp, grerr := strconv.Atoi(fields[2])
+	if grerr != nil {
+		return procStat{}, false
+	}
+	return procStat{pid: pid, ppid: ppid, pgrp: pgrp, start: fields[19]}, true
 }
 
 func processIdentity(p *os.Process) string {
@@ -62,13 +67,12 @@ func procAlive(pid int, identity string) bool {
 	return ok && st.start == identity
 }
 
-func procDescendants(root int, rootStart string) []procStat {
+func scanProcStats() []procStat {
 	entries, err := os.ReadDir("/proc")
 	if err != nil {
 		return nil
 	}
-	children := map[int][]procStat{}
-	rootFound := false
+	out := make([]procStat, 0, len(entries))
 	for _, ent := range entries {
 		if !ent.IsDir() {
 			continue
@@ -81,7 +85,16 @@ func procDescendants(root int, rootStart string) []procStat {
 		if !ok {
 			continue
 		}
-		if pid == root && st.start == rootStart {
+		out = append(out, st)
+	}
+	return out
+}
+
+func procDescendants(root int, rootStart string, stats []procStat) []procStat {
+	children := map[int][]procStat{}
+	rootFound := false
+	for _, st := range stats {
+		if st.pid == root && st.start == rootStart {
 			rootFound = true
 		}
 		children[st.ppid] = append(children[st.ppid], st)
@@ -100,22 +113,49 @@ func procDescendants(root int, rootStart string) []procStat {
 	return out
 }
 
+func procGroupMembers(root int, identity string, stats []procStat) []procStat {
+	out := []procStat{}
+	for _, st := range stats {
+		if st.pgrp != root {
+			continue
+		}
+		if st.pid == root && identity != "" && st.start != identity {
+			continue
+		}
+		out = append(out, st)
+	}
+	return out
+}
+
+func killProcessList(stats []procStat) {
+	seen := map[int]bool{}
+	self := os.Getpid()
+	for _, st := range stats {
+		if st.pid == self || seen[st.pid] {
+			continue
+		}
+		seen[st.pid] = true
+		if cur, ok := readProcStat(st.pid); ok && cur.start == st.start {
+			_ = syscall.Kill(st.pid, syscall.SIGKILL)
+		}
+	}
+}
+
 func killProcessTree(p *os.Process, identity string) error {
 	if p == nil {
 		return nil
 	}
-	if !procAlive(p.Pid, identity) {
-		return nil
-	}
-	desc := procDescendants(p.Pid, identity)
-	_ = syscall.Kill(-p.Pid, syscall.SIGKILL)
-	for _, d := range desc {
-		if cur, ok := readProcStat(d.pid); ok && cur.start == d.start {
-			_ = syscall.Kill(d.pid, syscall.SIGKILL)
+	root := p.Pid
+	stats := scanProcStats()
+	desc := procDescendants(root, identity, stats)
+	group := procGroupMembers(root, identity, stats)
+	_ = syscall.Kill(-root, syscall.SIGKILL)
+	targets := append(desc, group...)
+	killProcessList(targets)
+	if identity != "" {
+		if cur, ok := readProcStat(root); ok && cur.start == identity {
+			_ = syscall.Kill(root, syscall.SIGKILL)
 		}
-	}
-	if cur, ok := readProcStat(p.Pid); ok && cur.start == identity {
-		_ = syscall.Kill(p.Pid, syscall.SIGKILL)
 	}
 	return nil
 }

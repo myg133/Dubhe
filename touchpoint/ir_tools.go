@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"agentos/anchor/skillpack"
 	"agentos/ir"
@@ -128,21 +129,25 @@ func (t *Touchpoint) buildIRContract(it *ir.Tool) (*pb.ToolContract, error) {
 	if err != nil {
 		return nil, err
 	}
-	idem := it.Idempotent
-	if cc.Idempotent != nil {
-		idem = *cc.Idempotent
+	idem, err := resolveIRIdempotent(it, cc)
+	if err != nil {
+		return nil, err
 	}
-	rollback := it.Rollback
-	if cc.Rollback != "" {
-		rollback = cc.Rollback
+	rollback, err := resolveIRRollback(it, cc)
+	if err != nil {
+		return nil, err
 	}
-	perms := append([]string(nil), it.Permissions...)
-	if len(cc.Permissions) > 0 {
-		perms = append([]string(nil), cc.Permissions...)
+	perms, err := resolveIRPermissions(it, cc)
+	if err != nil {
+		return nil, err
 	}
-	tags := append([]string(nil), it.Tags...)
-	if len(cc.Tags) > 0 {
-		tags = append([]string(nil), cc.Tags...)
+	tags, err := resolveIRTags(it, cc)
+	if err != nil {
+		return nil, err
+	}
+	version, err := resolveIRToolVersion(it, cc)
+	if err != nil {
+		return nil, err
 	}
 	return &pb.ToolContract{
 		Name:             it.Name,
@@ -157,9 +162,117 @@ func (t *Touchpoint) buildIRContract(it *ir.Tool) (*pb.ToolContract, error) {
 		McpServer:        tool.SourceNameIR,
 		McpToolName:      it.Name,
 		CompensationTool: cc.CompensationTool,
-		ToolVersion:      cc.ToolVersion,
+		ToolVersion:      version,
 		Tags:             tags,
 	}, nil
+}
+
+func resolveIRIdempotent(it *ir.Tool, cc ToolContractConfig) (bool, error) {
+	if cc.Idempotent == nil {
+		return it.Idempotent, nil
+	}
+	if !it.Idempotent && *cc.Idempotent {
+		return false, fmt.Errorf("tool_contracts cannot relax idempotent from false to true for %s", it.Name)
+	}
+	return *cc.Idempotent, nil
+}
+
+func normalizeRollbackValue(s string) string {
+	return strings.TrimSpace(s)
+}
+
+func rollbackIsNone(s string) bool {
+	v := normalizeRollbackValue(s)
+	return v == "" || strings.EqualFold(v, "none")
+}
+
+func resolveIRRollback(it *ir.Tool, cc ToolContractConfig) (string, error) {
+	base := it.Rollback
+	if base == "" {
+		base = defaultToolRollback
+	}
+	if cc.Rollback == "" {
+		return base, nil
+	}
+	if strings.TrimSpace(cc.Rollback) == "" || (!rollbackIsNone(base) && rollbackIsNone(cc.Rollback)) {
+		return "", fmt.Errorf("tool_contracts cannot weaken or clear rollback for %s", it.Name)
+	}
+	return cc.Rollback, nil
+}
+
+func validIRPermissionToken(p string) bool {
+	return validMetadataToken(p) && !strings.ContainsAny(p, "*?")
+}
+
+func resolveIRPermissions(it *ir.Tool, cc ToolContractConfig) ([]string, error) {
+	base := append([]string(nil), it.Permissions...)
+	if len(cc.Permissions) == 0 {
+		return base, nil
+	}
+	seenConfig := map[string]bool{}
+	for _, p := range cc.Permissions {
+		if !validIRPermissionToken(p) || seenConfig[p] {
+			return nil, fmt.Errorf("tool_contracts permissions invalid for %s", it.Name)
+		}
+		seenConfig[p] = true
+	}
+	seenBase := map[string]bool{}
+	for _, p := range base {
+		seenBase[p] = true
+		if !seenConfig[p] {
+			return nil, fmt.Errorf("tool_contracts permissions cannot drop IR permission for %s", it.Name)
+		}
+	}
+	out := append([]string(nil), base...)
+	for _, p := range cc.Permissions {
+		if !seenBase[p] {
+			out = append(out, p)
+			seenBase[p] = true
+		}
+	}
+	return out, nil
+}
+
+func resolveIRTags(it *ir.Tool, cc ToolContractConfig) ([]string, error) {
+	base := append([]string(nil), it.Tags...)
+	if len(cc.Tags) == 0 {
+		return base, nil
+	}
+	seenConfig := map[string]bool{}
+	for _, tag := range cc.Tags {
+		if seenConfig[tag] {
+			return nil, fmt.Errorf("tool_contracts tags contain duplicate for %s", it.Name)
+		}
+		seenConfig[tag] = true
+	}
+	seenBase := map[string]bool{}
+	for _, tag := range base {
+		seenBase[tag] = true
+		if !seenConfig[tag] {
+			return nil, fmt.Errorf("tool_contracts tags cannot remove IR tag for %s", it.Name)
+		}
+	}
+	out := append([]string(nil), base...)
+	for _, tag := range cc.Tags {
+		if !seenBase[tag] {
+			out = append(out, tag)
+			seenBase[tag] = true
+		}
+	}
+	return out, nil
+}
+
+func resolveIRToolVersion(it *ir.Tool, cc ToolContractConfig) (string, error) {
+	if it.ToolVersion != "" {
+		if cc.ToolVersion == "" {
+			return it.ToolVersion, nil
+		}
+		if cc.ToolVersion != it.ToolVersion {
+			return "", fmt.Errorf("tool_contracts cannot change tool_version for %s", it.Name)
+		}
+		return it.ToolVersion, nil
+	}
+	return cc.ToolVersion, nil
 }
 
 func tightenIRContract(it *ir.Tool, cc ToolContractConfig, baseSE pb.ToolContract_SideEffect) (pb.ToolContract_SideEffect, string, error) {

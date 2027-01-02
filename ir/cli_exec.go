@@ -95,8 +95,12 @@ func (c *cliExec) formatOutput(stdout, stderr string, truncated bool) *tool.Resu
 		if truncated {
 			return failure("invalid_json_output", "json output truncated")
 		}
+		trimmed := strings.TrimSpace(stdout)
+		if trimmed == "" {
+			return failure("invalid_json_output", "stdout is empty")
+		}
 		var parsed any
-		if err := json.Unmarshal([]byte(strings.TrimSpace(stdout)), &parsed); err != nil {
+		if err := json.Unmarshal([]byte(trimmed), &parsed); err != nil {
 			return failure("invalid_json_output", "stdout is not valid json")
 		}
 		return &tool.Result{
@@ -106,6 +110,9 @@ func (c *cliExec) formatOutput(stdout, stderr string, truncated bool) *tool.Resu
 	case CliOutputYAML:
 		if truncated {
 			return failure("invalid_yaml_output", "yaml output truncated")
+		}
+		if strings.TrimSpace(stdout) == "" {
+			return failure("invalid_yaml_output", "stdout is empty")
 		}
 		var parsed any
 		if err := yaml.Unmarshal([]byte(stdout), &parsed); err != nil {

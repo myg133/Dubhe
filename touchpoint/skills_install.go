@@ -12,8 +12,10 @@ import (
 )
 
 const (
-	maxPackEntryBytes   = 4 << 20
-	maxPackArchiveBytes = 9 << 20
+	maxPackEntryBytes    = 4 << 20
+	maxPackArchiveBytes  = 9 << 20
+	maxPackEntries       = 512
+	maxPackManifestBytes = 1 << 20
 )
 
 func materializePackVersion(versionSrc, skillID, version, target string) (bool, error) {
@@ -22,8 +24,12 @@ func materializePackVersion(versionSrc, skillID, version, target string) (bool, 
 	if _, err := os.Stat(archivePath); err != nil {
 		return false, nil
 	}
-	if _, err := os.Stat(manifestPath); err != nil {
+	manifestInfo, err := os.Stat(manifestPath)
+	if err != nil {
 		return false, nil
+	}
+	if manifestInfo.Size() > maxPackManifestBytes {
+		return false, fmt.Errorf("pack manifest exceeds size bound")
 	}
 	if err := extractPackArchive(archivePath, target); err != nil {
 		_ = os.RemoveAll(target)
@@ -33,6 +39,10 @@ func materializePackVersion(versionSrc, skillID, version, target string) (bool, 
 	if err != nil {
 		_ = os.RemoveAll(target)
 		return false, err
+	}
+	if len(raw) > maxPackManifestBytes {
+		_ = os.RemoveAll(target)
+		return false, fmt.Errorf("pack manifest exceeds size bound")
 	}
 	if err := os.WriteFile(filepath.Join(target, "pack-manifest.json"), raw, 0o644); err != nil {
 		_ = os.RemoveAll(target)
@@ -59,6 +69,7 @@ func extractPackArchive(archivePath, target string) error {
 		return err
 	}
 	total := int64(0)
+	count := 0
 	for {
 		hdr, err := tr.Next()
 		if err == io.EOF {
@@ -66,6 +77,10 @@ func extractPackArchive(archivePath, target string) error {
 		}
 		if err != nil {
 			return fmt.Errorf("read pack archive: %w", err)
+		}
+		count++
+		if count > maxPackEntries {
+			return fmt.Errorf("pack archive contains too many entries")
 		}
 		if err := extractPackEntry(tr, hdr, target, &total); err != nil {
 			return err

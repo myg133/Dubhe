@@ -578,31 +578,78 @@ func TestIRToolsSharedTierLoadsAndExpiredKeyRejects(t *testing.T) {
 	}
 }
 
-func TestIRContractTighteningOnly(t *testing.T) {
-	it := &ir.Tool{
+func baseIRContractTool() *ir.Tool {
+	return &ir.Tool{
 		Name: "echo.call", Sensitivity: "S2", SideEffect: "reversible_write",
-		Permissions: []string{"echo.read"}, Idempotent: false, Rollback: "manual",
+		Permissions: []string{"echo.read", "echo.write"}, Idempotent: false,
+		Rollback: "manual", ToolVersion: "1.0.0", Tags: []string{"ir"},
 	}
-	tp := &Touchpoint{cfg: &Config{ToolContracts: map[string]ToolContractConfig{
-		"echo.call": {
-			Permissions: []string{"echo.read", "echo.admin"}, Sensitivity: "S3",
-			SideEffect: "irreversible_write", Idempotent: boolPointer(true),
-			Rollback: "manual rollback", ToolVersion: "1.2.3", Tags: []string{"ir", "v2"},
-		},
-	}}}
-	c, err := tp.buildIRContract(it)
+}
+
+func contractWith(cc ToolContractConfig) *Touchpoint {
+	return &Touchpoint{cfg: &Config{ToolContracts: map[string]ToolContractConfig{"echo.call": cc}}}
+}
+
+func TestIRContractTighteningOnly(t *testing.T) {
+	it := baseIRContractTool()
+	empty, err := contractWith(ToolContractConfig{}).buildIRContract(it)
+	if err != nil {
+		t.Fatalf("empty override must preserve IR contract: %v", err)
+	}
+	if empty.Sensitivity != "S2" || empty.SideEffect != pb.ToolContract_REVERSIBLE_WRITE || empty.Idempotent ||
+		empty.Rollback != "manual" || empty.ToolVersion != "1.0.0" ||
+		strings.Join(empty.Permissions, ",") != "echo.read,echo.write" || strings.Join(empty.Tags, ",") != "ir" {
+		t.Fatalf("IR contract fields lost without override: %+v", empty)
+	}
+	tight := contractWith(ToolContractConfig{
+		Permissions: []string{"echo.read", "echo.write", "echo.admin"}, Sensitivity: "S3",
+		SideEffect: "irreversible_write", Idempotent: boolPointer(false),
+		Rollback: "manual rollback", ToolVersion: "1.0.0", Tags: []string{"ir", "v2"},
+	})
+	c, err := tight.buildIRContract(it)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Sensitivity != "S3" || c.SideEffect != pb.ToolContract_IRREVERSIBLE_WRITE || !c.Idempotent || c.Rollback != "manual rollback" || c.ToolVersion != "1.2.3" || len(c.Permissions) != 2 {
+	if c.Sensitivity != "S3" || c.SideEffect != pb.ToolContract_IRREVERSIBLE_WRITE || c.Idempotent ||
+		c.Rollback != "manual rollback" || c.ToolVersion != "1.0.0" ||
+		strings.Join(c.Permissions, ",") != "echo.read,echo.write,echo.admin" ||
+		strings.Join(c.Tags, ",") != "ir,v2" {
 		t.Fatalf("tightened contract mismatch: %+v", c)
 	}
-	lower := &Touchpoint{cfg: &Config{ToolContracts: map[string]ToolContractConfig{"echo.call": {Sensitivity: "S1"}}}}
-	if _, err := lower.buildIRContract(it); err == nil || !strings.Contains(err.Error(), "cannot lower sensitivity") {
-		t.Fatalf("lower sensitivity must reject: %v", err)
+	idemTrue := baseIRContractTool()
+	idemTrue.Idempotent = true
+	closed, err := contractWith(ToolContractConfig{Idempotent: boolPointer(false)}).buildIRContract(idemTrue)
+	if err != nil || closed.Idempotent {
+		t.Fatalf("idempotent true->false must tighten: %+v err=%v", closed, err)
 	}
-	relax := &Touchpoint{cfg: &Config{ToolContracts: map[string]ToolContractConfig{"echo.call": {SideEffect: "read_only"}}}}
-	if _, err := relax.buildIRContract(it); err == nil || !strings.Contains(err.Error(), "cannot relax side_effect") {
-		t.Fatalf("relaxed side_effect must reject: %v", err)
+	addedVersion := baseIRContractTool()
+	addedVersion.ToolVersion = ""
+	versioned, err := contractWith(ToolContractConfig{ToolVersion: "1.2.3"}).buildIRContract(addedVersion)
+	if err != nil || versioned.ToolVersion != "1.2.3" {
+		t.Fatalf("tool_version may be added when IR omitted it: %+v err=%v", versioned, err)
+	}
+	rejects := []struct {
+		name string
+		cc   ToolContractConfig
+		sub  string
+	}{
+		{"lower sensitivity", ToolContractConfig{Sensitivity: "S1"}, "cannot lower sensitivity"},
+		{"relax side_effect", ToolContractConfig{SideEffect: "read_only"}, "cannot relax side_effect"},
+		{"drop permission", ToolContractConfig{Permissions: []string{"echo.read"}}, "cannot drop"},
+		{"replace permissions", ToolContractConfig{Permissions: []string{"other.only"}}, "cannot drop"},
+		{"wildcard permission", ToolContractConfig{Permissions: []string{"echo.read", "echo.write", "*"}}, "permissions invalid"},
+		{"drop tag", ToolContractConfig{Tags: []string{"other"}}, "cannot remove"},
+		{"duplicate tag", ToolContractConfig{Tags: []string{"ir", "ir"}}, "duplicate"},
+		{"relax idempotent", ToolContractConfig{Idempotent: boolPointer(true)}, "cannot relax idempotent"},
+		{"clear rollback to none", ToolContractConfig{Rollback: "none"}, "cannot weaken or clear rollback"},
+		{"clear rollback blank", ToolContractConfig{Rollback: "   "}, "cannot weaken or clear rollback"},
+		{"change tool_version", ToolContractConfig{ToolVersion: "2.0.0"}, "cannot change tool_version"},
+	}
+	for _, tc := range rejects {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := contractWith(tc.cc).buildIRContract(baseIRContractTool()); err == nil || !strings.Contains(err.Error(), tc.sub) {
+				t.Fatalf("expected rejection containing %q, got %v", tc.sub, err)
+			}
+		})
 	}
 }

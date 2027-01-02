@@ -537,6 +537,74 @@ func knownWorkflowType(name string) bool {
 	return ok
 }
 
+func MethodMinSideEffect(method HttpMethod) string {
+	switch method {
+	case MethodGet, MethodHead, MethodOptions:
+		return "read_only"
+	case MethodPost, MethodPut, MethodPatch:
+		return "reversible_write"
+	case MethodDelete:
+		return "irreversible_write"
+	default:
+		return "irreversible_write"
+	}
+}
+
+func SideEffectStrength(label string) int {
+	switch label {
+	case "read_only":
+		return 0
+	case "reversible_write":
+		return 1
+	case "irreversible_write":
+		return 2
+	default:
+		return 3
+	}
+}
+
+func SensitivityStrength(label string) int {
+	switch label {
+	case "S1":
+		return 1
+	case "S2":
+		return 2
+	case "S3":
+		return 3
+	default:
+		return 4
+	}
+}
+
+func WorkflowMinSideEffect(wf *Workflow, spec *ApiSpec) string {
+	minSideEffect := "read_only"
+	for _, step := range wf.Steps {
+		ep, ok := spec.Endpoints[step.Endpoint]
+		if !ok {
+			continue
+		}
+		required := MethodMinSideEffect(ep.Method)
+		if SideEffectStrength(required) > SideEffectStrength(minSideEffect) {
+			minSideEffect = required
+		}
+	}
+	return minSideEffect
+}
+
+func ValidateWorkflowToolContract(t *ToolDeclaration, wf *Workflow, spec *ApiSpec) error {
+	minSideEffect := WorkflowMinSideEffect(wf, spec)
+	if SideEffectStrength(t.SideEffect) < SideEffectStrength(minSideEffect) {
+		return fmt.Errorf("workflow tool %q side_effect %s is below workflow step maximum %s", t.Name, t.SideEffect, minSideEffect)
+	}
+	if minSideEffect != "read_only" && SensitivityStrength(t.Sensitivity) < 2 {
+		return fmt.Errorf("workflow tool %q write workflow requires sensitivity at least S2", t.Name)
+	}
+	if t.Workflow != nil && t.Workflow.BoundedExecution && (t.SideEffect == "irreversible_write" || t.Sensitivity == "S3") {
+		return fmt.Errorf("workflow tool %q bounded execution forbids S3/irreversible", t.Name)
+	}
+	return nil
+}
+
 func validateWorkflow(wf *Workflow, spec *ApiSpec, maxSteps int) error {
 	if strings.TrimSpace(wf.Name) == "" || len(wf.Name) > 256 {
 		return newError("workflow", "workflow name required")

@@ -334,6 +334,9 @@ func buildWorkflowTool(dir string, decl *Declaration, td *ToolDeclaration, spec 
 	if !ok {
 		return nil, newError("tools", "ir tool %q target workflow %q not found", td.Name, td.Target)
 	}
+	if err := ValidateWorkflowToolContract(td, wf, spec); err != nil {
+		return nil, newError("workflow", "%v", err)
+	}
 	httpCfg, err := buildHTTPExec(decl, td, spec, opts)
 	if err != nil {
 		return nil, err

@@ -142,6 +142,38 @@ func TestSpecAndWorkflowValidationErrors(t *testing.T) {
 	expectLoadError(t, dir, raw, "workflow", "not executed before")
 }
 
+func TestWorkflowRuntimeSideEffectAndSensitivityRecheck(t *testing.T) {
+	base := "http://127.0.0.1:1"
+	spec := minimalSpec(base, paramsMap(
+		endpoint("POST", "/write", nil, nil),
+		endpoint("DELETE", "/delete", nil, nil),
+	))
+	writeWF := map[string]string{"write.yaml": simpleCallWorkflow("writeflow", "test__POST__write")}
+	deleteWF := map[string]string{"delete.yaml": simpleCallWorkflow("delflow", "test__DELETE__delete")}
+	loadWith := func(wfs map[string]string, tool map[string]any) error {
+		declMap := baseDecl(base, tool)
+		dir, raw := writeIRPackage(t, spec, nil, wfs, declMap)
+		_, err := LoadPackage(dir, raw, Options{})
+		return err
+	}
+	readOnlyWrite := toolDecl("test.write", "workflow", "writeflow", "S1", "read_only")
+	if err := loadWith(writeWF, readOnlyWrite); err == nil || ErrorCategory(err) != "workflow" || !strings.Contains(err.Error(), "side_effect") {
+		t.Fatalf("read_only POST workflow must fail at load: %v", err)
+	}
+	lowSensWrite := toolDecl("test.write", "workflow", "writeflow", "S1", "reversible_write")
+	if err := loadWith(writeWF, lowSensWrite); err == nil || ErrorCategory(err) != "workflow" || !strings.Contains(err.Error(), "S2") {
+		t.Fatalf("write workflow with S1 must fail at load: %v", err)
+	}
+	okWrite := toolDecl("test.write", "workflow", "writeflow", "S2", "reversible_write")
+	if err := loadWith(writeWF, okWrite); err != nil {
+		t.Fatalf("valid S2 reversible POST workflow must load: %v", err)
+	}
+	deleteReversible := toolDecl("test.delete", "workflow", "delflow", "S2", "reversible_write")
+	if err := loadWith(deleteWF, deleteReversible); err == nil || ErrorCategory(err) != "workflow" || !strings.Contains(err.Error(), "side_effect") {
+		t.Fatalf("DELETE workflow declared reversible must fail at load: %v", err)
+	}
+}
+
 func TestCLIValidationAndDefaults(t *testing.T) {
 	base := "http://127.0.0.1:1"
 	spec := minimalSpec(base, paramsMap(endpoint("GET", "/echo", nil, nil)))

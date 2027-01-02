@@ -52,8 +52,9 @@ type httpCallSpec struct {
 }
 
 type httpCallResult struct {
-	Status int
-	Body   any
+	Status  int
+	Body    any
+	HasBody bool
 }
 
 func (h *httpExec) call(ctx context.Context, spec httpCallSpec, resolve CredentialResolver) (*httpCallResult, error) {
@@ -87,7 +88,7 @@ func (h *httpExec) call(ctx context.Context, spec httpCallSpec, resolve Credenti
 		return nil, classifyHTTPError(err)
 	}
 	defer resp.Body.Close()
-	return readHTTPResponse(resp, h.maxResponse)
+	return readHTTPResponse(resp, h.maxResponse, method)
 }
 
 func (h *httpExec) buildURL(path string, pathParams, query map[string]any) (string, error) {
@@ -243,7 +244,10 @@ func classifyHTTPError(err error) error {
 	return fail("ir_error", "http request failed")
 }
 
-func readHTTPResponse(resp *http.Response, maxBytes int) (*httpCallResult, error) {
+func readHTTPResponse(resp *http.Response, maxBytes int, method string) (*httpCallResult, error) {
+	if responseHasNoBody(method, resp.StatusCode) {
+		return &httpCallResult{Status: resp.StatusCode, Body: nil, HasBody: false}, nil
+	}
 	limited := io.LimitReader(resp.Body, int64(maxBytes)+1)
 	raw, err := io.ReadAll(limited)
 	if err != nil {
@@ -252,11 +256,24 @@ func readHTTPResponse(resp *http.Response, maxBytes int) (*httpCallResult, error
 	if len(raw) > maxBytes {
 		return nil, fail("response_too_large", "response exceeds limit")
 	}
-	var body any
-	if len(bytes.TrimSpace(raw)) > 0 {
-		if err := json.Unmarshal(raw, &body); err != nil {
-			body = nil
-		}
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return nil, fail("ir_error", "empty_response_body")
 	}
-	return &httpCallResult{Status: resp.StatusCode, Body: body}, nil
+	var body any
+	if err := json.Unmarshal(raw, &body); err != nil {
+		return nil, fail("ir_error", "invalid_json_response")
+	}
+	return &httpCallResult{Status: resp.StatusCode, Body: body, HasBody: true}, nil
+}
+
+func responseHasNoBody(method string, status int) bool {
+	if method == string(MethodHead) {
+		return true
+	}
+	switch status {
+	case http.StatusNoContent, http.StatusResetContent, http.StatusNotModified:
+		return true
+	default:
+		return false
+	}
 }
