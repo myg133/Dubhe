@@ -65,6 +65,30 @@ func validateSkillIRPackage(cfg *Config, pkg *SkillPackage, nowMs int64) error {
 	return nil
 }
 
+func (t *Touchpoint) validateIRToolContracts(nowMs int64) error {
+	if !t.cfg.IRTools.Enabled {
+		return nil
+	}
+	for _, pkg := range t.skills.CurrentPackages() {
+		if !hasIRBlock(pkg) {
+			continue
+		}
+		if err := verifySkillPack(t.cfg, pkg, nowMs); err != nil {
+			return fmt.Errorf("skill %s@%s: %w", pkg.Manifest.SkillID, pkg.Manifest.Version, err)
+		}
+		loaded, err := ir.LoadPackage(pkg.Dir, pkg.Manifest.IR, irOptions(t.cfg))
+		if err != nil {
+			return fmt.Errorf("skill %s@%s: %w", pkg.Manifest.SkillID, pkg.Manifest.Version, err)
+		}
+		for _, irTool := range loaded.Tools {
+			if _, err := t.buildIRContract(irTool); err != nil {
+				return fmt.Errorf("ir tool %s: %w", irTool.Name, err)
+			}
+		}
+	}
+	return nil
+}
+
 func (t *Touchpoint) credentialResolver() ir.CredentialResolver {
 	return func(ctx context.Context, connection, name string) (string, error) {
 		cred, err := t.ResolveCredential(ctx, CredentialRequest{

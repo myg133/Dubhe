@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -110,6 +111,76 @@ func TestWorkflowFailureStopsAndValidatesInputs(t *testing.T) {
 	invalidInput := findTool(t, pkg, "test.echo").Invoke(context.Background(), map[string]any{}, nil)
 	if invalidInput == nil || !invalidInput.IsError || !strings.Contains(invalidInput.RawText(), "invalid_params") {
 		t.Fatalf("missing required input must fail: %+v", invalidInput)
+	}
+}
+
+func TestWorkflowFailureStatusDeterminesClassification(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/html404":
+			w.Header().Set("Content-Type", "text/html")
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte("<html><body>not found page</body></html>"))
+		case "/text500":
+			w.Header().Set("Content-Type", "text/plain")
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte("upstream failure text"))
+		case "/empty404":
+			w.WriteHeader(http.StatusNotFound)
+		case "/empty500":
+			w.WriteHeader(http.StatusInternalServerError)
+		case "/text302":
+			w.Header().Set("Content-Type", "text/plain")
+			w.WriteHeader(http.StatusFound)
+			_, _ = w.Write([]byte("moved body"))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	cases := []struct {
+		name   string
+		path   string
+		status int
+		body   string
+	}{
+		{"html404", "/html404", 404, "not found page"},
+		{"text500", "/text500", 500, "upstream failure text"},
+		{"empty404", "/empty404", 404, ""},
+		{"empty500", "/empty500", 500, ""},
+		{"text302", "/text302", 302, "moved body"},
+	}
+	eps := []map[string]any{}
+	wfs := map[string]string{}
+	tools := []any{}
+	for _, tc := range cases {
+		ep := endpoint("GET", tc.path, nil, nil)
+		eps = append(eps, ep)
+		wfs[tc.name+".yaml"] = simpleCallWorkflow(tc.name, ep["id"].(string))
+		tools = append(tools, toolDecl("test."+tc.name, "workflow", tc.name, "S1", "read_only"))
+	}
+	dir, raw := writeIRPackage(t, minimalSpec(srv.URL, paramsMap(eps...)), nil, wfs, baseDecl(srv.URL, tools...))
+	pkg, err := LoadPackage(dir, raw, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			res := findTool(t, pkg, "test."+tc.name).Invoke(context.Background(), map[string]any{}, nil)
+			if res == nil || !res.IsError {
+				t.Fatalf("failure status must fail: %+v", res)
+			}
+			want := "workflow_step_failed: step \"call\" returned " + strconv.Itoa(tc.status)
+			if !strings.Contains(res.RawText(), want) {
+				t.Fatalf("expected %q, got %s", want, res.RawText())
+			}
+			if strings.Contains(res.RawText(), "invalid_json_response") || strings.Contains(res.RawText(), "empty_response_body") {
+				t.Fatalf("body parsing must not override status classification: %s", res.RawText())
+			}
+			if tc.body != "" && strings.Contains(res.RawText(), tc.body) {
+				t.Fatalf("error must not leak response body: %s", res.RawText())
+			}
+		})
 	}
 }
 

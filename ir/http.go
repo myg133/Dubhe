@@ -248,6 +248,9 @@ func readHTTPResponse(resp *http.Response, maxBytes int, method string) (*httpCa
 	if responseHasNoBody(method, resp.StatusCode) {
 		return &httpCallResult{Status: resp.StatusCode, Body: nil, HasBody: false}, nil
 	}
+	if resp.StatusCode >= 300 {
+		return &httpCallResult{Status: resp.StatusCode, Body: nil, HasBody: false}, nil
+	}
 	limited := io.LimitReader(resp.Body, int64(maxBytes)+1)
 	raw, err := io.ReadAll(limited)
 	if err != nil {

@@ -590,6 +590,33 @@ func contractWith(cc ToolContractConfig) *Touchpoint {
 	return &Touchpoint{cfg: &Config{ToolContracts: map[string]ToolContractConfig{"echo.call": cc}}}
 }
 
+func TestNewRejectsRelaxedIRContractAtStartup(t *testing.T) {
+	srv, _, _ := newEchoServer(t)
+	tmp := t.TempDir()
+	srcRoot := filepath.Join(tmp, "skills-src")
+	skillDir := writeIRSkillFiles(t, srcRoot, "echo.ir", "1.0.0", srv.URL, false)
+	keyPath, trustPath := newIRKeyAndTrust(t, tmp)
+	packDir := packIRSkill(t, skillDir, filepath.Join(tmp, "out"), keyPath, trustPath, false)
+	installSignedPack(t, packDir, srcRoot, "echo.ir", "1.0.0")
+	cfg := irTestConfig(t, srcRoot, trustPath, "echo.ir", "1.0.0")
+	cfg.ToolContracts = map[string]ToolContractConfig{
+		"echo.call": {Permissions: []string{"echo.other"}},
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("config validation must only check declared schema: %v", err)
+	}
+	tp, err := New(cfg)
+	if err == nil || !strings.Contains(err.Error(), "cannot drop IR permission") {
+		if tp != nil {
+			_ = tp.Close()
+		}
+		t.Fatalf("relaxed ir contract must reject at startup: %v", err)
+	}
+	if strings.Contains(err.Error(), "echo.other") {
+		t.Fatalf("startup error must not echo config values: %v", err)
+	}
+}
+
 func TestIRContractTighteningOnly(t *testing.T) {
 	it := baseIRContractTool()
 	empty, err := contractWith(ToolContractConfig{}).buildIRContract(it)

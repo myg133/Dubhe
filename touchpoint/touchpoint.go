@@ -173,6 +173,10 @@ func New(cfg *Config) (*Touchpoint, error) {
 		loopBusy:        map[string]bool{},
 	}
 	t.ch.init()
+	if err := t.validateIRToolContracts(time.Now().UnixMilli()); err != nil {
+		_ = st.Close()
+		return nil, err
+	}
 	if cfg.Desktop.Enabled {
 		gate, gerr := newDesktopGate(cfg, func() time.Time { return t.now() })
 		if gerr != nil {

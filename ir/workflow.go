@@ -84,7 +84,7 @@ func (w *workflowExec) run(ctx context.Context, args map[string]any, resolve Cre
 			"name": step.Name, "endpoint": step.Endpoint, "status": res.Status,
 			"body": res.Body, "body_present": res.HasBody,
 		})
-		if res.Status >= 400 {
+		if res.Status >= 300 {
 			return nil, fail("workflow_step_failed", "step %q returned %d", step.Name, res.Status)
 		}
 	}

@@ -1,6 +1,7 @@
 package ir
 
 import (
+	"log"
 	"os"
 	"os/exec"
 	"strconv"
@@ -20,6 +21,7 @@ type procStat struct {
 	pid   int
 	ppid  int
 	pgrp  int
+	sid   int
 	start string
 }
 
@@ -45,7 +47,11 @@ func readProcStat(pid int) (procStat, bool) {
 	if grerr != nil {
 		return procStat{}, false
 	}
-	return procStat{pid: pid, ppid: ppid, pgrp: pgrp, start: fields[19]}, true
+	sid, serr := strconv.Atoi(fields[3])
+	if serr != nil {
+		return procStat{}, false
+	}
+	return procStat{pid: pid, ppid: ppid, pgrp: pgrp, sid: sid, start: fields[19]}, true
 }
 
 func processIdentity(p *os.Process) string {
@@ -113,18 +119,82 @@ func procDescendants(root int, rootStart string, stats []procStat) []procStat {
 	return out
 }
 
-func procGroupMembers(root int, identity string, stats []procStat) []procStat {
-	out := []procStat{}
-	for _, st := range stats {
-		if st.pgrp != root {
-			continue
-		}
-		if st.pid == root && identity != "" && st.start != identity {
-			continue
-		}
-		out = append(out, st)
+type procGroupVerdict struct {
+	members []procStat
+	skipped int
+	kill    bool
+	reason  string
+}
+
+func callerGroupConflict(root int) (bool, string) {
+	self := os.Getpid()
+	selfStat, ok := readProcStat(self)
+	if !ok {
+		return true, "caller identity unavailable"
 	}
-	return out
+	if root <= 1 || root == self || root == selfStat.pgrp || root == selfStat.sid {
+		return true, "caller process group"
+	}
+	return false, ""
+}
+
+func verifyRootGroupLeader(root int, identity string, stats []procStat) string {
+	for _, st := range stats {
+		if st.pid != root {
+			continue
+		}
+		if st.start != identity {
+			return "root pid reused"
+		}
+		if st.pgrp != root || st.sid != root {
+			return "root is not group leader"
+		}
+		return ""
+	}
+	return ""
+}
+
+func collectGroupMembers(root int, rootStart uint64, stats []procStat) ([]procStat, int) {
+	self := os.Getpid()
+	members := make([]procStat, 0)
+	skipped := 0
+	for _, st := range stats {
+		if st.pid == self || st.pid == root {
+			continue
+		}
+		if st.pgrp != root && st.sid != root {
+			continue
+		}
+		start, err := strconv.ParseUint(st.start, 10, 64)
+		if st.pgrp != root || st.sid != root || err != nil || start < rootStart {
+			skipped++
+			continue
+		}
+		members = append(members, st)
+	}
+	return members, skipped
+}
+
+func verifyProcGroup(root int, identity string, stats []procStat) procGroupVerdict {
+	if identity == "" {
+		return procGroupVerdict{reason: "missing identity"}
+	}
+	rootStart, perr := strconv.ParseUint(identity, 10, 64)
+	if perr != nil || rootStart == 0 {
+		return procGroupVerdict{reason: "invalid identity"}
+	}
+	if conflict, reason := callerGroupConflict(root); conflict {
+		return procGroupVerdict{reason: reason}
+	}
+	if reason := verifyRootGroupLeader(root, identity, stats); reason != "" {
+		return procGroupVerdict{reason: reason}
+	}
+	members, skipped := collectGroupMembers(root, rootStart, stats)
+	return procGroupVerdict{members: members, skipped: skipped, kill: true}
+}
+
+func procGroupMembers(root int, identity string, stats []procStat) []procStat {
+	return verifyProcGroup(root, identity, stats).members
 }
 
 func killProcessList(stats []procStat) {
@@ -148,12 +218,19 @@ func killProcessTree(p *os.Process, identity string) error {
 	root := p.Pid
 	stats := scanProcStats()
 	desc := procDescendants(root, identity, stats)
-	group := procGroupMembers(root, identity, stats)
-	_ = syscall.Kill(-root, syscall.SIGKILL)
-	targets := append(desc, group...)
+	verdict := verifyProcGroup(root, identity, stats)
+	if verdict.kill {
+		if verdict.skipped > 0 {
+			log.Printf("ir: process tree group for pid %d skipped %d unverified members", root, verdict.skipped)
+		}
+		_ = syscall.Kill(-root, syscall.SIGKILL)
+	} else {
+		log.Printf("ir: process tree group kill skipped for pid %d: %s", root, verdict.reason)
+	}
+	targets := append(desc, verdict.members...)
 	killProcessList(targets)
 	if identity != "" {
-		if cur, ok := readProcStat(root); ok && cur.start == identity {
+		if cur, ok := readProcStat(root); ok && cur.start == identity && cur.pid != os.Getpid() {
 			_ = syscall.Kill(root, syscall.SIGKILL)
 		}
 	}

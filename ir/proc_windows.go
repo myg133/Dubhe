@@ -1,12 +1,17 @@
 package ir
 
 import (
+	"log"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strconv"
 	"syscall"
 	"unsafe"
+)
+
+const (
+	processQueryLimitedInformation = 0x1000
+	processTerminate               = 0x0001
 )
 
 func applyProcessGroup(cmd *exec.Cmd) error {
@@ -18,11 +23,36 @@ func applyProcessGroup(cmd *exec.Cmd) error {
 	return nil
 }
 
+func creationTimeFromHandle(h syscall.Handle) (uint64, bool) {
+	var creation, exit, kernel, user syscall.Filetime
+	if err := syscall.GetProcessTimes(h, &creation, &exit, &kernel, &user); err != nil {
+		return 0, false
+	}
+	value := uint64(creation.HighDateTime)<<32 | uint64(creation.LowDateTime)
+	if value == 0 {
+		return 0, false
+	}
+	return value, true
+}
+
+func processCreationTime(pid uint32) (uint64, bool) {
+	h, err := syscall.OpenProcess(processQueryLimitedInformation, false, pid)
+	if err != nil {
+		return 0, false
+	}
+	defer syscall.CloseHandle(h)
+	return creationTimeFromHandle(h)
+}
+
 func processIdentity(p *os.Process) string {
 	if p == nil {
 		return ""
 	}
-	return strconv.Itoa(p.Pid)
+	created, ok := processCreationTime(uint32(p.Pid))
+	if !ok {
+		return ""
+	}
+	return strconv.FormatUint(created, 10)
 }
 
 func snapshotProcesses() []syscall.ProcessEntry32 {
@@ -45,64 +75,85 @@ func snapshotProcesses() []syscall.ProcessEntry32 {
 	return out
 }
 
-func descendantPIDs(root uint32) []uint32 {
-	entries := snapshotProcesses()
+func terminateVerifiedProcess(pid uint32, rootCreation uint64) bool {
+	h, err := syscall.OpenProcess(processQueryLimitedInformation|processTerminate, false, pid)
+	if err != nil {
+		return false
+	}
+	defer syscall.CloseHandle(h)
+	created, ok := creationTimeFromHandle(h)
+	if !ok || created < rootCreation {
+		return false
+	}
+	return syscall.TerminateProcess(h, 1) == nil
+}
+
+func processTreeChildren(entries []syscall.ProcessEntry32, root uint32) (map[uint32][]uint32, bool) {
 	children := map[uint32][]uint32{}
+	rootPresent := false
 	for _, e := range entries {
 		children[e.ParentProcessID] = append(children[e.ParentProcessID], e.ProcessID)
+		if e.ProcessID == root {
+			rootPresent = true
+		}
 	}
-	seen := map[uint32]bool{root: true}
-	out := []uint32{root}
-	queue := []uint32{root}
+	return children, rootPresent
+}
+
+func killVerifiedDescendants(root uint32, rootCreation uint64, children map[uint32][]uint32) {
+	type procNode struct {
+		pid      uint32
+		creation uint64
+	}
+	self := uint32(os.Getpid())
+	queue := []procNode{{pid: root, creation: rootCreation}}
+	seen := map[uint32]bool{root: true, self: true}
+	order := []uint32{}
 	for len(queue) > 0 {
-		pid := queue[0]
+		cur := queue[0]
 		queue = queue[1:]
-		for _, child := range children[pid] {
+		for _, child := range children[cur.pid] {
 			if seen[child] {
 				continue
 			}
+			created, ok := processCreationTime(child)
+			if !ok || created < cur.creation {
+				log.Printf("ir: process tree child %d skipped: identity not verifiable", child)
+				continue
+			}
 			seen[child] = true
-			out = append(out, child)
-			queue = append(queue, child)
+			order = append(order, child)
+			queue = append(queue, procNode{pid: child, creation: created})
 		}
 	}
-	return out
-}
-
-func killPIDList(pids []uint32) {
-	self := uint32(os.Getpid())
-	for i := len(pids) - 1; i >= 0; i-- {
-		if pids[i] == self {
-			continue
-		}
-		proc, err := os.FindProcess(int(pids[i]))
-		if err == nil {
-			_ = proc.Kill()
+	for i := len(order) - 1; i >= 0; i-- {
+		if !terminateVerifiedProcess(order[i], rootCreation) {
+			log.Printf("ir: process tree child %d could not be terminated", order[i])
 		}
 	}
-}
-
-func taskkillFallback(pid int) {
-	sysRoot := os.Getenv("SystemRoot")
-	if sysRoot == "" {
-		sysRoot = "C:\\Windows"
-	}
-	taskkill := filepath.Join(sysRoot, "System32", "taskkill.exe")
-	if info, err := os.Stat(taskkill); err != nil || info.IsDir() {
-		return
-	}
-	kill := exec.Command(taskkill, "/PID", strconv.Itoa(pid), "/T", "/F")
-	kill.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-	_ = kill.Run()
 }
 
 func killProcessTree(p *os.Process, identity string) error {
 	if p == nil {
 		return nil
 	}
-	pids := descendantPIDs(uint32(p.Pid))
-	killPIDList(pids)
-	taskkillFallback(p.Pid)
+	root := uint32(p.Pid)
+	rootCreation, perr := strconv.ParseUint(identity, 10, 64)
+	if perr != nil || rootCreation == 0 {
+		log.Printf("ir: process tree kill for pid %d skipped descendants: missing or invalid identity", root)
+		_ = p.Kill()
+		return nil
+	}
+	children, rootPresent := processTreeChildren(snapshotProcesses(), root)
+	if rootPresent {
+		created, ok := processCreationTime(root)
+		if !ok || created != rootCreation {
+			log.Printf("ir: process tree kill for pid %d skipped: root pid reused", root)
+			_ = p.Kill()
+			return nil
+		}
+	}
+	killVerifiedDescendants(root, rootCreation, children)
 	_ = p.Kill()
 	return nil
 }

@@ -205,7 +205,7 @@ func TestHTTPJSONNullAndNoBodyAreDistinguishable(t *testing.T) {
 	if nullStep["body_present"] != true || nullStep["body"] != nil || nullMap["outputs_present"] != true {
 		t.Fatalf("json null must be marked present: %+v", nullMap)
 	}
-	for _, name := range []string{"test.nocontent", "test.notmodified", "test.head"} {
+	for _, name := range []string{"test.nocontent", "test.head"} {
 		t.Run(name, func(t *testing.T) {
 			res := findTool(t, pkg, name).Invoke(context.Background(), map[string]any{}, nil)
 			if res == nil || res.IsError {
@@ -219,6 +219,12 @@ func TestHTTPJSONNullAndNoBodyAreDistinguishable(t *testing.T) {
 			}
 		})
 	}
+	t.Run("test.notmodified", func(t *testing.T) {
+		res := findTool(t, pkg, "test.notmodified").Invoke(context.Background(), map[string]any{}, nil)
+		if res == nil || !res.IsError || !strings.Contains(res.RawText(), "workflow_step_failed: step \"call\" returned 304") {
+			t.Fatalf("3xx response must fail with status: %+v", res)
+		}
+	})
 }
 
 func TestHTTPNoBodyStepReferenceFailsExplicitly(t *testing.T) {
