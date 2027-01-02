@@ -1,9 +1,11 @@
 package touchpoint
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -17,6 +19,19 @@ import (
 )
 
 const maxToolTimeoutMs = 300000
+
+func decodeStrictToolSourceJSON(data []byte, dst any, label string) error {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		return toolSourceError("%s: %v", label, err)
+	}
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
+		return toolSourceError("%s: trailing data", label)
+	}
+	return nil
+}
 
 func validToolTimeoutMs(v int) bool {
 	return v >= 0 && v <= maxToolTimeoutMs
@@ -37,6 +52,16 @@ type BuiltinToolGroupConfig struct {
 	TimeoutMs           int      `json:"timeout_ms,omitempty"`
 }
 
+func (g *BuiltinToolGroupConfig) UnmarshalJSON(data []byte) error {
+	type plain BuiltinToolGroupConfig
+	var out plain
+	if err := decodeStrictToolSourceJSON(data, &out, "builtin_tools group"); err != nil {
+		return err
+	}
+	*g = BuiltinToolGroupConfig(out)
+	return nil
+}
+
 func (g BuiltinToolGroupConfig) EffectiveReadOnly() bool {
 	return g.ReadOnly == nil || *g.ReadOnly
 }
@@ -52,12 +77,32 @@ type IRToolsConfig struct {
 	MaxOutputBytes   int      `json:"max_output_bytes,omitempty"`
 }
 
+func (ir *IRToolsConfig) UnmarshalJSON(data []byte) error {
+	type plain IRToolsConfig
+	var out plain
+	if err := decodeStrictToolSourceJSON(data, &out, "ir_tools"); err != nil {
+		return err
+	}
+	*ir = IRToolsConfig(out)
+	return nil
+}
+
 type MCPUpstreamConfig struct {
 	Name       string `json:"name"`
 	URL        string `json:"url"`
 	TimeoutMs  int    `json:"timeout_ms,omitempty"`
 	Enabled    *bool  `json:"enabled,omitempty"`
 	HeadersRef string `json:"headers_ref,omitempty"`
+}
+
+func (u *MCPUpstreamConfig) UnmarshalJSON(data []byte) error {
+	type plain MCPUpstreamConfig
+	var out plain
+	if err := decodeStrictToolSourceJSON(data, &out, "mcp_upstreams entry"); err != nil {
+		return err
+	}
+	*u = MCPUpstreamConfig(out)
+	return nil
 }
 
 func (u MCPUpstreamConfig) EffectiveEnabled() bool {

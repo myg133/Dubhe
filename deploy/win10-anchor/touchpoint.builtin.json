@@ -1,0 +1,176 @@
+{
+  "touchpoint_id": "win10-host",
+  "owner_dept": "it-ops",
+  "scope": "dept-private",
+  "core_addr": "127.0.0.1:7443",
+  "data_dir": "var/win10-host",
+  "key_file": "var/win10-host/touchpoint.key",
+  "mcp_server_name": "desktop",
+  "mcp_timeout_ms": 8000,
+  "heartbeat_interval_ms": 1000,
+  "poll_interval_ms": 300,
+  "reconnect_min_ms": 500,
+  "reconnect_max_ms": 3000,
+  "max_unacked_queue": 256,
+  "pep_policy_version": "pep.v1",
+  "event_log_max_events": 1000,
+  "command_seq_window": 16,
+  "sources": [
+    {
+      "source": "win10-window",
+      "kind": "desktop-window-poll",
+      "schema_id": "desktop.window.state",
+      "schema_version": "1",
+      "priority_default": "NORMAL",
+      "sensitivity_default": "S1",
+      "quota_per_min": 20,
+      "interval_ms": 5000
+    }
+  ],
+  "skills": {
+    "source_dir": "var/win10-host/skills-src",
+    "store_dir": "var/win10-host/skills",
+    "current": {
+      "desktop_sense": "1.0.0",
+      "desktop_input": "1.0.0"
+    },
+    "watch_interval_ms": 1000,
+    "shadow": {
+      "desktop_input": {
+        "stage": "shadow_read"
+      }
+    }
+  },
+  "tool_contracts": {
+    "desktop.window_list": {
+      "permissions": [
+        "desktop.window.read"
+      ],
+      "sensitivity": "S1",
+      "rollback": "none（只读）",
+      "side_effect": "read_only",
+      "idempotent": true,
+      "tool_version": "1.0.0",
+      "tags": [
+        "desktop",
+        "window",
+        "read"
+      ]
+    },
+    "desktop.process_list": {
+      "permissions": [
+        "desktop.process.read"
+      ],
+      "sensitivity": "S1",
+      "rollback": "none（只读）",
+      "side_effect": "read_only",
+      "idempotent": true,
+      "tool_version": "1.0.0",
+      "tags": [
+        "desktop",
+        "process",
+        "read"
+      ]
+    },
+    "desktop.screenshot": {
+      "permissions": [
+        "desktop.screen.read"
+      ],
+      "sensitivity": "S1",
+      "rollback": "none（只读）",
+      "side_effect": "read_only",
+      "idempotent": true,
+      "tool_version": "1.0.0",
+      "tags": [
+        "desktop",
+        "screen",
+        "read"
+      ]
+    },
+    "desktop.mouse_click": {
+      "permissions": [
+        "desktop.input.click"
+      ],
+      "sensitivity": "S2",
+      "rollback": "none（可逆写：由流程重新操作覆盖；锚不自动回滚）",
+      "side_effect": "reversible_write",
+      "idempotent": false,
+      "tool_version": "1.0.0",
+      "tags": [
+        "desktop",
+        "input",
+        "write"
+      ]
+    },
+    "desktop.type_text": {
+      "permissions": [
+        "desktop.input.type"
+      ],
+      "sensitivity": "S2",
+      "rollback": "none（可逆写：可用文本编辑撤销覆盖；锚不自动回滚）",
+      "side_effect": "reversible_write",
+      "idempotent": false,
+      "tool_version": "1.0.0",
+      "tags": [
+        "desktop",
+        "input",
+        "write"
+      ]
+    }
+  },
+  "desktop": {
+    "enabled": true,
+    "allowed_processes": [
+      {
+        "id": "notepad",
+        "name": "Windows 记事本（白名单测试目标客户端）",
+        "exe_path": "C:\\Windows\\System32\\notepad.exe",
+        "sha256": "sha256:da5807bb0997cc6b5132950ec87eda2b33b1ac4533cf1f7a22a6f3b576ed7c5b",
+        "match_children": false
+      }
+    ],
+    "region_lock": {
+      "mode": "window",
+      "allow_displays": [
+        1
+      ]
+    },
+    "screenshot": {
+      "outside_policy": "mosaic",
+      "mask_strength": 24,
+      "temp_ttl_ms": 600000,
+      "max_pixels": 1920,
+      "output_dir": "var/win10-host/screenshots"
+    },
+    "local_rate_limit": {
+      "per_minute": 30,
+      "max_concurrent": 1
+    },
+    "desktop_estop": {
+      "latch_file": "var/win10-host/desktop-estop.latch"
+    },
+    "audit_file": "var/win10-host/desktop-audit.jsonl"
+  },
+  "transport": {
+    "mode": "mtls",
+    "ca_file": "var/win10-host/certs/ca.crt",
+    "cert_file": "var/win10-host/certs/win10-host.crt",
+    "key_file": "var/win10-host/certs/win10-host.key",
+    "server_name": "127.0.0.1",
+    "trust_domain": "agentos.local"
+  },
+  "health": {
+    "enabled": true,
+    "listen": "127.0.0.1:18089"
+  },
+  "credentials": {
+    "provider": "env"
+  },
+  "builtin_tools": {
+    "desktop": {
+      "enabled": true,
+      "read_only": true,
+      "timeout_ms": 8000
+    }
+  }
+}

@@ -1,7 +1,7 @@
 [Unit]
 Description=Agent OS Arch host OS anchor touchpoint (arch-host)
-After=network-online.target agentos-mcp-osops.service
-Wants=network-online.target agentos-mcp-osops.service
+After=network-online.target
+Wants=network-online.target
 
 [Service]
 Type=simple

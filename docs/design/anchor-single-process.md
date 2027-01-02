@@ -135,9 +135,9 @@
 
 | 来源 | 注册与发现 | 启停 | 契约与敏感度声明 | 信任与校验 |
 | --- | --- | --- | --- | --- |
-| 内置 Go 工具 | 编译期按平台文件注册描述符与 handler；启动时并入注册表；`BuildManifest` 直接枚举已启用项 | `builtin_tools.<group>.enabled` 显式启用（默认关闭，保持旧配置行为不变）；组内 `read_only` 默认 true，写工具需显式 `write_tools`/`read_only:false`；平台不支持则该组配置校验失败 fail-closed | 描述符编译期必须填齐必填契约字段；敏感度/副作用有代码内下限；`tool_contracts` 仅允许**收紧**（提高敏感度、提高副作用等级、增加权限/tags/版本），不允许降低或清空权限，否则启动校验拒绝 | 信任平台二进制（部署包签名/镜像校验/可执行文件哈希记录）；配置只做启用与领地收紧；无运行时自签 |
+| 内置 Go 工具 | 编译期按平台文件注册描述符与 handler；启动时并入注册表；`BuildManifest` 直接枚举已启用项 | `builtin_tools.<group>.enabled` 显式启用（默认关闭，保持旧配置行为不变）；组内 `read_only` 省略时默认按 true 处理，显式给出 `write_tools[]` 视为写启用（等价 `read_only:false`），仅当显式 `read_only:true` 又给 `write_tools[]` 时冲突拒绝，`read_only:false` 必须配合 `write_tools[]`；平台不支持则该组配置校验失败 fail-closed | 描述符编译期必须填齐必填契约字段；敏感度/副作用有代码内下限；`tool_contracts` 仅允许**收紧**（提高敏感度、提高副作用等级、增加权限/tags/版本），不允许降低或清空权限，否则启动校验拒绝 | 信任平台二进制（部署包签名/镜像校验/可执行文件哈希记录）；配置只做启用与领地收紧；无运行时自签 |
 | IR 驱动工具（HTTP/CLI/workflow） | skill 包内 `.x-cli/ir.json`、`.x-cli/cli.json`、`workflows/*.yaml` 随 `LoadFromSource` 读取并解析；在 `BuildManifest` 前注册 | `ir_tools.enabled`（建议默认 false；新配置显式 true）+ `skills.current` 指定当前版本；新增/切换 skill 版本经 `PublishSkills`/`source_dir` 监听热载（`touchpoint/skills_publish.go:22-129`） | 工具契约在 skill `manifest.json` 的 IR 元数据与 `tool_contracts` 中声明；缺省按最严 S3/IRREVERSIBLE；必须有 `sensitivity_confirmed=true`（草稿 LINT-10 阻断）；workflow 契约取各步骤最大值；HTTP 主机白名单、CLI 可执行哈希/固定 argv/路径/环境白名单 | 信任系统方签名：复用 `anchor/skillpack` 分层信任根（official 内置根/system-owner 本地信任库/shared 复核字段；`anchor/skillpack/trust.go:12-24,123-147`）验签且包摘要覆盖 IR 文件；`--unsigned` 仅草稿不可执行；未签名/验签失败/越包路径/未知字段/超限一律拒绝加载 |
-| 外部 MCP 上游 | 配置 `mcp_upstreams[]` 或兼容字段 `mcp_server_url`；启动/重连/发布时调用现有 `server/discover` 与 `tools/list`（`touchpoint/mcp.go:117-133`） | 每个上游独立 `enabled`（默认 true）；不可达 fail-closed，不自动切到其他上游；`mcp_server_url` 与 `mcp_upstreams[]` 同时存在时配置拒绝（避免来源歧义），或明确 legacy 作为唯一上游 | 继续沿用 MCP 注解 + `tool_contracts` 合并（`touchpoint/skills_publish.go:239-277`）；上游是外部不可信输入，注解只作提示，敏感度缺省 S3、副作用缺省最严；建议关键工具在 `tool_contracts` 显式声明 | 信任配置与网络边界（本地配置文件决定 URL/名称，核不能远程修改）；TLS 校验；2026-07-28 合规在接入第三方上游前补齐（见 §9 H/I-12） |
+| 外部 MCP 上游 | 配置 `mcp_upstreams[]` 或兼容字段 `mcp_server_url`；启动/重连/发布时调用现有 `server/discover` 与 `tools/list`（`touchpoint/mcp.go:117-133`） | 每个上游独立 `enabled`（默认 true）；不可达 fail-closed，不自动切到其他上游；`mcp_server_url` 与 `mcp_upstreams[]` **互斥**：同时存在时配置拒绝（无 legacy 优先例外，避免来源歧义） | 继续沿用 MCP 注解 + `tool_contracts` 合并（`touchpoint/skills_publish.go:239-277`）；上游是外部不可信输入，注解只作提示，敏感度缺省 S3、副作用缺省最严；建议关键工具在 `tool_contracts` 显式声明 | 信任配置与网络边界（本地配置文件决定 URL/名称，核不能远程修改）；TLS 校验；2026-07-28 合规在接入第三方上游前补齐（见 §9 H/I-12） |
 
 - **【建议】**注册顺序固定为：平台内置工具（编译期注册）→ 过滤配置启用 → 加载已安装 skill（当前版本）并解析/验签 IR → 连接已启用外部上游并拉取工具列表 → 合并、冲突检查、生成签名清单；任一步失败在启动时拒绝启动/在热载时保持旧清单不变并记录错误（对照现状 `touchpoint.Run` 重试构建清单与 `PublishSkills` 先加载后构建 `touchpoint/touchpoint.go:249-262`、`touchpoint/skills_publish.go:85-129`）。
 - **【建议】**工具发现对核仍只有 `CapabilityManifest` 一条路径；events 源仍来自 `sources[]`（`touchpoint/skills_publish.go:303-311`）。内置/IR/外部三类工具的出现/消失/契约变更都通过现有 `diffManifests` + `CapabilityManifestChanged` 上报（`touchpoint/skills_publish.go:131-201,113-127`）。
@@ -235,7 +235,7 @@
 | `builtin_tools` | 无 | 新增可选对象：按组（`osops`/`armops`/`desktop`/`simcloud`/`anchor`）配置 `enabled`（默认 false）、`read_only`（默认 true）、`write_tools[]`（或 `read_only:false` 显式列出写工具）、领地白名单（如 `allowed_units`/`allowed_restart_units`/`allowed_paths`/`allowed_logs`/`allowed_services`）、`state_file`、`timeout_ms` | 缺省全关；旧配置不启用任何内置工具，行为不变；桌面领地仍沿用既有 `desktop` 配置块 |
 | `ir_tools` | 无 | 新增可选对象：`enabled`（默认 false）、`trust_file`（system-owner/shared 信任库路径）、可选全局主机白名单/限额 | 缺省关闭；开启后仅加载当前已签名 skill 包内 IR 工具 |
 | `mcp_upstreams[]` | 无（R-12 仅设计，`system-design.md:396`） | 新增可选数组：`{name, url, timeout_ms?, enabled?, headers_ref?}`；名称唯一且非保留名；每上游独立健康/超时/熔断/启停、不自动切换 | 缺省空；列表存在时不允许同时设置 `mcp_server_url`；启用上游不可达启动 fail-closed（保留现有 `Run` 重试语义或直接启动失败，见 §10 风险） |
-| `desktop` / `perception` / `skills` / `tool_contracts` / `sources` / `transport` / `health` / `resilience` / `credentials` / `sandbox` / `retention` / `observability` | 既有（`touchpoint/config.go:15-46`） | **只增不改**：保留字段与语义；`skills` 增加 IR 文件随包加载（不新增必填字段）；`health`/`readyz` 检查项扩展见 §6.4；`tool_contracts` 对内置工具只收紧不放宽，对 IR 工具作为契约声明/覆盖，对外部上游保持旧规则 | 旧配置零改动可加载 |
+| `desktop` / `perception` / `skills` / `tool_contracts` / `sources` / `transport` / `health` / `resilience` / `credentials` / `sandbox` / `retention` / `observability` | 既有（`touchpoint/config.go:15-46`） | **只增不改**：保留字段与语义；`skills` 增加 IR 文件随包加载（不新增必填字段）；`health`/`readyz` 检查项扩展见 §6.4；`tool_contracts` 配置不得降低契约下限（内置工具仅允许收紧、不允许放宽或清空权限/敏感度/副作用/幂等/回滚/tags/tool_version），对 IR 工具作为契约声明/覆盖，对外部上游保持旧规则 | 旧配置零改动可加载 |
 
 ### 6.2 校验与错误码（【建议】）
 
@@ -245,7 +245,7 @@
 ### 6.3 向后兼容与只增不改原则（【建议】）
 
 - **【建议】**协议层：`tp.v1` 语义、字段编号、错误码、Task/Manifest/Receipt/审计格式一律不变；`ToolContract.mcp_server`/`mcp_tool_name` 语义仍为「实际路由/来源与工具名」，只是来源可以是内置组、`ir` 或外部上游名；`CapabilityManifest` 结构不变；不新增 proto 字段（如需来源类型展示，用 `tags[]` 派生或文档约定，不改线）。
-- **【建议】**配置层：只新增可选字段，不删除/不改名旧字段；解析器继续忽略未知字段（现有 `json.Unmarshal` 行为，`touchpoint/config.go:161-178`）；旧配置（有 `mcp_server_url`、无新字段）在新二进制下与旧二进制行为等价（工具清单、源名、契约、健康检查语义）。
+- **【建议】**配置层：只新增可选字段，不删除/不改名旧字段；未知字段口径统一为「顶层 legacy 配置字段继续忽略未知字段（现有 `json.Unmarshal` 行为，`touchpoint/config.go:161-178`），新增工具源块 `builtin_tools.<group>`、`mcp_upstreams[]` 元素、`ir_tools` 内部严格拒绝未知字段（ERR-CFG-32）」；旧配置（有 `mcp_server_url`、无新字段）在新二进制下与旧二进制行为等价（工具清单、源名、契约、健康检查语义）。
 - **【建议】**skill 层：旧 skill 包不改即可迁移（内置工具名/源名沿用旧 `osops`/`armops`/`desktop`/`simcloud`）；新增 IR 是可选能力（需 `ir_tools.enabled` + 签名包）；`bound_mcp_server` 仍必填，LINT-04 修订为按来源匹配。
 - **【建议】**核侧：不需要改 `core/registry` 校验、编排、治理或北向协议；最多在文档/控制台展示中标注工具来源（可选派生）。
 
@@ -406,7 +406,7 @@
 
 | 刀 | 范围（建议） | 依赖 | 验收点（可核对） |
 | --- | --- | --- | --- |
-| K1 配置与工具源抽象 | 可选 `mcp_server_url`、新增 `builtin_tools`/`ir_tools`/`mcp_upstreams[]` 字段与校验（ERR-CFG-10 修订、ERR-CFG-32 新增）；抽 `tool.Registry` 骨架；把现有外部 MCP 客户端包装成第一个来源；`BuildManifest`/`PEP`/`readyz` 接入注册表但仅旧来源启用时行为不变 | 无 | 旧配置回归测试全过（manifest 工具/契约/源名不变）；新配置校验正负例；无工具源/双字段冲突/未知字段拒绝；`/readyz` 新检查项；文档不需要产品改动之外的变更 |
+| K1 配置与工具源抽象 | 可选 `mcp_server_url`、新增 `builtin_tools`/`ir_tools`/`mcp_upstreams[]` 字段与校验（ERR-CFG-10 修订、ERR-CFG-32 新增）；抽 `tool.Registry` 骨架；把现有外部 MCP 客户端包装成第一个来源；`BuildManifest`/`PEP`/`readyz` 接入注册表但仅旧来源启用时行为不变 | 无 | 旧配置回归测试全过（manifest 工具/契约/源名不变）；新配置校验正负例；无工具源/双字段冲突/新工具源块未知字段拒绝（顶层 legacy 字段保持忽略）；`/readyz` 新检查项；文档不需要产品改动之外的变更 |
 | K2 内置只读 OS/ARM 工具 + 直读系统层 | 平台文件注册 `osops`/`armops` 只读内置工具；Linux `/proc`/`/sys`/statfs/systemd D-Bus/journal 文件（及 journal D-Bus）直读；同步改造 `os_perceiver`/`arm_perceiver` 去掉只读子进程；`builtin_tools` 启用/只读默认/契约下限/冲突拒绝；配置迁移样例（arch/arm）与测试 fixture | K1 | 假 FS/D-Bus 单测与注入失败 runner 断言无子进程；arch/arm 配置加载后 manifest 与旧 7/6 工具逐项一致；禁用/不支持平台 fail-closed；事件源正常；PEP 路由内置工具通过统一授权链 |
 | K3 IR 运行时（HTTP/CLI/workflow）+ 签名校验 | Go IR 结构（与 x-cli 最小集共用）、skill 包 `.x-cli/` 加载/校验/IR linter 新规则、HTTP 执行器（主机白名单/超时/响应上限/凭据注入/禁重定向）、CLI 执行器（固定 argv/哈希/路径/环境白名单/进程树/超时/输出上限/脱敏）、workflow 执行器（顺序/DAG/`$input`/`$steps`/失败语义/步数与时限预算）、`ir_tools.enabled` 与 `skillpack.Verify` 信任根验签、热载/历史版本/包摘要覆盖 | K1（K2 可并行，若 K3 需要复用系统读取无关） | AC-05/AC-06/AC-07 相关用例；x-cli fixture 全绿；未签名/篡改拒绝；热载后 `CapabilityManifestChanged` 与清单更新；旧 skill 包不受影响；不引入 cgo/Rust/新外部依赖（如需依赖另行评审） |
 | K4 内置桌面 + simcloud + 写工具与桌面门合并 | 抽取/复用 `desktop.Service`、`simcloud.Cloud`；平台文件把 `desktop`/`simcloud` 注册为内置组（Windows 完整，Linux X11 尽力、Wayland 降级，其他平台 fail-closed）；桌面门留在 PEP 并测试 `estop/shadow/rate/territory/TOCTOU`；`osops.restart_unit` 写工具按次子进程+精确 sudoers/白名单+持久化幂等；simcloud 状态文件与锚内事件源；写操作两阶段意图/结果建议落地或明确沿用现有审计链方案 | K2、K3（桌面工具复用平台层，IR CLI 执行器可复用进程树/输出限额） | Windows 假平台/现有 desktop 测试适配全过；Linux 编译与假平台测试；desktop 负例（领外/影子/急停/限速/TOCTOU）保持；simcloud 迁移前后状态连续；写工具审批/幂等/审计/对账 |

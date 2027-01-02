@@ -238,6 +238,15 @@ func runCommand(dir, name string, args ...string) (string, error) {
 	return text, nil
 }
 
+func selfCheckConfigs(dir string) error {
+	for _, rel := range []string{"deploy/touchpoint.json", "deploy/touchpoint.single-process.example.json"} {
+		if _, err := touchpoint.Load(filepath.Join(dir, filepath.FromSlash(rel))); err != nil {
+			return fmt.Errorf("%s: %w", rel, err)
+		}
+	}
+	return nil
+}
+
 func selfCheck(p *plan, dir string) (string, *ExitError) {
 	if out, err := runCommand(dir, "go", "build", "./..."); err != nil {
 		return "", &ExitError{Code: 5, Message: "self-check go build failed: " + err.Error() + "\n" + out}
@@ -246,7 +255,7 @@ func selfCheck(p *plan, dir string) (string, *ExitError) {
 		return "", &ExitError{Code: 5, Message: "self-check go test failed: " + err.Error() + "\n" + out}
 	}
 	cfgPath := filepath.Join(dir, "deploy", "touchpoint.json")
-	if _, err := touchpoint.Load(cfgPath); err != nil {
+	if err := selfCheckConfigs(dir); err != nil {
 		return "", &ExitError{Code: 5, Message: "self-check touchpoint config invalid: " + err.Error()}
 	}
 	passedBaseline := 0

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
 
@@ -472,7 +473,7 @@ func (t *Touchpoint) pepExecute(ctx context.Context, cmd *pb.Command) *pb.Receip
 		if callErr != nil {
 			permit.failure()
 			r.Outcome = "failed"
-			r.Reason = toolCallErrorReason(callErr, callCtx)
+			r.Reason = toolCallErrorReasonFor(callErr, callCtx, t.isNewUpstreamTool(cmd.ToolName))
 		} else if res.IsError {
 			permit.failure()
 			r.Outcome = "failed"
@@ -547,11 +548,33 @@ func (t *Touchpoint) finalizeIdempotency(cmd *pb.Command, isWrite bool, argsDige
 }
 
 func toolCallErrorReason(callErr error, callCtx context.Context) string {
+	return toolCallErrorReasonFor(callErr, callCtx, false)
+}
+
+func toolCallErrorReasonFor(callErr error, callCtx context.Context, newUpstream bool) string {
 	if callErr != nil && strings.HasPrefix(callErr.Error(), "tool_panic") {
 		return "tool_panic"
 	}
 	if errors.Is(callErr, context.DeadlineExceeded) || (callCtx != nil && errors.Is(callCtx.Err(), context.DeadlineExceeded)) {
 		return "tool_timeout"
+	}
+	if newUpstream {
+		var cfgErr *toolSourceConfigError
+		if errors.As(callErr, &cfgErr) {
+			msg := cfgErr.Error()
+			switch {
+			case strings.Contains(msg, "credential unavailable"):
+				return "mcp_error: credential_unavailable"
+			case strings.Contains(msg, "credential invalid"):
+				return "mcp_error: credential_invalid"
+			default:
+				return "mcp_error: credential"
+			}
+		}
+		var urlErr *url.Error
+		if errors.As(callErr, &urlErr) && !errors.Is(urlErr, errMCPRedirect) {
+			return "mcp_error: unreachable"
+		}
 	}
 	return sanitizedMCPErrorReason(callErr)
 }

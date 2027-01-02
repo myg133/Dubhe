@@ -1,0 +1,62 @@
+{
+  "touchpoint_id": "simcloud",
+  "owner_dept": "it-ops",
+  "scope": "dept-private",
+  "core_addr": "127.0.0.1:7443",
+  "data_dir": "/var/lib/agentos/simcloud-tp",
+  "key_file": "/var/lib/agentos/simcloud-tp/touchpoint.key",
+  "mcp_server_url": "http://127.0.0.1:18083/mcp",
+  "mcp_server_name": "simcloud",
+  "mcp_timeout_ms": 3000,
+  "transport": {
+    "mode": "mtls",
+    "ca_file": "/etc/agentos/ca.crt",
+    "cert_file": "/etc/agentos/simcloud.crt",
+    "key_file": "/etc/agentos/simcloud.key",
+    "server_name": "localhost",
+    "trust_domain": "hub-b.agentos.local"
+  },
+  "sources": [
+    {
+      "source": "simcloud.inventory",
+      "kind": "alert-poll",
+      "url": "http://127.0.0.1:18083",
+      "schema_id": "simcloud.inventory",
+      "schema_version": "1",
+      "priority_default": "NORMAL",
+      "sensitivity_default": "S1",
+      "quota_per_min": 60
+    }
+  ],
+  "skills": {
+    "source_dir": "/etc/agentos/skills-simcloud",
+    "store_dir": "/var/lib/agentos/simcloud-tp/skills",
+    "current": {
+      "instance.create": "1.0.0",
+      "instance.list": "1.0.0",
+      "instance.terminate": "1.0.0"
+    }
+  },
+  "tool_contracts": {
+    "simcloud.instance_create": {
+      "permissions": ["simcloud.instance.create"],
+      "sensitivity": "S1",
+      "rollback": "terminate instance via instance.terminate (double approval + strong confirmation) or restore state snapshot",
+      "side_effect": "reversible_write",
+      "idempotent": true
+    },
+    "simcloud.instance_list": {
+      "permissions": ["simcloud.instance.read"],
+      "sensitivity": "S0",
+      "rollback": "none",
+      "side_effect": "read_only"
+    },
+    "simcloud.instance_terminate": {
+      "permissions": ["simcloud.instance.terminate"],
+      "sensitivity": "S2",
+      "rollback": "none (irreversible for simulated instance state)",
+      "side_effect": "irreversible_write",
+      "idempotent": true
+    }
+  }
+}

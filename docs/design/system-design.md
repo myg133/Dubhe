@@ -1997,7 +1997,7 @@ Web 控制台（MOD-27，MS-07，web/console）：总览 · 事件流与漏斗 �
 | ERR-CFG-07 | `config: unknown inference provider "<p>"` | provider 非白名单 |
 | ERR-CFG-08 | `parse config <path>: <err>` | `core.json` JSON 解析失败 |
 | ERR-CFG-09 | `load core key: <err>` / `open store <path>: <err>` | 密钥/存储初始化失败（进程退出） |
-| ERR-CFG-10 | `touchpoint: touchpoint_id|owner_dept|core_addr|data_dir|mcp_server_url is required`；`touchpoint: at least one source is required` | 触点配置缺必填 |
+| ERR-CFG-10 | `touchpoint: touchpoint_id|owner_dept|core_addr|data_dir is required`；`touchpoint: at least one source is required` | 触点配置缺必填（`mcp_server_url` 已改为可选并移出必填列表） |
 | ERR-CFG-11 | `parse touchpoint config <path>: <err>` | `touchpoint.json` 解析失败 |
 | ERR-CFG-12 | `control listen <addr>: <err>` / `grpc listen <err>` | 监听失败（进程启动失败） |
 | ERR-CFG-13 | `config: unknown approval mode "<m>"` | `approval.mode` 非 `precheck`/`pep` |
@@ -2019,6 +2019,7 @@ Web 控制台（MOD-27，MS-07，web/console）：总览 · 事件流与漏斗 �
 | ERR-CFG-29 | `touchpoint: credentials.provider "<p>" is not implemented; use "env" or inject a CredentialProvider` | R-08 星锚凭证提供方配置了未实现的 `vault`/`kms` 或未知值（启动失败；仅留接口，无厂商 SDK） | 否（修配置/后续注入适配器） |
 | ERR-CFG-30 | `config: bridge ...`（`bridge.enabled` 时缺 `northbound_listen`/非法 `bridge_id`/重复或非法 `peers[]`/公钥非法/`allowed_depts` 为空/`delegate_allowed_skills` 非空时缺 `delegate_dept` 或 `delegate_scope`/生产模式非 https 端点/`touchpoint_id` 冲突等） | R-19 星桥配置非法（启动失败；`bridge` 配置默认关闭，旧配置不受影响） | 否（修配置） |
 | ERR-CFG-31 | `config: security.callback_push ...`（负数/越界阈值、`enabled=true` 但未配置 `northbound_listen`、`allow_private=true` 但 `allowed_private_hosts` 为空、白名单条目格式非法（通配符/scheme/路径/端口越界/数字简写主机）、`allowed_ports` 为空/越界/重复、`ca_file` 缺失或非 PEM 等） | R-21 星门下行回调推送配置非法（启动失败；`security.callback_push` 默认关闭，旧配置不受影响） | 否（修配置） |
+| ERR-CFG-32 | `touchpoint: ERR-CFG-32: ...`（`at least one tool source is required`、`mcp_server_url` 与 `mcp_upstreams` 同时设置、`mcp_upstreams`/`builtin_tools`/`ir_tools` 字段非法或未知字段、内置组平台不支持/白名单非法/写工具未列出、`mcp_timeout_ms` 或各 `timeout_ms` 越界 `0..300000`、内置契约被配置放宽、工具名冲突、`no tools available` 等） | 触点工具源/工具契约配置非法（启动失败；legacy `mcp_server_url` 与旧配置不受影响） | 否（修配置） |
 
 #### 北向网关（MS-06 已实现，`ERR-CN-xx`）与身份/传输（MS-05 已实现，`ERR-AUTH-xx`）
 

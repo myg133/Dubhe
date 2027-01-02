@@ -358,7 +358,7 @@ func (c *Config) Validate() error {
 		return errors.New("touchpoint: data_dir is required")
 	}
 	if c.MCPTimeoutMs < 0 || c.MCPTimeoutMs > maxToolTimeoutMs {
-		return fmt.Errorf("touchpoint: mcp_timeout_ms must be within 0..%d", maxToolTimeoutMs)
+		return toolSourceError("mcp_timeout_ms must be within 0..%d", maxToolTimeoutMs)
 	}
 	if noConfiguredSources(c) {
 		return errors.New("touchpoint: at least one source is required")

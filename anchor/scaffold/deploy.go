@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"agentos/tool"
 )
 
 func jsonIndent(v any) ([]byte, error) {
@@ -69,8 +71,9 @@ func buildTouchpointConfig(p *plan) map[string]any {
 			"server_name":  "localhost",
 			"trust_domain": "agentos.local",
 		},
-		"health":      map[string]any{"enabled": true, "listen": fmt.Sprintf("127.0.0.1:%d", p.healthPort)},
-		"credentials": map[string]any{"provider": "env"},
+		"health":        map[string]any{"enabled": true, "listen": fmt.Sprintf("127.0.0.1:%d", p.healthPort)},
+		"credentials":   map[string]any{"provider": "env"},
+		"builtin_tools": generatedBuiltinToolsSample(),
 	}
 	if p.tmpl.ID == "ui" {
 		base := uiInstallRoot(p)
@@ -86,6 +89,39 @@ func buildTouchpointConfig(p *plan) map[string]any {
 			"trust_domain": "agentos.local",
 		}
 		cfg["desktop"] = buildUIDesktopConfig(p)
+	}
+	return cfg
+}
+
+func generatedBuiltinToolsSample() map[string]any {
+	out := map[string]any{}
+	for _, name := range []string{"osops", "armops", "desktop", "simcloud"} {
+		out[name] = map[string]any{
+			"enabled":    false,
+			"read_only":  true,
+			"timeout_ms": 300000,
+		}
+	}
+	return out
+}
+
+func exampleUpstreamName(p *plan) string {
+	if tool.ReservedSourceName(p.mcpServerName) {
+		return "local-upstream"
+	}
+	return p.mcpServerName
+}
+
+func buildSingleProcessExampleConfig(p *plan) map[string]any {
+	cfg := buildTouchpointConfig(p)
+	delete(cfg, "mcp_server_url")
+	cfg["mcp_upstreams"] = []any{
+		map[string]any{
+			"name": exampleUpstreamName(p), "url": fmt.Sprintf("http://127.0.0.1:%d/mcp", p.port), "timeout_ms": 5000, "enabled": true,
+		},
+		map[string]any{
+			"name": "external-sample", "url": "https://mcp.example.invalid/mcp", "enabled": false, "timeout_ms": 300000, "headers_ref": "auth/main",
+		},
 	}
 	return cfg
 }
@@ -211,6 +247,10 @@ func buildReadme(p *plan) string {
 		b.WriteString("3. MCP 端点：`POST /mcp`（`server/discover` 2026-07-28、`tools/list`、`tools/call`），健康端点：`GET /healthz`、`GET /readyz`。\n")
 		b.WriteString("4. 部署：把二进制装到 `/opt/agentos/bin/" + p.opts.ID + "-mcp`，配置装到 `/etc/agentos/" + p.opts.ID + "/`，skill 目录放到 `/opt/agentos/anchors/" + p.opts.ID + "/skills`；用非 root 账号 `agentos-tp` 运行，systemd 单元默认带加固项（`NoNewPrivileges=true`、`ProtectSystem`、空 `CapabilityBoundingSet=`）；若清单含 sudo 命令则单元改为 `NoNewPrivileges=false` 且不写空 bounding set，若声明 capabilities 则写入对应 `CapabilityBoundingSet=`/`AmbientCapabilities=`（详见 CLI 包装路径说明）。\n\n")
 	}
+	b.WriteString("## 单进程工具源与迁移样例\n\n")
+	b.WriteString("- `deploy/touchpoint.json` 保持 legacy `mcp_server_url` 兼容入口；`deploy/touchpoint.single-process.example.json` 给出单进程对照：移除 `mcp_server_url`，改用可选 `mcp_upstreams[]`（`{name,url,timeout_ms?,enabled?,headers_ref?}`），并保留 `builtin_tools` 样例。\n")
+	b.WriteString("- `builtin_tools` 样例覆盖 `osops`/`armops`/`desktop`/`simcloud`：默认 `enabled=false`、`read_only=true`，写工具默认不暴露（仅显式 `write_tools` 或 `read_only:false` 才启用）；`timeout_ms` 合法区间为 `0..300000`，超过 300000 启动校验拒绝（ERR-CFG-32），升级前先只读核对现网 `mcp_timeout_ms` 与各 `timeout_ms`。\n")
+	b.WriteString("- 外部上游写法示例：`mcp_upstreams[{name,url,timeout_ms,enabled,headers_ref:\"auth/main\"}]`；`headers_ref` 只写凭据名（每次 RPC 经本地凭据提供方解析为 HTTP 头），不写明文头或令牌；`mcp_upstreams` 与 legacy `mcp_server_url` 互斥。\n\n")
 	b.WriteString("## 领地与白名单\n\n")
 	b.WriteString("- 编辑 `deploy/anchor-policy.json` 填写允许的服务/路径/目标/SQL 模板/命令白名单与主机白名单；空白名单 fail-closed，领地外一律拒绝。\n")
 	b.WriteString("- 所有工具在锚侧独立校验来源、参数与领地；星核不能远程改写本地策略。\n")
@@ -279,6 +319,11 @@ func addDeployFiles(files map[string][]byte, p *plan) error {
 		return err
 	}
 	files["deploy/touchpoint.json"] = tpRaw
+	singleRaw, err := jsonIndent(buildSingleProcessExampleConfig(p))
+	if err != nil {
+		return err
+	}
+	files["deploy/touchpoint.single-process.example.json"] = singleRaw
 	coreRaw, err := jsonIndent(buildCoreSnippet(p))
 	if err != nil {
 		return err

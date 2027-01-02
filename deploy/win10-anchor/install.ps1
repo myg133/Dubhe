@@ -21,10 +21,8 @@ if (-not $NoBuild) {
     }
     & go -C $Worktree build -o (Join-Path $binDir "touchpointd.exe") ./cmd/touchpointd
     if ($LASTEXITCODE -ne 0) { throw "build touchpointd failed" }
-    & go -C $Worktree build -o (Join-Path $binDir "agentos-mcp-desktop.exe") ./cmd/agentos-mcp-desktop
-    if ($LASTEXITCODE -ne 0) { throw "build agentos-mcp-desktop failed" }
 }
-Copy-Item -Force (Join-Path $PSScriptRoot "touchpoint.json") (Join-Path $runtime "touchpoint.json")
+Copy-Item -Force (Join-Path $PSScriptRoot "touchpoint.builtin.json") (Join-Path $runtime "touchpoint.json")
 $skillNames = @("desktop_sense", "desktop_input")
 foreach ($name in $skillNames) {
     $dst = Join-Path $skillsSrc $name
@@ -40,8 +38,6 @@ $user = "$env:USERDOMAIN\$env:USERNAME"
 $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
 $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
-$mcpAction = New-ScheduledTaskAction -Execute (Join-Path $binDir "agentos-mcp-desktop.exe") -Argument "-config var/win10-host/touchpoint.json -addr 127.0.0.1:18087" -WorkingDirectory $rootFull
 $tpAction = New-ScheduledTaskAction -Execute (Join-Path $binDir "touchpointd.exe") -Argument "-config var/win10-host/touchpoint.json" -WorkingDirectory $rootFull
-Register-ScheduledTask -TaskName "AgentOS-Win10DesktopMCP" -Action $mcpAction -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
 Register-ScheduledTask -TaskName "AgentOS-Win10Touchpoint" -Action $tpAction -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
-Write-Output "registered tasks AgentOS-Win10DesktopMCP and AgentOS-Win10Touchpoint under $user (RunLevel Limited, Interactive)"
+Write-Output "registered task AgentOS-Win10Touchpoint under $user (RunLevel Limited, Interactive)"

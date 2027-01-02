@@ -1,9 +1,11 @@
 # simcloud 模拟云星锚部署说明（R-24）
 
-`simcloud` 是业务系统类星锚（模拟 IT 部门云资源），由两部分组成：
+`simcloud` 是业务系统类星锚（模拟 IT 部门云资源），当前布局由两部分组成：
 
 - `agentos-mcp-simcloud`：独立 MCP server 进程，持有模拟云实例状态（本地状态文件/内存对象），提供工具 `simcloud.instance_create` / `simcloud.instance_list` / `simcloud.instance_terminate`；仅监听回环地址，不触碰任何真实云账号或资源。
 - `touchpointd`：按既有触点模式加载 `deploy/simcloud/skills/` 三个 skill 包（`instance.create@1.0.0`、`instance.list@1.0.0`、`instance.terminate@1.0.0`）并连接星核。
+
+单进程迁移（K6）：legacy 模板见 `deploy/simcloud/touchpoint.json`（保留 `mcp_server_url` 与旧 MCP 进程，供阶段 1 与回滚）；单进程模板见 `deploy/simcloud/touchpoint.builtin.json`（移除 `mcp_server_url`，启用 `builtin_tools.simcloud` 并保留 `state_file=/var/lib/agentos/simcloud/state.json`，默认 `read_only:true` 只暴露只读 `simcloud.instance_list`，写工具 `simcloud.instance_create`/`simcloud.instance_terminate` 需显式 `read_only:false` + `write_tools` 才暴露；事件源改为锚内 `simcloud-inventory-poll`）。对照与回滚步骤见 `deploy/anchor-single-process-migration.md`；升级前须只读核对现网 `mcp_timeout_ms` 与各 `timeout_ms`（硬上限 `300000`，超限启动失败 `ERR-CFG-32`），命令见该说明第 3 节。
 
 本刀仅在本地完成实现与验证，**不部署**；部署到 hub-b（IT 核）由下一刀双机实测统一执行。以下是给下一刀的部署要点。
 
@@ -25,7 +27,7 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o bin/touchpointd ./cm
 
 1. 模拟云状态目录：`/var/lib/agentos/simcloud`（属主 `agentos-tp`，0750），状态文件 `/var/lib/agentos/simcloud/state.json`。首次启动不存在时自动创建；损坏的文件会让 MCP server 启动即失败（fail-closed），需人工处理。
 2. skill 包源：将 `deploy/simcloud/skills/` 下三个版本目录复制到 `/etc/agentos/skills-simcloud/`（保持 `instance.create/1.0.0/`、`instance.list/1.0.0/`、`instance.terminate/1.0.0/` 的 `manifest.json`、`procedure.json`、`SKILL.md` 结构，0644/0755 root:root）。该目录只放 simcloud 三个 skill，避免其他触点技能混入清单。
-3. 触点配置 `/etc/agentos/touchpoint-simcloud.json`（模板见下，实际 `core_addr` 与证书路径按 hub-b 星核监听与 CA 填写）：
+3. 触点配置 `/etc/agentos/touchpoint-simcloud.json`：legacy 模板见 `deploy/simcloud/touchpoint.json`（下面为等价示例，实际 `core_addr` 与证书路径按 hub-b 星核监听与 CA 填写）；单进程模板见 `deploy/simcloud/touchpoint.builtin.json`。
 
 ```json
 {
@@ -99,31 +101,12 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o bin/touchpointd ./cm
 
 ## 3. systemd 单元建议
 
-`/etc/systemd/system/agentos-mcp-simcloud.service`：
-
-```ini
-[Unit]
-Description=Agent OS simcloud simulated cloud MCP server
-After=network.target
-
-[Service]
-User=agentos-tp
-Group=agentos-tp
-ExecStart=/opt/agentos/bin/agentos-mcp-simcloud -addr 127.0.0.1:18083 -state /var/lib/agentos/simcloud/state.json
-Restart=on-failure
-RestartSec=2
-
-[Install]
-WantedBy=multi-user.target
-```
-
-`/etc/systemd/system/agentos-touchpoint-simcloud.service`：
+单进程模板只保留一个 unit（配置由 `deploy/simcloud/touchpoint.builtin.json` 安装为 `/etc/agentos/touchpoint-simcloud.json`，旧 `agentos-mcp-simcloud` unit 停用并保留为阶段 1/回滚备份）：
 
 ```ini
 [Unit]
 Description=Agent OS simcloud star anchor touchpoint
-After=network.target agentos-mcp-simcloud.service
-Wants=agentos-mcp-simcloud.service
+After=network.target
 
 [Service]
 User=agentos-tp

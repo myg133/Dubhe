@@ -6,7 +6,7 @@
 
 | 组件 | 二进制/来源 | 说明 |
 | --- | --- | --- |
-| 桌面向导工具集（MCP server） | `cmd/agentos-mcp-desktop` → `var/win10-host/bin/agentos-mcp-desktop.exe` | 127.0.0.1:18087/mcp；5 个工具：`desktop.window_list`、`desktop.process_list`、`desktop.screenshot`（READ_ONLY/S1）、`desktop.mouse_click`、`desktop.type_text`（REVERSIBLE_WRITE/S2） |
+| 桌面向导工具集（内置组 `builtin_tools.desktop` 单进程） | 编译进 `cmd/touchpointd` → `var/win10-host/bin/touchpointd.exe` | 单进程模板 `touchpoint.builtin.json`：`read_only:true` 默认 3 个只读工具 `desktop.window_list`、`desktop.process_list`、`desktop.screenshot`（READ_ONLY/S1）；写工具 `desktop.mouse_click`/`desktop.type_text`（REVERSIBLE_WRITE/S2）默认不暴露，需显式 `read_only:false` + `write_tools`；legacy `touchpoint.json` 保留旧 `agentos-mcp-desktop`（127.0.0.1:18087/mcp，5 个工具）供阶段 1/回滚 |
 | 锚运行时（PEP/通道/技能/审计） | `cmd/touchpointd` → `var/win10-host/bin/touchpointd.exe` | 经回环 `127.0.0.1:7443` mTLS 连接本机 cabin1；health 127.0.0.1:18089 |
 | 桌面能力模块 | `desktop/`（`config/policy/mask/service/args/gate/platform_windows/platform`） | 白名单配置与校验、进程树归属、z-order 遮罩/裁剪、Windows API 适配（EnumWindows/GetWindowThreadProcessId/QueryFullProcessImageNameW/GetProcessTimes/CreateDIBSection+BitBlt/WindowFromPoint/SendInput/OpenInputDesktop）、锚侧桌面门 |
 | 事件源 | `desktop-window-poll`（`touchpoint/desktop_presence.go`） | 默认 5s 轮询白名单窗口集合变化，发出 `desktop.window.state`（S1）；在本机已产生事件并进入 situation |
@@ -37,7 +37,7 @@ touchpointd 在 PEP 中、审批检查之前对 `desktop.*` 命令执行本地�
 
 ## 4. 部署（本机，Windows 10 10.0.19045，会话 1）
 
-- **最小权限方案评估**：Windows 服务运行在 session 0，无法截屏/注入输入（设计 §3.5），因此不采用服务账户；新建专用本地标准账号虽可行但需要管理员创建且需该账号交互登录才有桌面会话，本机为单人开发机不具备无人值守切换条件。等价最小权限方案：以当前 UAC 过滤后的非提权令牌（实测 `Elevated=False`，session 1，无管理员提权）运行，由两个计划任务在登录时启动：`AgentOS-Win10DesktopMCP`、`AgentOS-Win10Touchpoint`，均为 `LogonType=Interactive`、`RunLevel=Limited`、`AtLogOn`，工作目录 `D:\Projects\agent_OS`，输出重定向由任务计划托管。`touchpointd` 与 `agentos-mcp-desktop` 启动时调用 `desktop.EnsureLeastPrivilege()`，检测到提权管理员/root 直接拒绝启动。
+- **最小权限方案评估**：Windows 服务运行在 session 0，无法截屏/注入输入（设计 §3.5），因此不采用服务账户；新建专用本地标准账号虽可行但需要管理员创建且需该账号交互登录才有桌面会话，本机为单人开发机不具备无人值守切换条件。等价最小权限方案：以当前 UAC 过滤后的非提权令牌（实测 `Elevated=False`，session 1，无管理员提权）运行，单进程模板只注册一个计划任务：`AgentOS-Win10Touchpoint`，`LogonType=Interactive`、`RunLevel=Limited`、`AtLogOn`，工作目录 `D:\Projects\agent_OS`，输出重定向由任务计划托管；旧 `AgentOS-Win10DesktopMCP` 任务停用并保留为阶段 1/回滚入口（本机当前自启已禁用，不恢复）。`touchpointd` 启动时调用 `desktop.EnsureLeastPrivilege()`，检测到提权管理员/root 直接拒绝启动。
 - **证书与身份**：由 cabin1 本地 CA（`var/cabin1/certs/ca.crt`/`ca.key`）签发 `win10-host` 客户端证书（ECDSA P-256，serial `2e475e84df99f39b923c039e53adbb10`，有效期 2026-12-30 至 2027-03-30，SAN `URI:spiffe://agentos.local/touchpoint/win10-host`，OU=`kind=touchpoint/owner_dept=it-ops/scope=dept-private`），存放 `var/win10-host/certs/win10-host.crt|.key`、`ca.crt`；同证书复制到 `var/cabin1/certs/win10-host.crt` 供 cert_monitor 监控。锚 ed25519 公钥 pin `1D1T4DF2FWyNstRzq6fbuCuFpbL5eB73NE+emGAcmMU=` 写入 cabin1 `expected_touchpoints`。
 - **cabin1 注册变更**（`var/cabin1/core.json`，备份 `core.json.pre-win10-anchor`）：仅追加 `expected_touchpoints` win10-host 条目、`security.cert_monitor.certs` win10-host 条目、`inference.anspire.tier_map."desktop-vision"="glm-5.3-flash"`；测试窗口临时把 `inference.anspire.max_sensitivity` 由 S1 提到 S2 以允许 S2 写技能任务通过网关，测试后已恢复 S1。
 - **影子模式**：`skills.current` 同时登记 `desktop_sense@1.0.0`（只读 S1，可执行）与 `desktop_input@1.0.0`（S2，已安装但 `skills.shadow.desktop_input.stage=shadow_read`，写工具在 PEP 被 `shadow_mode_read_only` 拒绝）。第一刀仅做一次审批门控实测（临时改 `stage=approval_gated` 并重启 touchpointd，完成后已恢复 `shadow_read`）；后续放开写操作需本地管理员修改 `touchpoint.json` 并重启锚，星核无远程修改入口。
@@ -80,3 +80,9 @@ touchpointd 在 PEP 中、审批检查之前对 `desktop.*` 命令执行本地�
 - 会话级审批（`DesktopSessionGrant`，一次批准 N 步）、区域锁定 `rect/display` 模式、`window_focus`/`mouse_drag`/`key_press`/`mouse_scroll`、剪贴板工具（默认关闭）、高敏本地确认（TR-23）、按 skill 写预算未在本刀实现。
 - Windows 基础 OS 工具（服务/事件日志只读）与事件源仅落地 `desktop-window-poll`；Authenticode 签名强制校验未实现（当前路径+SHA-256+启动时间+会话+进程树）。
 - 事件源轮询首次基线若窗口数为 0 不发事件，窗口出现后发出 `desktop.window.state`；已在 situation 验证。
+
+## 8. 单进程迁移样例（K6）
+
+- legacy 模板 `touchpoint.json` 保持 `mcp_server_url` 指向旧 `agentos-mcp-desktop`，继续可用；单进程模板见同目录 `touchpoint.builtin.json`：移除 `mcp_server_url`，启用 `builtin_tools.desktop`（`read_only:true`，默认只暴露 `desktop.window_list`/`desktop.process_list`/`desktop.screenshot`，`desktop.mouse_click`/`desktop.type_text` 写工具不暴露；需要时显式 `read_only:false` + `write_tools`）。
+- 迁移到外部上游或自定义 `mcp_upstreams[]`（含 `headers_ref`）与两阶段切换/回滚见 `deploy/anchor-single-process-migration.md`。
+- 升级前只读核对现网 `mcp_timeout_ms` 与各 `timeout_ms`（硬上限 `300000`，超限启动失败 `ERR-CFG-32`）；Windows 只读核对命令见 `deploy/anchor-single-process-migration.md` 第 3 节。win10 桌面锚仍必须在交互式桌面会话（session 1）运行，不要恢复已禁用的 `AgentOS-Win10DesktopMCP` 自启任务。

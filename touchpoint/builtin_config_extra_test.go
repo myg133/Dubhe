@@ -80,7 +80,7 @@ func TestBuiltinDesktopConfigRequiresDesktopBlock(t *testing.T) {
 	if err := relaxed.Validate(); err != nil {
 		t.Fatalf("relaxed contract config passes schema validation until startup: %v", err)
 	}
-	if _, err := New(relaxed); err == nil || !strings.Contains(err.Error(), "cannot lower sensitivity") {
-		t.Fatalf("relaxed builtin contract must be rejected at startup: %v", err)
+	if _, err := New(relaxed); err == nil || !strings.Contains(err.Error(), "cannot lower sensitivity") || !strings.Contains(err.Error(), "ERR-CFG-32") || !isToolSourceConfigError(err) {
+		t.Fatalf("relaxed builtin contract must be rejected at startup with ERR-CFG-32: %v", err)
 	}
 }

@@ -6,7 +6,7 @@
 
 | 组件 | 源/产物 | 说明 |
 | --- | --- | --- |
-| 轻量工具集 MCP server | `cmd/agentos-mcp-armops` → `/opt/agentos/bin/agentos-mcp-armops` | 127.0.0.1:18086/mcp；6 个只读工具（全部 READ_ONLY / S1） |
+| 内置工具组（单进程） | `cmd/touchpointd`（编译入 `builtin_tools.armops`） | 单进程模板 `touchpoint.builtin.json`：6 个只读工具（全部 READ_ONLY / S1）；旧 `cmd/agentos-mcp-armops`（127.0.0.1:18086/mcp）与 `touchpoint.json` 保留为阶段 1/回滚 legacy 入口 |
 | 锚运行时 | `cmd/touchpointd` → `/opt/agentos/bin/touchpointd` | mTLS 连接 `192.168.31.156:7443`（cabin1）；health 127.0.0.1:18085 |
 | 轻量能力包 | `armops/`（`fs.go`/`parse.go`/`armops.go` + `mcpserver/`） | 解析 /proc、/sys、df、白名单日志尾部（脱敏）、服务白名单（proc comm + init.d 存在性） |
 | 事件源 | `touchpoint/arm_perceiver.go` + 既有 `host-memory-poll` | `arm-mem`（/proc/meminfo 水位，复用既有 host-memory-poll）、`arm-power-net`（电池/网络状态采样与变化）、`arm-cron`（crontab 摘要变化） |
@@ -56,7 +56,7 @@
 | --- | --- | --- | --- |
 | `cron @reboot` | chroot 内 `crond` 实际在运行（pid 7792，`/run/crond.pid`），开机/启动 cron 时自动拉起；无需额外 shell | 只在 cron 启动时触发，不能守护崩溃；`@reboot` 只在 cron 守护启动时执行（cron 已运行后插入不会立即生效） | 作为**开机自启**入口：`/etc/cron.d/agentos-arm-anchor`（0644 root:root）内容 `@reboot root /bin/su -s /bin/sh agentos-tp -c /opt/agentos/bin/start-anchor.sh >/dev/null 2>&1` |
 | `setsid nohup` + 双 fork | 立即生效、脱离 SSH 会话与进程组、退出 shell 不杀进程；`start-anchor.sh` 幂等（有 pid 文件且进程活着则跳过） | 无崩溃守护、无开机自启 | 作为**立即启动与幂等拉起**入口，且被 `cron @reboot` 复用 |
-| 二选一结论 | 单独 `setsid` 缺开机自启；单独 `@reboot` 缺即时拉起与崩溃守护 | | **组合**：`start-anchor.sh`（setsid nohup 拉 `run-anchor.sh`）+ `run-anchor.sh` 无限循环守护 `agentos-mcp-armops` 与 `touchpointd`（每 5s 检查，退出即重启，TERM/INT 优雅停止）+ `/etc/cron.d/agentos-arm-anchor` 的 `@reboot` 调 `start-anchor.sh`。不碰 PM2（避免触碰其已管理的 EasyTier/xray 等应用与 dump 状态）。 |
+| 二选一结论 | 单独 `setsid` 缺开机自启；单独 `@reboot` 缺即时拉起与崩溃守护 | | **组合**：`start-anchor.sh`（setsid nohup 拉 `run-anchor.sh`）+ `run-anchor.sh` 无限循环守护单个 `touchpointd`（每 5s 检查，退出即重启，TERM/INT 优雅停止）+ `/etc/cron.d/agentos-arm-anchor` 的 `@reboot` 调 `start-anchor.sh`。不碰 PM2（避免触碰其已管理的 EasyTier/xray 等应用与 dump 状态）。旧 `agentos-mcp-armops` 二进制/脚本仅备份用于阶段 1/回滚。 |
 
 - 运行身份：`su -s /bin/sh agentos-tp -c '/opt/agentos/bin/start-anchor.sh'`，以 `agentos-tp` 运行，非 root；补充组 `adm`（读白名单日志）与 `3003(aid_inet)`（Android 内核要求创建 socket 的组）；只监听 `127.0.0.1:18085` / `127.0.0.1:18086`，出站仅 TCP 到 `192.168.31.156:7443`。
 - 资源约束：`run-anchor.sh` 设置 `GOMAXPROCS=1`、`GOMEMLIMIT=64MiB`（手机常驻进程，压内存峰值）；`AGENTOS_OBSERVABILITY_LOG_FILE=/var/lib/agentos/observability.log.jsonl`。
@@ -79,3 +79,9 @@
 
 - 仅安装只读技能（全部 S1，READ_ONLY 工具），无任何写工具与 `service_control`；第一刀不放开任何写操作。
 - 后续若需受控写（白名单服务 start/stop/restart）需新增独立 S2 工具与 skill、审批与本地限速/急停，按影子期对账达标后逐级放开。
+
+## 5. 单进程迁移样例（K6）
+
+- legacy 模板 `touchpoint.json` 保持 `mcp_server_url` 指向旧 `agentos-mcp-armops`，继续可用；单进程模板见同目录 `touchpoint.builtin.json`：移除 `mcp_server_url`，启用 `builtin_tools.armops`（`read_only:true`，只读组不接受写工具；`allowed_logs`/`allowed_services` 缺省使用内置白名单）。
+- 迁移到外部上游或自定义 `mcp_upstreams[]`（含 `headers_ref`）与两阶段切换/回滚见 `deploy/anchor-single-process-migration.md`。
+- 升级前只读核对现网 `mcp_timeout_ms` 与各 `timeout_ms`（硬上限 `300000`，超限启动失败 `ERR-CFG-32`）；核对命令见 `deploy/anchor-single-process-migration.md` 第 3 节。

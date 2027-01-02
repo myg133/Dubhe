@@ -254,7 +254,7 @@ func (t *Touchpoint) BuildManifest(ctx context.Context) error {
 		return err
 	}
 	if len(toolList) == 0 {
-		return errors.New("touchpoint: no tools available")
+		return toolSourceError("no tools available")
 	}
 	manifest := t.buildManifestProto(toolList)
 	if err := sign.PrepareManifest(t.kp, manifest); err != nil {
