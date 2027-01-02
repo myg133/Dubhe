@@ -52,35 +52,21 @@ func (t *Touchpoint) skillSourceFingerprint() string {
 	if root == "" {
 		return ""
 	}
-	skills, err := os.ReadDir(root)
-	if err != nil {
-		return ""
-	}
-	for _, s := range skills {
-		if !s.IsDir() {
-			continue
+	_ = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
 		}
-		vers, err := os.ReadDir(filepath.Join(root, s.Name()))
-		if err != nil {
-			continue
+		info, ierr := d.Info()
+		if ierr != nil {
+			return nil
 		}
-		for _, v := range vers {
-			if !v.IsDir() {
-				continue
-			}
-			files, err := os.ReadDir(filepath.Join(root, s.Name(), v.Name()))
-			if err != nil {
-				continue
-			}
-			for _, f := range files {
-				info, err := f.Info()
-				if err != nil {
-					continue
-				}
-				b.WriteString(s.Name() + "/" + v.Name() + "/" + f.Name() + "|" + strconv.FormatInt(info.ModTime().UnixNano(), 10) + "|" + strconv.FormatInt(info.Size(), 10) + "\n")
-			}
+		rel, rerr := filepath.Rel(root, path)
+		if rerr != nil {
+			return nil
 		}
-	}
+		b.WriteString(filepath.ToSlash(rel) + "|" + strconv.FormatInt(info.ModTime().UnixNano(), 10) + "|" + strconv.FormatInt(info.Size(), 10) + "\n")
+		return nil
+	})
 	return b.String()
 }
 
@@ -97,11 +83,21 @@ func (t *Touchpoint) PublishSkills(ctx context.Context, currentUpdates map[strin
 	for k, v := range currentUpdates {
 		current[k] = v
 	}
-	if err := t.skills.LoadFromSource(t.cfg.Skills.SourceDir, current); err != nil {
+	oldCurrent := cloneStringMap(t.cfg.Skills.Current)
+	snapshot := t.skills.snapshot()
+	if err := t.skills.LoadFromSourceChecked(t.cfg.Skills.SourceDir, current, func(pkg *SkillPackage) error {
+		if !t.cfg.IRTools.Enabled {
+			return nil
+		}
+		return validateSkillIRPackage(t.cfg, pkg, t.now().UnixMilli())
+	}); err != nil {
+		t.skills.restore(snapshot)
 		return oldVersion, oldVersion, err
 	}
 	t.cfg.Skills.Current = current
 	if err := t.BuildManifest(ctx); err != nil {
+		t.skills.restore(snapshot)
+		t.cfg.Skills.Current = oldCurrent
 		return oldVersion, oldVersion, err
 	}
 	newManifest := t.manifestSnapshot()
@@ -224,15 +220,23 @@ func hasSource(m *pb.CapabilityManifest, name string) bool {
 	return false
 }
 
-func (t *Touchpoint) BuildManifest(ctx context.Context) error {
-	if t.cfg.IRTools.Enabled {
-		return errors.New("touchpoint: ir tool source is not available")
+func cloneStringMap(in map[string]string) map[string]string {
+	out := map[string]string{}
+	for k, v := range in {
+		out[k] = v
 	}
+	return out
+}
+
+func (t *Touchpoint) BuildManifest(ctx context.Context) error {
 	contracts := map[string]*pb.ToolContract{}
 	manifests := t.skills.CurrentManifests()
 	reg := tool.NewRegistry()
 	toolList := make([]*pb.ToolContract, 0, len(manifests))
 	if err := t.buildBuiltinTools(reg, contracts, &toolList); err != nil {
+		return err
+	}
+	if err := t.buildIRTools(reg, contracts, &toolList); err != nil {
 		return err
 	}
 	if len(t.upstreams) > 0 {

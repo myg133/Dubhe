@@ -129,7 +129,12 @@ func New(cfg *Config) (*Touchpoint, error) {
 		return nil, err
 	}
 	sm := NewSkillManager(kp, cfg.Skills.StoreDir)
-	if err := sm.LoadFromSource(cfg.Skills.SourceDir, cfg.Skills.Current); err != nil {
+	if err := sm.LoadFromSourceChecked(cfg.Skills.SourceDir, cfg.Skills.Current, func(pkg *SkillPackage) error {
+		if !cfg.IRTools.Enabled {
+			return nil
+		}
+		return validateSkillIRPackage(cfg, pkg, time.Now().UnixMilli())
+	}); err != nil {
 		_ = st.Close()
 		return nil, fmt.Errorf("load skills: %w", err)
 	}

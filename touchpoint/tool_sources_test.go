@@ -224,8 +224,8 @@ func TestBuildManifestIRSourceFailsClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = tp.Close() })
-	if err := tp.BuildManifest(context.Background()); err == nil || !strings.Contains(err.Error(), "ir tool source") {
-		t.Fatalf("ir source must fail closed in K1: %v", err)
+	if err := tp.BuildManifest(context.Background()); err == nil || !strings.Contains(err.Error(), "no tools available") {
+		t.Fatalf("ir source with no signed ir package must fail closed: %v", err)
 	}
 }
 

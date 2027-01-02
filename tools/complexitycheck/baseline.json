@@ -1515,13 +1515,6 @@
     {
       "file": "touchpoint/skills.go",
       "package": "touchpoint",
-      "function": "(*SkillManager).LoadFromSource",
-      "cyclomatic": 31,
-      "cognitive": 68
-    },
-    {
-      "file": "touchpoint/skills.go",
-      "package": "touchpoint",
       "function": "(*SkillManager).PruneHistory",
       "cyclomatic": 17,
       "cognitive": 31
@@ -1546,13 +1539,6 @@
       "function": "(*Store).Cleanup",
       "cyclomatic": 41,
       "cognitive": 116
-    },
-    {
-      "file": "touchpoint/skills_publish.go",
-      "package": "touchpoint",
-      "function": "(*Touchpoint).skillSourceFingerprint",
-      "cyclomatic": 11,
-      "cognitive": 22
     },
     {
       "file": "touchpoint/skills_publish.go",

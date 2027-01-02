@@ -14,6 +14,7 @@ import (
 	"sync"
 	"unicode"
 
+	"agentos/anchor/loopcheck"
 	"agentos/shared/sign"
 	pb "agentos/var/gen/proto/touchpoint/v1"
 )
@@ -107,29 +108,12 @@ type SkillManifest struct {
 	AllowedProcesses  []string               `json:"allowed_processes,omitempty"`
 	AllowedRegions    []string               `json:"allowed_regions,omitempty"`
 	RegionLock        json.RawMessage        `json:"region_lock,omitempty"`
+	IR                json.RawMessage        `json:"ir,omitempty"`
 }
 
-type BoundsHintManifest struct {
-	MaxSteps      int   `json:"max_steps"`
-	MaxActions    int   `json:"max_actions"`
-	MaxChars      int   `json:"max_chars"`
-	MaxRetries    int   `json:"max_retries"`
-	TimeBudgetMs  int64 `json:"time_budget_ms"`
-	StepTimeoutMs int64 `json:"step_timeout_ms"`
-	TTLMs         int64 `json:"ttl_ms"`
-}
+type BoundsHintManifest = loopcheck.BoundsHintManifest
 
-type FunctionToolManifest struct {
-	Name           string             `json:"name"`
-	Description    string             `json:"description,omitempty"`
-	ParamsSchema   json.RawMessage    `json:"params_schema"`
-	ResultSchema   string             `json:"result_schema,omitempty"`
-	Postconditions []string           `json:"postconditions,omitempty"`
-	EvidenceTypes  []string           `json:"evidence_types,omitempty"`
-	AllowedActions []string           `json:"allowed_actions,omitempty"`
-	BoundsHint     BoundsHintManifest `json:"bounds_hint"`
-	ModelRef       string             `json:"model_ref,omitempty"`
-}
+type FunctionToolManifest = loopcheck.FunctionToolManifest
 
 type SkillPackage struct {
 	Manifest      SkillManifest
@@ -170,80 +154,179 @@ func NewSkillManager(kp *sign.KeyPair, storeDir string) *SkillManager {
 	}
 }
 
+type skillManagerSnapshot struct {
+	versions map[string]map[string]*SkillPackage
+	current  map[string]string
+}
+
+func (m *SkillManager) snapshot() skillManagerSnapshot {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	s := skillManagerSnapshot{versions: map[string]map[string]*SkillPackage{}, current: map[string]string{}}
+	for id, vers := range m.versions {
+		cp := map[string]*SkillPackage{}
+		for v, pkg := range vers {
+			cp[v] = pkg
+		}
+		s.versions[id] = cp
+	}
+	for id, v := range m.current {
+		s.current[id] = v
+	}
+	return s
+}
+
+func (m *SkillManager) restore(s skillManagerSnapshot) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.versions = s.versions
+	m.current = s.current
+}
+
+func (m *SkillManager) CurrentPackages() []*SkillPackage {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	ids := make([]string, 0, len(m.current))
+	for id := range m.current {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	out := make([]*SkillPackage, 0, len(ids))
+	for _, id := range ids {
+		ver := m.current[id]
+		if pkg := m.versions[id][ver]; pkg != nil {
+			out = append(out, pkg)
+		}
+	}
+	return out
+}
+
 func (m *SkillManager) LoadFromSource(srcDir string, current map[string]string) error {
-	if srcDir != "" {
-		if err := os.MkdirAll(m.storeDir, 0o755); err != nil {
-			return err
-		}
-		entries, err := os.ReadDir(srcDir)
-		if err != nil {
-			if !os.IsNotExist(err) {
-				return fmt.Errorf("read skill source dir %s: %w", srcDir, err)
-			}
-		}
-		for _, skillEnt := range entries {
-			if !skillEnt.IsDir() {
-				continue
-			}
-			skillID := skillEnt.Name()
-			verEntries, err := os.ReadDir(filepath.Join(srcDir, skillID))
-			if err != nil {
-				return err
-			}
-			for _, verEnt := range verEntries {
-				if !verEnt.IsDir() {
-					continue
-				}
-				version := verEnt.Name()
-				target := filepath.Join(m.storeDir, skillID, version)
-				if _, err := os.Stat(target); err == nil {
-					continue
-				}
-				if err := copyDir(filepath.Join(srcDir, skillID, version), target); err != nil {
-					_ = os.RemoveAll(target)
-					return fmt.Errorf("install skill %s@%s: %w", skillID, version, err)
-				}
-			}
-		}
-	} else if err := os.MkdirAll(m.storeDir, 0o755); err != nil {
+	return m.LoadFromSourceChecked(srcDir, current, nil)
+}
+
+func (m *SkillManager) LoadFromSourceChecked(srcDir string, current map[string]string, check func(*SkillPackage) error) error {
+	if err := m.syncSourceToStore(srcDir); err != nil {
 		return err
 	}
+	loaded, exists, err := m.loadStorePackages(check)
+	if err != nil || !exists {
+		return err
+	}
+	return m.commitLoadedPackages(loaded, current)
+}
 
-	loaded := map[string]map[string]*SkillPackage{}
-	skillDirs, err := os.ReadDir(m.storeDir)
+func (m *SkillManager) syncSourceToStore(srcDir string) error {
+	if srcDir == "" {
+		return os.MkdirAll(m.storeDir, 0o755)
+	}
+	if err := os.MkdirAll(m.storeDir, 0o755); err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(srcDir)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil
 		}
+		return fmt.Errorf("read skill source dir %s: %w", srcDir, err)
+	}
+	for _, skillEnt := range entries {
+		if !skillEnt.IsDir() {
+			continue
+		}
+		if err := m.installSkillSourceDir(srcDir, skillEnt.Name()); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (m *SkillManager) installSkillSourceDir(srcDir, skillID string) error {
+	verEntries, err := os.ReadDir(filepath.Join(srcDir, skillID))
+	if err != nil {
 		return err
+	}
+	for _, verEnt := range verEntries {
+		if !verEnt.IsDir() {
+			continue
+		}
+		version := verEnt.Name()
+		target := filepath.Join(m.storeDir, skillID, version)
+		if _, err := os.Stat(target); err == nil {
+			continue
+		}
+		source := filepath.Join(srcDir, skillID, version)
+		if ok, err := materializePackVersion(source, skillID, version, target); err != nil {
+			return fmt.Errorf("install skill %s@%s: %w", skillID, version, err)
+		} else if ok {
+			continue
+		}
+		if err := copyDir(source, target); err != nil {
+			_ = os.RemoveAll(target)
+			return fmt.Errorf("install skill %s@%s: %w", skillID, version, err)
+		}
+	}
+	return nil
+}
+
+func (m *SkillManager) loadStorePackages(check func(*SkillPackage) error) (map[string]map[string]*SkillPackage, bool, error) {
+	loaded := map[string]map[string]*SkillPackage{}
+	skillDirs, err := os.ReadDir(m.storeDir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, false, nil
+		}
+		return nil, false, err
 	}
 	for _, se := range skillDirs {
 		if !se.IsDir() {
 			continue
 		}
-		skillID := se.Name()
-		verDirs, err := os.ReadDir(filepath.Join(m.storeDir, skillID))
+		if err := m.loadSkillVersions(se.Name(), check, loaded); err != nil {
+			return nil, false, err
+		}
+	}
+	return loaded, true, nil
+}
+
+func (m *SkillManager) loadSkillVersions(skillID string, check func(*SkillPackage) error, loaded map[string]map[string]*SkillPackage) error {
+	verDirs, err := os.ReadDir(filepath.Join(m.storeDir, skillID))
+	if err != nil {
+		return err
+	}
+	for _, ve := range verDirs {
+		if !ve.IsDir() {
+			continue
+		}
+		pkg, err := m.loadCheckedPackage(skillID, ve.Name(), check)
 		if err != nil {
 			return err
 		}
-		for _, ve := range verDirs {
-			if !ve.IsDir() {
-				continue
-			}
-			pkg, err := loadPackage(filepath.Join(m.storeDir, skillID, ve.Name()))
-			if err != nil {
-				return fmt.Errorf("load skill %s@%s: %w", skillID, ve.Name(), err)
-			}
-			if pkg.Manifest.SkillID != skillID || pkg.Manifest.Version != ve.Name() {
-				return fmt.Errorf("skill package %s@%s: manifest id/version mismatch (%s@%s)", skillID, ve.Name(), pkg.Manifest.SkillID, pkg.Manifest.Version)
-			}
-			if loaded[skillID] == nil {
-				loaded[skillID] = map[string]*SkillPackage{}
-			}
-			loaded[skillID][ve.Name()] = pkg
+		if loaded[skillID] == nil {
+			loaded[skillID] = map[string]*SkillPackage{}
+		}
+		loaded[skillID][ve.Name()] = pkg
+	}
+	return nil
+}
+
+func (m *SkillManager) loadCheckedPackage(skillID, version string, check func(*SkillPackage) error) (*SkillPackage, error) {
+	pkg, err := loadPackage(filepath.Join(m.storeDir, skillID, version))
+	if err != nil {
+		return nil, fmt.Errorf("load skill %s@%s: %w", skillID, version, err)
+	}
+	if pkg.Manifest.SkillID != skillID || pkg.Manifest.Version != version {
+		return nil, fmt.Errorf("skill package %s@%s: manifest id/version mismatch (%s@%s)", skillID, version, pkg.Manifest.SkillID, pkg.Manifest.Version)
+	}
+	if check != nil {
+		if cerr := check(pkg); cerr != nil {
+			return nil, fmt.Errorf("skill %s@%s: %w", skillID, version, cerr)
 		}
 	}
+	return pkg, nil
+}
 
+func (m *SkillManager) commitLoadedPackages(loaded map[string]map[string]*SkillPackage, current map[string]string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.versions = loaded
@@ -257,7 +340,6 @@ func (m *SkillManager) LoadFromSource(srcDir string, current map[string]string) 
 		}
 		m.current[skillID] = ver
 	}
-
 	for skillID, vers := range loaded {
 		if _, ok := m.current[skillID]; ok {
 			continue
@@ -445,6 +527,16 @@ func (m *SkillManager) Scripts() []ScriptPackage {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ToolName < out[j].ToolName })
 	return out
+}
+
+func (m *SkillManager) packageFor(skillID string) *SkillPackage {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	ver, ok := m.current[skillID]
+	if !ok {
+		return nil
+	}
+	return m.versions[skillID][ver]
 }
 
 func (m *SkillManager) AllScripts() []ScriptPackage {

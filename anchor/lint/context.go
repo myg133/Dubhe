@@ -73,6 +73,7 @@ type manifest struct {
 	AllowedProcesses     []string          `json:"allowed_processes"`
 	AllowedRegions       []string          `json:"allowed_regions"`
 	RegionLock           json.RawMessage   `json:"region_lock"`
+	IR                   json.RawMessage   `json:"ir"`
 	Status               string            `json:"status"`
 	SensitivityConfirmed *bool             `json:"sensitivity_confirmed"`
 	PermissionsConfirmed *bool             `json:"permissions_confirmed"`

@@ -1,0 +1,49 @@
+{
+  "tools": [
+    {
+      "name": "demo_echo",
+      "description": "Echo a message as JSON",
+      "command": "demo-echo",
+      "subcommand": [
+        "echo"
+      ],
+      "args": [
+        {
+          "name": "message",
+          "description": "Message to echo",
+          "flag": "--message",
+          "shorthand": "-m",
+          "position": null,
+          "required": true,
+          "default": null,
+          "schema": {
+            "name": "string",
+            "description": null,
+            "json_schema": {
+              "type": "string"
+            }
+          },
+          "repeatable": false
+        },
+        {
+          "name": "count",
+          "description": "Repeat count",
+          "flag": null,
+          "shorthand": null,
+          "position": 0,
+          "required": false,
+          "default": null,
+          "schema": {
+            "name": "integer",
+            "description": null,
+            "json_schema": {
+              "type": "integer"
+            }
+          },
+          "repeatable": false
+        }
+      ],
+      "output": "json"
+    }
+  ]
+}

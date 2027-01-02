@@ -3,10 +3,41 @@ package lint
 import (
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
-
-	"agentos/core/inference"
 )
+
+const (
+	lintMaxStepRefTokenLen  = 96
+	lintMaxStepRefPathDepth = 4
+	lintMaxStepRefsPerStep  = 16
+)
+
+type lintStepRef struct {
+	Step int
+	Path []string
+}
+
+var lintStepRefPattern = regexp.MustCompile(`^step\.([1-9][0-9]{0,2})\.result((?:\.[A-Za-z_][A-Za-z0-9_]{0,63}){1,4})$`)
+
+func parseLintStepRefToken(tok string) (lintStepRef, error) {
+	if len(tok) > lintMaxStepRefTokenLen {
+		return lintStepRef{}, fmt.Errorf("step reference %q exceeds %d characters", tok, lintMaxStepRefTokenLen)
+	}
+	m := lintStepRefPattern.FindStringSubmatch(tok)
+	if m == nil {
+		return lintStepRef{}, fmt.Errorf("invalid step reference %q; use step.<N>.result.<field>[.<field>]", tok)
+	}
+	n, err := strconv.Atoi(m[1])
+	if err != nil || n < 1 {
+		return lintStepRef{}, fmt.Errorf("invalid step number in %q", tok)
+	}
+	segs := strings.Split(strings.TrimPrefix(m[2], "."), ".")
+	if len(segs) < 1 || len(segs) > lintMaxStepRefPathDepth {
+		return lintStepRef{}, fmt.Errorf("step reference %q exceeds max field depth %d", tok, lintMaxStepRefPathDepth)
+	}
+	return lintStepRef{Step: n, Path: segs}, nil
+}
 
 var templateVarPattern = regexp.MustCompile(`\{\{\s*([^{}]+?)\s*\}\}`)
 var templateTokenPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)*$`)
@@ -322,7 +353,7 @@ func checkSensitiveParam(i int, key string, val any) error {
 }
 
 func checkStepRefToken(stepIndex int, tok string, count *int) error {
-	ref, err := inference.ParseStepRefToken(tok)
+	ref, err := parseLintStepRefToken(tok)
 	if err != nil {
 		return fmt.Errorf("steps[%d]: %v", stepIndex, err)
 	}
@@ -330,8 +361,8 @@ func checkStepRefToken(stepIndex int, tok string, count *int) error {
 		return fmt.Errorf("steps[%d]: reference %q must target a preceding step 1..%d", stepIndex, tok, stepIndex)
 	}
 	*count++
-	if *count > inference.MaxStepRefsPerStep {
-		return fmt.Errorf("steps[%d]: more than %d step references", stepIndex, inference.MaxStepRefsPerStep)
+	if *count > lintMaxStepRefsPerStep {
+		return fmt.Errorf("steps[%d]: more than %d step references", stepIndex, lintMaxStepRefsPerStep)
 	}
 	return nil
 }

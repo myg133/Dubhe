@@ -1,0 +1,35 @@
+# auth.yaml 示例 —— x-cli skill session bootstrap
+#
+# 用法：复制此文件为 auth.yaml，填上后端的登录信息。
+# auth.yaml 本身不进 git（明文 creds），本模板进 git。
+#
+# 详见项目根 AGENTS.md 以及 meta-skill 的 scope.md / auth-patterns.md。
+version: 1
+token:
+  # 选项 A：静态 token（等价 --auth-bearer）
+  # kind: bearer
+  # bearer: "eyJhbGc..."
+
+  # 选项 B：启动时自动登录（推荐）
+  # 注意：serde flatten 让 LoginConfig 字段内联到 token 下面，没有 login: 包装
+  kind: login
+  request:
+    # 缺省 = 用 skill 的 base-url 拼 /login
+    # url: "https://api.example.com/api/v1/security/login"
+    method: POST
+    headers:
+      Content-Type: application/json
+    body:
+      # 明文 creds —— dev/demo 限定
+      username: "admin"
+      password: "REPLACE_ME"
+  response:
+    # 默认 access_token；dotted path 表达嵌套字段
+    token_path: "access_token"
+    # expires_in_path: "expires_in"
+    # refresh_token_path: "refresh_token"
+  refresh:
+    # 401 时自动 re-login + retry，默认 true
+    on_401: true
+    # 主动 refresh 按 expires_in 提前续（v0.1 不实现）
+    proactive: false

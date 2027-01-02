@@ -1,0 +1,25 @@
+tools:
+  - name: demo_echo
+    description: Echo a message as JSON
+    command: demo-echo
+    subcommand:
+      - echo
+    args:
+      - name: message
+        description: Message to echo
+        flag: --message
+        shorthand: -m
+        required: true
+        schema:
+          name: string
+          json_schema:
+            type: string
+      - name: count
+        description: Repeat count
+        position: 0
+        required: false
+        schema:
+          name: integer
+          json_schema:
+            type: integer
+    output: json

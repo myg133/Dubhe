@@ -4,7 +4,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"agentos/touchpoint"
+	"agentos/anchor/loopcheck"
 )
 
 func loopRuleOutcome(ctx *evalCtx, p *pkg, ruleID string) RuleOutcome {
@@ -12,7 +12,7 @@ func loopRuleOutcome(ctx *evalCtx, p *pkg, ruleID string) RuleOutcome {
 	if err != nil {
 		return failOutcome("manifest.json unreadable: "+err.Error(), p.relPath(ctx, "manifest.json"), 0, "fix manifest.json")
 	}
-	results := touchpoint.LintSkillLoopRules(p.Dir, raw)
+	results := loopcheck.LintSkillLoopRules(p.Dir, raw)
 	for _, r := range results {
 		if r.RuleID != ruleID {
 			continue

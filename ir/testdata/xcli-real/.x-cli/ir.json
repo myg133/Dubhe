@@ -1,0 +1,808 @@
+{
+  "title": "Pet Store API",
+  "version": "1.0.0",
+  "description": "极简示例 API，用于测试 x-cli 的端到端流程。\n包含 2 个业务域：pet 和 store。\n",
+  "base_url": "https://petstore.example.com/v1",
+  "domains": [
+    {
+      "name": "pet",
+      "description": null,
+      "endpoint_ids": [
+        "pet__get__pets",
+        "pet__post__pets",
+        "pet__get__pets_petId"
+      ]
+    },
+    {
+      "name": "store",
+      "description": null,
+      "endpoint_ids": [
+        "store__post__store_orders",
+        "store__get__store_orders_orderId"
+      ]
+    }
+  ],
+  "endpoints": {
+    "pet__get__pets": {
+      "id": "pet__get__pets",
+      "domain": "pet",
+      "method": "GET",
+      "path": "/pets",
+      "operation_id": "listPets",
+      "summary": "列出宠物",
+      "description": null,
+      "tags": [
+        "pet"
+      ],
+      "params": [
+        {
+          "name": "limit",
+          "location": "query",
+          "required": false,
+          "description": "最多返回多少只",
+          "schema": {
+            "name": "integer",
+            "description": null,
+            "json_schema": {
+              "default": 20,
+              "format": "int32",
+              "type": "integer"
+            },
+            "resolved": {
+              "kind": "scalar",
+              "properties": {},
+              "required": [],
+              "recursive": false
+            }
+          }
+        }
+      ],
+      "request_body": null,
+      "responses": [
+        {
+          "status": 200,
+          "description": "一组宠物",
+          "content_type": "application/json",
+          "schema": {
+            "name": "array",
+            "description": null,
+            "json_schema": {
+              "items": {
+                "$ref": "#/components/schemas/Pet"
+              },
+              "type": "array"
+            },
+            "resolved": {
+              "kind": "array",
+              "properties": {},
+              "required": [],
+              "items": {
+                "name": "Pet",
+                "description": "一只宠物",
+                "json_schema": {
+                  "description": "一只宠物",
+                  "properties": {
+                    "id": {
+                      "description": "唯一 ID",
+                      "type": "string"
+                    },
+                    "name": {
+                      "description": "名字",
+                      "type": "string"
+                    },
+                    "tag": {
+                      "description": "分类",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name"
+                  ],
+                  "title": "Pet",
+                  "type": "object"
+                },
+                "resolved": {
+                  "kind": "object",
+                  "properties": {
+                    "id": {
+                      "name": "string",
+                      "description": "唯一 ID",
+                      "json_schema": {
+                        "description": "唯一 ID",
+                        "type": "string"
+                      },
+                      "resolved": {
+                        "kind": "scalar",
+                        "properties": {},
+                        "required": [],
+                        "recursive": false
+                      }
+                    },
+                    "name": {
+                      "name": "string",
+                      "description": "名字",
+                      "json_schema": {
+                        "description": "名字",
+                        "type": "string"
+                      },
+                      "resolved": {
+                        "kind": "scalar",
+                        "properties": {},
+                        "required": [],
+                        "recursive": false
+                      }
+                    },
+                    "tag": {
+                      "name": "string",
+                      "description": "分类",
+                      "json_schema": {
+                        "description": "分类",
+                        "type": "string"
+                      },
+                      "resolved": {
+                        "kind": "scalar",
+                        "properties": {},
+                        "required": [],
+                        "recursive": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "name"
+                  ],
+                  "recursive": false
+                }
+              },
+              "recursive": false
+            }
+          }
+        }
+      ],
+      "deprecated": false
+    },
+    "pet__get__pets_petId": {
+      "id": "pet__get__pets_petId",
+      "domain": "pet",
+      "method": "GET",
+      "path": "/pets/{petId}",
+      "operation_id": "getPet",
+      "summary": "获取一只宠物",
+      "description": null,
+      "tags": [
+        "pet"
+      ],
+      "params": [
+        {
+          "name": "petId",
+          "location": "path",
+          "required": true,
+          "description": "宠物 ID",
+          "schema": {
+            "name": "string",
+            "description": null,
+            "json_schema": {
+              "type": "string"
+            },
+            "resolved": {
+              "kind": "scalar",
+              "properties": {},
+              "required": [],
+              "recursive": false
+            }
+          }
+        }
+      ],
+      "request_body": null,
+      "responses": [
+        {
+          "status": 200,
+          "description": "单只宠物",
+          "content_type": "application/json",
+          "schema": {
+            "name": "Pet",
+            "description": "一只宠物",
+            "json_schema": {
+              "description": "一只宠物",
+              "properties": {
+                "id": {
+                  "description": "唯一 ID",
+                  "type": "string"
+                },
+                "name": {
+                  "description": "名字",
+                  "type": "string"
+                },
+                "tag": {
+                  "description": "分类",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name"
+              ],
+              "title": "Pet",
+              "type": "object"
+            },
+            "resolved": {
+              "kind": "object",
+              "properties": {
+                "id": {
+                  "name": "string",
+                  "description": "唯一 ID",
+                  "json_schema": {
+                    "description": "唯一 ID",
+                    "type": "string"
+                  },
+                  "resolved": {
+                    "kind": "scalar",
+                    "properties": {},
+                    "required": [],
+                    "recursive": false
+                  }
+                },
+                "name": {
+                  "name": "string",
+                  "description": "名字",
+                  "json_schema": {
+                    "description": "名字",
+                    "type": "string"
+                  },
+                  "resolved": {
+                    "kind": "scalar",
+                    "properties": {},
+                    "required": [],
+                    "recursive": false
+                  }
+                },
+                "tag": {
+                  "name": "string",
+                  "description": "分类",
+                  "json_schema": {
+                    "description": "分类",
+                    "type": "string"
+                  },
+                  "resolved": {
+                    "kind": "scalar",
+                    "properties": {},
+                    "required": [],
+                    "recursive": false
+                  }
+                }
+              },
+              "required": [
+                "name"
+              ],
+              "recursive": false
+            }
+          }
+        },
+        {
+          "status": 404,
+          "description": "找不到",
+          "content_type": null,
+          "schema": null
+        }
+      ],
+      "deprecated": false
+    },
+    "pet__post__pets": {
+      "id": "pet__post__pets",
+      "domain": "pet",
+      "method": "POST",
+      "path": "/pets",
+      "operation_id": "createPet",
+      "summary": "创建一只宠物",
+      "description": null,
+      "tags": [
+        "pet"
+      ],
+      "params": [],
+      "request_body": {
+        "required": true,
+        "content_type": "application/json",
+        "schema": {
+          "name": "Pet",
+          "description": "一只宠物",
+          "json_schema": {
+            "description": "一只宠物",
+            "properties": {
+              "id": {
+                "description": "唯一 ID",
+                "type": "string"
+              },
+              "name": {
+                "description": "名字",
+                "type": "string"
+              },
+              "tag": {
+                "description": "分类",
+                "type": "string"
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "title": "Pet",
+            "type": "object"
+          },
+          "resolved": {
+            "kind": "object",
+            "properties": {
+              "id": {
+                "name": "string",
+                "description": "唯一 ID",
+                "json_schema": {
+                  "description": "唯一 ID",
+                  "type": "string"
+                },
+                "resolved": {
+                  "kind": "scalar",
+                  "properties": {},
+                  "required": [],
+                  "recursive": false
+                }
+              },
+              "name": {
+                "name": "string",
+                "description": "名字",
+                "json_schema": {
+                  "description": "名字",
+                  "type": "string"
+                },
+                "resolved": {
+                  "kind": "scalar",
+                  "properties": {},
+                  "required": [],
+                  "recursive": false
+                }
+              },
+              "tag": {
+                "name": "string",
+                "description": "分类",
+                "json_schema": {
+                  "description": "分类",
+                  "type": "string"
+                },
+                "resolved": {
+                  "kind": "scalar",
+                  "properties": {},
+                  "required": [],
+                  "recursive": false
+                }
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "recursive": false
+          }
+        }
+      },
+      "responses": [
+        {
+          "status": 201,
+          "description": "创建成功",
+          "content_type": "application/json",
+          "schema": {
+            "name": "Pet",
+            "description": "一只宠物",
+            "json_schema": {
+              "description": "一只宠物",
+              "properties": {
+                "id": {
+                  "description": "唯一 ID",
+                  "type": "string"
+                },
+                "name": {
+                  "description": "名字",
+                  "type": "string"
+                },
+                "tag": {
+                  "description": "分类",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name"
+              ],
+              "title": "Pet",
+              "type": "object"
+            },
+            "resolved": {
+              "kind": "object",
+              "properties": {
+                "id": {
+                  "name": "string",
+                  "description": "唯一 ID",
+                  "json_schema": {
+                    "description": "唯一 ID",
+                    "type": "string"
+                  },
+                  "resolved": {
+                    "kind": "scalar",
+                    "properties": {},
+                    "required": [],
+                    "recursive": false
+                  }
+                },
+                "name": {
+                  "name": "string",
+                  "description": "名字",
+                  "json_schema": {
+                    "description": "名字",
+                    "type": "string"
+                  },
+                  "resolved": {
+                    "kind": "scalar",
+                    "properties": {},
+                    "required": [],
+                    "recursive": false
+                  }
+                },
+                "tag": {
+                  "name": "string",
+                  "description": "分类",
+                  "json_schema": {
+                    "description": "分类",
+                    "type": "string"
+                  },
+                  "resolved": {
+                    "kind": "scalar",
+                    "properties": {},
+                    "required": [],
+                    "recursive": false
+                  }
+                }
+              },
+              "required": [
+                "name"
+              ],
+              "recursive": false
+            }
+          }
+        }
+      ],
+      "deprecated": false
+    },
+    "store__get__store_orders_orderId": {
+      "id": "store__get__store_orders_orderId",
+      "domain": "store",
+      "method": "GET",
+      "path": "/store/orders/{orderId}",
+      "operation_id": "getOrder",
+      "summary": "查询订单",
+      "description": null,
+      "tags": [
+        "store"
+      ],
+      "params": [
+        {
+          "name": "orderId",
+          "location": "path",
+          "required": true,
+          "description": null,
+          "schema": {
+            "name": "string",
+            "description": null,
+            "json_schema": {
+              "type": "string"
+            },
+            "resolved": {
+              "kind": "scalar",
+              "properties": {},
+              "required": [],
+              "recursive": false
+            }
+          }
+        }
+      ],
+      "request_body": null,
+      "responses": [
+        {
+          "status": 200,
+          "description": "订单详情",
+          "content_type": "application/json",
+          "schema": {
+            "name": "Order",
+            "description": "一个订单",
+            "json_schema": {
+              "description": "一个订单",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "petId": {
+                  "type": "string"
+                },
+                "quantity": {
+                  "type": "integer"
+                },
+                "status": {
+                  "description": "订单状态",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "petId",
+                "quantity"
+              ],
+              "title": "Order",
+              "type": "object"
+            },
+            "resolved": {
+              "kind": "object",
+              "properties": {
+                "id": {
+                  "name": "string",
+                  "description": null,
+                  "json_schema": {
+                    "type": "string"
+                  },
+                  "resolved": {
+                    "kind": "scalar",
+                    "properties": {},
+                    "required": [],
+                    "recursive": false
+                  }
+                },
+                "petId": {
+                  "name": "string",
+                  "description": null,
+                  "json_schema": {
+                    "type": "string"
+                  },
+                  "resolved": {
+                    "kind": "scalar",
+                    "properties": {},
+                    "required": [],
+                    "recursive": false
+                  }
+                },
+                "quantity": {
+                  "name": "integer",
+                  "description": null,
+                  "json_schema": {
+                    "type": "integer"
+                  },
+                  "resolved": {
+                    "kind": "scalar",
+                    "properties": {},
+                    "required": [],
+                    "recursive": false
+                  }
+                },
+                "status": {
+                  "name": "string",
+                  "description": "订单状态",
+                  "json_schema": {
+                    "description": "订单状态",
+                    "type": "string"
+                  },
+                  "resolved": {
+                    "kind": "scalar",
+                    "properties": {},
+                    "required": [],
+                    "recursive": false
+                  }
+                }
+              },
+              "required": [
+                "petId",
+                "quantity"
+              ],
+              "recursive": false
+            }
+          }
+        }
+      ],
+      "deprecated": false
+    },
+    "store__post__store_orders": {
+      "id": "store__post__store_orders",
+      "domain": "store",
+      "method": "POST",
+      "path": "/store/orders",
+      "operation_id": "placeOrder",
+      "summary": "下单",
+      "description": null,
+      "tags": [
+        "store"
+      ],
+      "params": [],
+      "request_body": {
+        "required": true,
+        "content_type": "application/json",
+        "schema": {
+          "name": "Order",
+          "description": "一个订单",
+          "json_schema": {
+            "description": "一个订单",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "petId": {
+                "type": "string"
+              },
+              "quantity": {
+                "type": "integer"
+              },
+              "status": {
+                "description": "订单状态",
+                "type": "string"
+              }
+            },
+            "required": [
+              "petId",
+              "quantity"
+            ],
+            "title": "Order",
+            "type": "object"
+          },
+          "resolved": {
+            "kind": "object",
+            "properties": {
+              "id": {
+                "name": "string",
+                "description": null,
+                "json_schema": {
+                  "type": "string"
+                },
+                "resolved": {
+                  "kind": "scalar",
+                  "properties": {},
+                  "required": [],
+                  "recursive": false
+                }
+              },
+              "petId": {
+                "name": "string",
+                "description": null,
+                "json_schema": {
+                  "type": "string"
+                },
+                "resolved": {
+                  "kind": "scalar",
+                  "properties": {},
+                  "required": [],
+                  "recursive": false
+                }
+              },
+              "quantity": {
+                "name": "integer",
+                "description": null,
+                "json_schema": {
+                  "type": "integer"
+                },
+                "resolved": {
+                  "kind": "scalar",
+                  "properties": {},
+                  "required": [],
+                  "recursive": false
+                }
+              },
+              "status": {
+                "name": "string",
+                "description": "订单状态",
+                "json_schema": {
+                  "description": "订单状态",
+                  "type": "string"
+                },
+                "resolved": {
+                  "kind": "scalar",
+                  "properties": {},
+                  "required": [],
+                  "recursive": false
+                }
+              }
+            },
+            "required": [
+              "petId",
+              "quantity"
+            ],
+            "recursive": false
+          }
+        }
+      },
+      "responses": [
+        {
+          "status": 201,
+          "description": "下单成功",
+          "content_type": "application/json",
+          "schema": {
+            "name": "Order",
+            "description": "一个订单",
+            "json_schema": {
+              "description": "一个订单",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "petId": {
+                  "type": "string"
+                },
+                "quantity": {
+                  "type": "integer"
+                },
+                "status": {
+                  "description": "订单状态",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "petId",
+                "quantity"
+              ],
+              "title": "Order",
+              "type": "object"
+            },
+            "resolved": {
+              "kind": "object",
+              "properties": {
+                "id": {
+                  "name": "string",
+                  "description": null,
+                  "json_schema": {
+                    "type": "string"
+                  },
+                  "resolved": {
+                    "kind": "scalar",
+                    "properties": {},
+                    "required": [],
+                    "recursive": false
+                  }
+                },
+                "petId": {
+                  "name": "string",
+                  "description": null,
+                  "json_schema": {
+                    "type": "string"
+                  },
+                  "resolved": {
+                    "kind": "scalar",
+                    "properties": {},
+                    "required": [],
+                    "recursive": false
+                  }
+                },
+                "quantity": {
+                  "name": "integer",
+                  "description": null,
+                  "json_schema": {
+                    "type": "integer"
+                  },
+                  "resolved": {
+                    "kind": "scalar",
+                    "properties": {},
+                    "required": [],
+                    "recursive": false
+                  }
+                },
+                "status": {
+                  "name": "string",
+                  "description": "订单状态",
+                  "json_schema": {
+                    "description": "订单状态",
+                    "type": "string"
+                  },
+                  "resolved": {
+                    "kind": "scalar",
+                    "properties": {},
+                    "required": [],
+                    "recursive": false
+                  }
+                }
+              },
+              "required": [
+                "petId",
+                "quantity"
+              ],
+              "recursive": false
+            }
+          }
+        }
+      ],
+      "deprecated": false
+    }
+  }
+}

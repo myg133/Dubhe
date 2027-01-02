@@ -97,7 +97,7 @@ func rule03(ctx *evalCtx, p *pkg) RuleOutcome {
 	if err := checkTokenList(p.Manifest.BoundTools, "bound_tools"); err != nil {
 		return failOutcome(err.Error(), p.relPath(ctx, "manifest.json"), 0, "remove wildcards/duplicates from bound_tools")
 	}
-	if ctx.Config != nil {
+	if ctx.Config != nil && !pkgHasIR(p) {
 		for _, tool := range p.Manifest.BoundTools {
 			if _, ok := ctx.Config.ToolContracts[tool]; !ok {
 				return failOutcome(fmt.Sprintf("bound tool %q not found in anchor tool_contracts", tool), p.relPath(ctx, "manifest.json"), 0, "declare tool in touchpoint.json tool_contracts")
@@ -119,7 +119,11 @@ func rule04(ctx *evalCtx, p *pkg) RuleOutcome {
 	if server == "" || strings.ContainsAny(server, "*?") {
 		return failOutcome("bound_mcp_server must be non-empty without wildcards", p.relPath(ctx, "manifest.json"), 0, "set bound_mcp_server to the anchor MCP server name")
 	}
-	if ctx.Config != nil && ctx.Config.MCPServerName != "" && server != ctx.Config.MCPServerName {
+	if pkgHasIR(p) {
+		if server != "ir" {
+			return failOutcome(fmt.Sprintf("ir package bound_mcp_server %q must be \"ir\"", server), p.relPath(ctx, "manifest.json"), 0, "set bound_mcp_server to ir for IR-driven skills")
+		}
+	} else if ctx.Config != nil && ctx.Config.MCPServerName != "" && server != ctx.Config.MCPServerName {
 		return failOutcome(fmt.Sprintf("bound_mcp_server %q does not match anchor mcp_server_name %q", server, ctx.Config.MCPServerName), p.relPath(ctx, "manifest.json"), 0, "align bound_mcp_server with anchor mcp_server_name")
 	}
 	for _, tool := range p.Manifest.BoundTools {

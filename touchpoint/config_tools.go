@@ -42,6 +42,7 @@ type IRToolsConfig struct {
 	TimeoutMs        int      `json:"timeout_ms,omitempty"`
 	MaxSteps         int      `json:"max_steps,omitempty"`
 	MaxResponseBytes int      `json:"max_response_bytes,omitempty"`
+	MaxOutputBytes   int      `json:"max_output_bytes,omitempty"`
 }
 
 type MCPUpstreamConfig struct {
@@ -323,7 +324,7 @@ func validateAbsPathToken(path string) error {
 
 func (c *Config) validateIRTools() error {
 	ir := c.IRTools
-	if ir.TimeoutMs < 0 || ir.MaxSteps < 0 || ir.MaxResponseBytes < 0 {
+	if ir.TimeoutMs < 0 || ir.MaxSteps < 0 || ir.MaxResponseBytes < 0 || ir.MaxOutputBytes < 0 {
 		return toolSourceError("ir_tools limits must be >= 0")
 	}
 	for _, h := range ir.HostAllowlist {

@@ -39,6 +39,11 @@ var ruleDefs = []ruleDef{
 	{ID: "LINT-27", Name: "function/internal tool declarations", Level: "error", Check: rule27},
 	{ID: "LINT-28", Name: "params schema and allowed actions", Level: "error", Check: rule28},
 	{ID: "LINT-29", Name: "step result references", Level: "error", Check: rule29},
+	{ID: "LINT-30", Name: "IR declaration and files", Level: "error", Check: rule30},
+	{ID: "LINT-31", Name: "IR tool mapping and contracts", Level: "error", Check: rule31},
+	{ID: "LINT-32", Name: "IR HTTP host allowlist", Level: "error", Check: rule32},
+	{ID: "LINT-33", Name: "IR CLI executable declaration", Level: "error", Check: rule33},
+	{ID: "LINT-34", Name: "IR workflow budget and bounded execution", Level: "error", Check: rule34},
 }
 
 func Lint(target string, opts Options) (*Report, error) {
