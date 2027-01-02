@@ -83,7 +83,7 @@ func (t *Touchpoint) handleReadyz(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	checks := map[string]string{"storage": "ok", "mcp": "ok", "channel": "ok"}
+	checks := map[string]string{"storage": "ok", "mcp": "ok", "channel": "ok", "tools": "ok"}
 	ready := true
 	if t.store == nil || t.store.Writable() != nil {
 		checks["storage"] = "error"
@@ -94,10 +94,19 @@ func (t *Touchpoint) handleReadyz(w http.ResponseWriter, r *http.Request) {
 		probeMs = 2000
 	}
 	probeCtx, cancel := context.WithTimeout(r.Context(), time.Duration(probeMs)*time.Millisecond)
-	err := t.mcp.Probe(probeCtx)
+	var probeErr error
+	if len(t.upstreams) == 0 {
+		checks["mcp"] = "disabled"
+	} else {
+		probeErr = t.probeUpstreams(probeCtx)
+		if probeErr != nil {
+			checks["mcp"] = "error"
+			ready = false
+		}
+	}
 	cancel()
-	if err != nil {
-		checks["mcp"] = "error"
+	if !t.toolsReady(probeErr) {
+		checks["tools"] = "error"
 		ready = false
 	}
 	t.ch.mu.Lock()

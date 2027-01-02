@@ -17,6 +17,7 @@ import (
 	"agentos/osops"
 	"agentos/shared/obs"
 	"agentos/shared/sign"
+	"agentos/tool"
 	pb "agentos/var/gen/proto/touchpoint/v1"
 )
 
@@ -62,15 +63,16 @@ type counters struct {
 }
 
 type Touchpoint struct {
-	cfg      *Config
-	kp       *sign.KeyPair
-	store    *Store
-	mcp      *MCPClient
-	skills   *SkillManager
-	sandbox  *Sandbox
-	breaker  *toolCircuitBreaker
-	now      func() time.Time
-	osRunner osops.Runner
+	cfg       *Config
+	kp        *sign.KeyPair
+	store     *Store
+	mcp       *MCPClient
+	upstreams []upstreamSource
+	skills    *SkillManager
+	sandbox   *Sandbox
+	breaker   *toolCircuitBreaker
+	now       func() time.Time
+	osRunner  osops.Runner
 
 	credMu sync.RWMutex
 	creds  CredentialProvider
@@ -84,6 +86,7 @@ type Touchpoint struct {
 	tools         map[string]*pb.ToolContract
 	scriptTools   map[string]ScriptPackage
 	internalTools map[string]bool
+	registry      *tool.Registry
 
 	loopMu    sync.Mutex
 	loopModel desktop.LoopModel
@@ -146,7 +149,8 @@ func New(cfg *Config) (*Touchpoint, error) {
 		cfg:             cfg,
 		kp:              kp,
 		store:           st,
-		mcp:             NewMCPClient(cfg.MCPServerURL, cfg.MCPTimeoutMs),
+		mcp:             newLegacyMCPClient(cfg),
+		upstreams:       buildUpstreamSources(cfg),
 		skills:          sm,
 		sandbox:         sb,
 		now:             time.Now,
@@ -160,6 +164,7 @@ func New(cfg *Config) (*Touchpoint, error) {
 		inflightIdemCmd: map[string]string{},
 		pepDecisions:    map[string]*pb.ApprovalCredential{},
 		internalTools:   map[string]bool{},
+		registry:        tool.NewRegistry(),
 		loopBusy:        map[string]bool{},
 	}
 	t.ch.init()

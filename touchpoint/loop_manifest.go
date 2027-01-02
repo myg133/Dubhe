@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"agentos/shared/anchorloop"
+	"agentos/tool"
 	pb "agentos/var/gen/proto/touchpoint/v1"
 )
 
@@ -147,7 +148,7 @@ func compactInputSchema(raw json.RawMessage) string {
 	return string(b)
 }
 
-func appendLoopContracts(manifests []SkillManifest, contracts map[string]*pb.ToolContract, toolList *[]*pb.ToolContract) (map[string]bool, error) {
+func appendLoopContracts(manifests []SkillManifest, contracts map[string]*pb.ToolContract, toolList *[]*pb.ToolContract, reg *tool.Registry) (map[string]bool, error) {
 	projection, err := buildLoopProjection(manifests)
 	if err != nil {
 		return nil, err
@@ -155,6 +156,10 @@ func appendLoopContracts(manifests []SkillManifest, contracts map[string]*pb.Too
 	for _, c := range projection.contracts {
 		if _, exists := contracts[c.Name]; exists {
 			return nil, errors.New("bounded function tool conflicts with existing tool: " + c.Name)
+		}
+		src := tool.Source{Kind: tool.SourceBoundedLoop, Name: tool.SourceNameBoundedLoop}
+		if err := reg.Register(toolEntryFromContract(src, c, nil, 0)); err != nil {
+			return nil, fmt.Errorf("bounded function tool %s: %w", c.Name, err)
 		}
 		contracts[c.Name] = c
 		*toolList = append(*toolList, c)

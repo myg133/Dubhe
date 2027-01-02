@@ -16,6 +16,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"agentos/shared/sign"
+	"agentos/tool"
 	pb "agentos/var/gen/proto/touchpoint/v1"
 )
 
@@ -223,63 +224,143 @@ func hasSource(m *pb.CapabilityManifest, name string) bool {
 }
 
 func (t *Touchpoint) BuildManifest(ctx context.Context) error {
-	mcpTools, err := t.mcp.ListTools(ctx)
-	if err != nil {
-		return fmt.Errorf("mcp tools/list: %w", err)
+	if t.cfg.IRTools.Enabled {
+		return errors.New("touchpoint: ir tool source is not available")
 	}
-	if len(mcpTools) == 0 {
-		return errors.New("mcp server returned no tools")
+	allTools, err := t.listUpstreamTools(ctx)
+	if err != nil {
+		return err
 	}
 	contracts := map[string]*pb.ToolContract{}
 	manifests := t.skills.CurrentManifests()
-	sorted := append([]MCPTool(nil), mcpTools...)
-	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Name < sorted[j].Name })
-	sorted = filterMCPTools(sorted, internalExcludedTools(manifests))
-	toolList := make([]*pb.ToolContract, 0, len(sorted)+len(manifests))
-	for _, mt := range sorted {
-		cc := t.cfg.ToolContracts[mt.Name]
-		se := sideEffectFromContract(cc.SideEffect, mt.Annotations)
-		idem := true
-		if cc.Idempotent != nil {
-			idem = *cc.Idempotent
-		} else if v, ok := mt.Annotations["idempotentHint"].(bool); ok {
-			idem = v
+	filtered := filterUpstreamTools(allTools, internalExcludedTools(manifests))
+	reg := tool.NewRegistry()
+	toolList := make([]*pb.ToolContract, 0, len(filtered)+len(manifests))
+	for _, ut := range filtered {
+		c, cerr := t.buildUpstreamContract(ut)
+		if cerr != nil {
+			return cerr
 		}
-		sens := cc.Sensitivity
-		if sens == "" {
-			sens = defaultToolSensitivity
-		}
-		rollback := cc.Rollback
-		if rollback == "" {
-			rollback = defaultToolRollback
-		}
-		compTool := cc.CompensationTool
-		if err := validateToolMetadata(cc.ToolVersion, cc.Tags); err != nil {
-			return fmt.Errorf("tool %s: %w", mt.Name, err)
-		}
-		c := &pb.ToolContract{
-			Name:             mt.Name,
-			Description:      mt.Description,
-			InputSchema:      compactInputSchema(mt.InputSchema),
-			SideEffect:       se,
-			Permissions:      append([]string(nil), cc.Permissions...),
-			Sensitivity:      sens,
-			Idempotent:       idem,
-			Rollback:         rollback,
-			McpServer:        t.cfg.MCPServerName,
-			McpToolName:      mt.Name,
-			CompensationTool: compTool,
-			ToolVersion:      cc.ToolVersion,
-			Tags:             append([]string(nil), cc.Tags...),
+		src := tool.Source{Kind: tool.SourceUpstream, Name: ut.source.Name}
+		entry := toolEntryFromContract(src, c, t.upstreamHandler(ut.source), ut.source.TimeoutMs)
+		if rerr := reg.Register(entry); rerr != nil {
+			return fmt.Errorf("tool source %s: %w", ut.source.Name, rerr)
 		}
 		contracts[c.Name] = c
 		toolList = append(toolList, c)
 	}
+	scriptTools, err := t.appendScriptTools(reg, contracts, &toolList)
+	if err != nil {
+		return err
+	}
+	internalTools, err := appendLoopContracts(manifests, contracts, &toolList, reg)
+	if err != nil {
+		return err
+	}
+	manifest := t.buildManifestProto(toolList)
+	if err := sign.PrepareManifest(t.kp, manifest); err != nil {
+		return err
+	}
+	t.manifestMu.Lock()
+	t.manifest = manifest
+	t.tools = contracts
+	t.scriptTools = scriptTools
+	t.internalTools = internalTools
+	t.registry = reg
+	t.manifestMu.Unlock()
+	return nil
+}
+
+func (t *Touchpoint) listUpstreamTools(ctx context.Context) ([]mcpUpstreamTool, error) {
+	if len(t.upstreams) == 0 {
+		return nil, errors.New("touchpoint: no enabled tool source")
+	}
+	var all []mcpUpstreamTool
+	for _, u := range t.upstreams {
+		client := u.mcpClient(t)
+		if client == nil {
+			return nil, fmt.Errorf("mcp tools/list (%s): client not configured", u.Name)
+		}
+		tools, err := client.ListTools(ctx)
+		if err != nil {
+			if u.Legacy && len(t.upstreams) == 1 {
+				return nil, fmt.Errorf("mcp tools/list: %w", err)
+			}
+			return nil, fmt.Errorf("mcp tools/list (%s): %w", u.Name, err)
+		}
+		if len(tools) == 0 {
+			if u.Legacy && len(t.upstreams) == 1 {
+				return nil, errors.New("mcp server returned no tools")
+			}
+			return nil, fmt.Errorf("mcp server %s returned no tools", u.Name)
+		}
+		for _, mt := range tools {
+			all = append(all, mcpUpstreamTool{source: u, tool: mt})
+		}
+	}
+	sort.Slice(all, func(i, j int) bool {
+		if all[i].tool.Name != all[j].tool.Name {
+			return all[i].tool.Name < all[j].tool.Name
+		}
+		return all[i].source.Name < all[j].source.Name
+	})
+	return all, nil
+}
+
+func filterUpstreamTools(in []mcpUpstreamTool, excluded map[string]bool) []mcpUpstreamTool {
+	out := make([]mcpUpstreamTool, 0, len(in))
+	for _, ut := range in {
+		if excluded[ut.tool.Name] {
+			continue
+		}
+		out = append(out, ut)
+	}
+	return out
+}
+
+func (t *Touchpoint) buildUpstreamContract(ut mcpUpstreamTool) (*pb.ToolContract, error) {
+	mt := ut.tool
+	cc := t.cfg.ToolContracts[mt.Name]
+	se := sideEffectFromContract(cc.SideEffect, mt.Annotations)
+	idem := true
+	if cc.Idempotent != nil {
+		idem = *cc.Idempotent
+	} else if v, ok := mt.Annotations["idempotentHint"].(bool); ok {
+		idem = v
+	}
+	sens := cc.Sensitivity
+	if sens == "" {
+		sens = defaultToolSensitivity
+	}
+	rollback := cc.Rollback
+	if rollback == "" {
+		rollback = defaultToolRollback
+	}
+	if err := validateToolMetadata(cc.ToolVersion, cc.Tags); err != nil {
+		return nil, fmt.Errorf("tool %s: %w", mt.Name, err)
+	}
+	return &pb.ToolContract{
+		Name:             mt.Name,
+		Description:      mt.Description,
+		InputSchema:      compactInputSchema(mt.InputSchema),
+		SideEffect:       se,
+		Permissions:      append([]string(nil), cc.Permissions...),
+		Sensitivity:      sens,
+		Idempotent:       idem,
+		Rollback:         rollback,
+		McpServer:        ut.source.Name,
+		McpToolName:      mt.Name,
+		CompensationTool: cc.CompensationTool,
+		ToolVersion:      cc.ToolVersion,
+		Tags:             append([]string(nil), cc.Tags...),
+	}, nil
+}
+
+func (t *Touchpoint) appendScriptTools(reg *tool.Registry, contracts map[string]*pb.ToolContract, toolList *[]*pb.ToolContract) (map[string]ScriptPackage, error) {
 	scriptTools := map[string]ScriptPackage{}
-	scripts := t.skills.Scripts()
-	for _, sp := range scripts {
+	for _, sp := range t.skills.Scripts() {
 		if _, exists := contracts[sp.ToolName]; exists {
-			return fmt.Errorf("script tool %s conflicts with mcp tool", sp.ToolName)
+			return nil, fmt.Errorf("script tool %s conflicts with mcp tool", sp.ToolName)
 		}
 		se := sideEffectFromContract(sp.SideEffect, map[string]any{})
 		sens := sp.Sensitivity
@@ -292,14 +373,18 @@ func (t *Touchpoint) BuildManifest(ctx context.Context) error {
 			SideEffect: se, Permissions: append([]string(nil), sp.Permissions...), Sensitivity: sens,
 			Idempotent: true, Rollback: defaultToolRollback, McpServer: "wasm-sandbox", McpToolName: sp.ToolName,
 		}
+		src := tool.Source{Kind: tool.SourceWasmSandbox, Name: tool.SourceNameWasmSandbox}
+		if err := reg.Register(toolEntryFromContract(src, c, nil, 0)); err != nil {
+			return nil, fmt.Errorf("script tool %s: %w", sp.ToolName, err)
+		}
 		contracts[c.Name] = c
-		toolList = append(toolList, c)
+		*toolList = append(*toolList, c)
 		scriptTools[sp.ToolName] = sp
 	}
-	internalTools, err := appendLoopContracts(manifests, contracts, &toolList)
-	if err != nil {
-		return err
-	}
+	return scriptTools, nil
+}
+
+func (t *Touchpoint) buildManifestProto(toolList []*pb.ToolContract) *pb.CapabilityManifest {
 	events := make([]*pb.EventSource, 0, len(t.cfg.Sources))
 	for _, s := range t.cfg.Sources {
 		events = append(events, &pb.EventSource{
@@ -309,7 +394,7 @@ func (t *Touchpoint) BuildManifest(ctx context.Context) error {
 			LocalProcessing: eventSourceLocalProcessing(s),
 		})
 	}
-	manifest := &pb.CapabilityManifest{
+	return &pb.CapabilityManifest{
 		TouchpointId:    t.cfg.TouchpointID,
 		OwnerDept:       t.cfg.OwnerDept,
 		Scope:           t.cfg.Scope,
@@ -326,16 +411,6 @@ func (t *Touchpoint) BuildManifest(ctx context.Context) error {
 		},
 		GeneratedAtMs: t.now().UnixMilli(),
 	}
-	if err := sign.PrepareManifest(t.kp, manifest); err != nil {
-		return err
-	}
-	t.manifestMu.Lock()
-	t.manifest = manifest
-	t.tools = contracts
-	t.scriptTools = scriptTools
-	t.internalTools = internalTools
-	t.manifestMu.Unlock()
-	return nil
 }
 
 func (t *Touchpoint) isInternalTool(name string) bool {

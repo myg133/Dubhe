@@ -1,0 +1,338 @@
+package touchpoint
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+
+	"agentos/osops"
+	"agentos/tool"
+)
+
+type BuiltinToolsConfig map[string]BuiltinToolGroupConfig
+
+type BuiltinToolGroupConfig struct {
+	Enabled             bool     `json:"enabled"`
+	ReadOnly            *bool    `json:"read_only,omitempty"`
+	WriteTools          []string `json:"write_tools,omitempty"`
+	AllowedUnits        []string `json:"allowed_units,omitempty"`
+	AllowedRestartUnits []string `json:"allowed_restart_units,omitempty"`
+	AllowedPaths        []string `json:"allowed_paths,omitempty"`
+	AllowedLogs         []string `json:"allowed_logs,omitempty"`
+	AllowedServices     []string `json:"allowed_services,omitempty"`
+	StateFile           string   `json:"state_file,omitempty"`
+	TimeoutMs           int      `json:"timeout_ms,omitempty"`
+}
+
+func (g BuiltinToolGroupConfig) EffectiveReadOnly() bool {
+	return g.ReadOnly == nil || *g.ReadOnly
+}
+
+type IRToolsConfig struct {
+	Enabled          bool     `json:"enabled"`
+	TrustFile        string   `json:"trust_file,omitempty"`
+	HostAllowlist    []string `json:"host_allowlist,omitempty"`
+	AllowedPaths     []string `json:"allowed_paths,omitempty"`
+	TimeoutMs        int      `json:"timeout_ms,omitempty"`
+	MaxSteps         int      `json:"max_steps,omitempty"`
+	MaxResponseBytes int      `json:"max_response_bytes,omitempty"`
+}
+
+type MCPUpstreamConfig struct {
+	Name       string `json:"name"`
+	URL        string `json:"url"`
+	TimeoutMs  int    `json:"timeout_ms,omitempty"`
+	Enabled    *bool  `json:"enabled,omitempty"`
+	HeadersRef string `json:"headers_ref,omitempty"`
+}
+
+func (u MCPUpstreamConfig) EffectiveEnabled() bool {
+	return u.Enabled == nil || *u.Enabled
+}
+
+var (
+	upstreamNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+	toolNamePattern     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
+	hostEntryPattern    = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$`)
+	headersRefPattern   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$`)
+)
+
+func toolSourceError(format string, args ...any) error {
+	return fmt.Errorf("touchpoint: ERR-CFG-32: "+format, args...)
+}
+
+func (c *Config) validateToolSources() error {
+	if err := c.validateMCPUpstreams(); err != nil {
+		return err
+	}
+	if err := c.validateBuiltinTools(); err != nil {
+		return err
+	}
+	if err := c.validateIRTools(); err != nil {
+		return err
+	}
+	if !c.hasEnabledToolSource() {
+		return toolSourceError("at least one tool source is required")
+	}
+	return nil
+}
+
+func (c *Config) hasEnabledToolSource() bool {
+	if c.MCPServerURL != "" || c.IRTools.Enabled {
+		return true
+	}
+	for _, u := range c.MCPUpstreams {
+		if u.EffectiveEnabled() {
+			return true
+		}
+	}
+	for _, g := range c.BuiltinTools {
+		if g.Enabled {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *Config) validateMCPUpstreams() error {
+	if c.MCPServerURL != "" && len(c.MCPUpstreams) > 0 {
+		return toolSourceError("mcp_server_url and mcp_upstreams are mutually exclusive")
+	}
+	seen := map[string]bool{}
+	for i, u := range c.MCPUpstreams {
+		if err := validateMCPUpstream(i, u, seen); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateMCPUpstream(i int, u MCPUpstreamConfig, seen map[string]bool) error {
+	if u.Name == "" || strings.TrimSpace(u.Name) != u.Name || !upstreamNamePattern.MatchString(u.Name) {
+		return toolSourceError("mcp_upstreams[%d].name is invalid", i)
+	}
+	if tool.ReservedSourceName(u.Name) {
+		return toolSourceError("mcp_upstreams[%d].name %q is reserved", i, u.Name)
+	}
+	if seen[u.Name] {
+		return toolSourceError("mcp_upstreams[%d].name %q is duplicated", i, u.Name)
+	}
+	seen[u.Name] = true
+	if err := validateUpstreamURL(u.URL); err != nil {
+		return toolSourceError("mcp_upstreams[%d].url is invalid", i)
+	}
+	if u.TimeoutMs < 0 {
+		return toolSourceError("mcp_upstreams[%d].timeout_ms must be >= 0", i)
+	}
+	if u.HeadersRef != "" && !headersRefPattern.MatchString(u.HeadersRef) {
+		return toolSourceError("mcp_upstreams[%d].headers_ref is invalid", i)
+	}
+	return nil
+}
+
+func validateUpstreamURL(raw string) error {
+	if raw == "" || strings.TrimSpace(raw) != raw {
+		return fmt.Errorf("empty or padded url")
+	}
+	if strings.ContainsAny(raw, " \t\r\n") {
+		return fmt.Errorf("url contains whitespace")
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return err
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return fmt.Errorf("unsupported scheme")
+	}
+	if u.Host == "" || u.Hostname() == "" {
+		return fmt.Errorf("missing host")
+	}
+	if u.User != nil {
+		return fmt.Errorf("userinfo not allowed")
+	}
+	return nil
+}
+
+func (c *Config) validateBuiltinTools() error {
+	names := make([]string, 0, len(c.BuiltinTools))
+	for name := range c.BuiltinTools {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		if err := validateBuiltinToolGroup(name, c.BuiltinTools[name]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateBuiltinToolGroup(name string, g BuiltinToolGroupConfig) error {
+	if !tool.KnownBuiltinGroup(name) {
+		return toolSourceError("builtin_tools.%s is not a known builtin group", name)
+	}
+	if g.TimeoutMs < 0 {
+		return toolSourceError("builtin_tools.%s.timeout_ms must be >= 0", name)
+	}
+	if !g.EffectiveReadOnly() && len(g.WriteTools) == 0 {
+		return toolSourceError("builtin_tools.%s.read_only=false requires write_tools", name)
+	}
+	if err := validateToolNames(name, "write_tools", g.WriteTools); err != nil {
+		return err
+	}
+	if err := validateUnitList(name, "allowed_units", g.AllowedUnits); err != nil {
+		return err
+	}
+	if err := validateUnitList(name, "allowed_restart_units", g.AllowedRestartUnits); err != nil {
+		return err
+	}
+	if err := validateUnitList(name, "allowed_services", g.AllowedServices); err != nil {
+		return err
+	}
+	if err := validatePathList(name, "allowed_paths", g.AllowedPaths); err != nil {
+		return err
+	}
+	if err := validatePathList(name, "allowed_logs", g.AllowedLogs); err != nil {
+		return err
+	}
+	if err := validateStateFile(name, g.StateFile); err != nil {
+		return err
+	}
+	if g.Enabled && !tool.BuiltinGroupRegistered(name) {
+		return toolSourceError("builtin_tools.%s is not supported on this platform", name)
+	}
+	return nil
+}
+
+func validateToolNames(group, field string, names []string) error {
+	seen := map[string]bool{}
+	for _, n := range names {
+		if !toolNamePattern.MatchString(n) {
+			return toolSourceError("builtin_tools.%s.%s contains invalid tool name", group, field)
+		}
+		if seen[n] {
+			return toolSourceError("builtin_tools.%s.%s contains duplicate tool name", group, field)
+		}
+		seen[n] = true
+	}
+	return nil
+}
+
+func validateUnitList(group, field string, units []string) error {
+	if units != nil && len(units) == 0 {
+		return toolSourceError("builtin_tools.%s.%s whitelist must not be empty", group, field)
+	}
+	seen := map[string]bool{}
+	for _, u := range units {
+		if !osops.ValidUnitName(u) {
+			return toolSourceError("builtin_tools.%s.%s contains invalid unit", group, field)
+		}
+		if seen[u] {
+			return toolSourceError("builtin_tools.%s.%s contains duplicate unit", group, field)
+		}
+		seen[u] = true
+	}
+	return nil
+}
+
+func validatePathList(group, field string, paths []string) error {
+	if paths != nil && len(paths) == 0 {
+		return toolSourceError("builtin_tools.%s.%s whitelist must not be empty", group, field)
+	}
+	seen := map[string]bool{}
+	for _, p := range paths {
+		if err := validateAbsPathToken(p); err != nil {
+			return toolSourceError("builtin_tools.%s.%s contains invalid path", group, field)
+		}
+		if seen[p] {
+			return toolSourceError("builtin_tools.%s.%s contains duplicate path", group, field)
+		}
+		seen[p] = true
+	}
+	return nil
+}
+
+func validateStateFile(group, stateFile string) error {
+	if stateFile == "" {
+		return nil
+	}
+	if err := validateAbsPathToken(stateFile); err != nil {
+		return toolSourceError("builtin_tools.%s.state_file is invalid", group)
+	}
+	return nil
+}
+
+func validateAbsPathToken(path string) error {
+	if path == "" || strings.TrimSpace(path) != path {
+		return fmt.Errorf("empty or padded path")
+	}
+	if strings.ContainsAny(path, "*?\"'<>|\x00") {
+		return fmt.Errorf("path contains forbidden characters")
+	}
+	if strings.Contains(path, "..") {
+		return fmt.Errorf("path contains ..")
+	}
+	if !filepath.IsAbs(path) {
+		return fmt.Errorf("path must be absolute")
+	}
+	return nil
+}
+
+func (c *Config) validateIRTools() error {
+	ir := c.IRTools
+	if ir.TimeoutMs < 0 || ir.MaxSteps < 0 || ir.MaxResponseBytes < 0 {
+		return toolSourceError("ir_tools limits must be >= 0")
+	}
+	for _, h := range ir.HostAllowlist {
+		if !hostEntryPattern.MatchString(h) {
+			return toolSourceError("ir_tools.host_allowlist contains invalid host")
+		}
+	}
+	seen := map[string]bool{}
+	for _, p := range ir.AllowedPaths {
+		if err := validateAbsPathToken(p); err != nil {
+			return toolSourceError("ir_tools.allowed_paths contains invalid path")
+		}
+		if seen[p] {
+			return toolSourceError("ir_tools.allowed_paths contains duplicate path")
+		}
+		seen[p] = true
+	}
+	if !ir.Enabled {
+		return nil
+	}
+	if err := validateTrustFile(ir.TrustFile); err != nil {
+		return err
+	}
+	return nil
+}
+
+func validateTrustFile(path string) error {
+	if path == "" || strings.TrimSpace(path) != path {
+		return toolSourceError("ir_tools.trust_file is required when ir_tools is enabled")
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return toolSourceError("ir_tools.trust_file not found")
+	}
+	if info.IsDir() {
+		return toolSourceError("ir_tools.trust_file must be a file")
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return toolSourceError("ir_tools.trust_file is unreadable")
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return toolSourceError("ir_tools.trust_file is invalid json")
+	}
+	if doc == nil {
+		return toolSourceError("ir_tools.trust_file must be a json object")
+	}
+	return nil
+}

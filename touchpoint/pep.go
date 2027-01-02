@@ -421,7 +421,7 @@ func (t *Touchpoint) pepExecute(ctx context.Context, cmd *pb.Command) *pb.Receip
 		args = map[string]any{}
 	}
 	r.Decision = "allowed"
-	callCtx, cancel := context.WithTimeout(ctx, time.Duration(t.cfg.MCPTimeoutMs)*time.Millisecond)
+	callCtx, cancel := context.WithTimeout(ctx, time.Duration(t.toolTimeoutMs(cmd.ToolName))*time.Millisecond)
 	defer cancel()
 	if toolIsBoundedLoop(tool) {
 		applyLoopResult(r, t.executeBoundedLoop(ctx, cmd, tool, args, argsDigest), t)
@@ -457,7 +457,7 @@ func (t *Touchpoint) pepExecute(ctx context.Context, cmd *pb.Command) *pb.Receip
 		r.Reason = "circuit_open: " + cmd.ToolName
 	} else {
 		defer permit.release()
-		res, callErr := t.mcp.CallToolWithMeta(callCtx, cmd.ToolName, args, toolCallMeta(cmd))
+		res, callErr := t.invokeTool(callCtx, cmd, args)
 		if callErr != nil {
 			permit.failure()
 			r.Outcome = "failed"

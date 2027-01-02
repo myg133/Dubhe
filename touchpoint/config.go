@@ -43,6 +43,9 @@ type Config struct {
 	Credentials         CredentialConfig              `json:"credentials"`
 	Desktop             desktop.Config                `json:"desktop,omitempty"`
 	Perception          PerceptionConfig              `json:"perception,omitempty"`
+	BuiltinTools        BuiltinToolsConfig            `json:"builtin_tools,omitempty"`
+	IRTools             IRToolsConfig                 `json:"ir_tools,omitempty"`
+	MCPUpstreams        []MCPUpstreamConfig           `json:"mcp_upstreams,omitempty"`
 }
 
 type ShadowConfig struct {
@@ -353,11 +356,11 @@ func (c *Config) Validate() error {
 	if c.DataDir == "" {
 		return errors.New("touchpoint: data_dir is required")
 	}
-	if c.MCPServerURL == "" {
-		return errors.New("touchpoint: mcp_server_url is required")
-	}
 	if noConfiguredSources(c) {
 		return errors.New("touchpoint: at least one source is required")
+	}
+	if err := c.validateToolSources(); err != nil {
+		return err
 	}
 	for name, tc := range c.ToolContracts {
 		if err := validateToolMetadata(tc.ToolVersion, tc.Tags); err != nil {
