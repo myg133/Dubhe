@@ -198,6 +198,12 @@ func TestBuildOSOpsWithFakeSystemAndPolicy(t *testing.T) {
 	if !isErr || !strings.Contains(text, "unit_not_allowed") {
 		t.Fatalf("empty unit whitelist must fail closed: isErr=%v text=%s", isErr, text)
 	}
+	for _, toolName := range []string{"osops.failed_units", "osops.service_list"} {
+		_, isErr, text = invokeEntry(t, entryByName(t, denyEntries, toolName), nil)
+		if !isErr || !strings.Contains(text, "whitelist is empty") {
+			t.Fatalf("%s empty unit whitelist must fail closed: isErr=%v text=%s", toolName, isErr, text)
+		}
+	}
 	if _, err := buildOSOpsWith(GroupConfig{ReadOnly: false}, sys, now); err == nil {
 		t.Fatal("read_only=false must be rejected")
 	}

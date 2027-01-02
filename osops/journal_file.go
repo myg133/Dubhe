@@ -8,21 +8,57 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const (
-	journalObjectData  = 1
-	journalObjectEntry = 3
-	journalHeaderSize  = 272
-	journalMaxFiles    = 32
+	journalObjectData          = 1
+	journalObjectEntry         = 3
+	journalHeaderMinSize       = 208
+	journalHeaderReadSize      = 280
+	journalHeaderMaxSize       = 4096
+	journalMaxFiles            = 32
+	journalIncompatCompact     = 1 << 4
+	journalIncompatKnownMask   = 0x1f
+	journalDataHeaderRegular   = 64
+	journalDataHeaderCompact   = 72
+	journalEntryHeaderSize     = 64
+	journalEntryItemRegular    = 16
+	journalEntryItemCompact    = 4
+	journalMaxDataObjectBytes  = 8 << 20
+	journalCompressedFlagsMask = 0x07
 )
 
+type journalHeader struct {
+	headerSize       int64
+	incompatible     uint32
+	compact          bool
+	tailObjectOffset int64
+	nEntries         uint64
+}
+
+type journalFileInfo struct {
+	path    string
+	name    string
+	active  bool
+	modTime time.Time
+}
+
 type journalFileEntry struct {
-	record    JournalRecord
-	seq       uint64
-	tsUs      uint64
-	offset    uint64
-	fileOrder int
+	record          JournalRecord
+	seq             uint64
+	tsUs            uint64
+	offset          uint64
+	fileOrder       int
+	compressedFlags byte
+}
+
+type journalCompressedError struct {
+	flags byte
+}
+
+func (e journalCompressedError) Error() string {
+	return fmt.Sprintf("journal data object compressed (flags=0x%x)", e.flags)
 }
 
 func journalCursor(seq, tsUs, offset uint64) string {
@@ -55,22 +91,33 @@ func isJournalFile(name string) bool {
 	return strings.HasSuffix(name, ".journal")
 }
 
-func journalSubFiles(dir string, entries []os.DirEntry) []string {
-	var out []string
+func journalFileFromEntry(dir string, e os.DirEntry) journalFileInfo {
+	info := journalFileInfo{
+		path: dir + "/" + e.Name(), name: e.Name(),
+		active: e.Name() == "system.journal",
+	}
+	if fi, err := e.Info(); err == nil && fi != nil {
+		info.modTime = fi.ModTime()
+	}
+	return info
+}
+
+func journalFilesFromEntries(dir string, entries []os.DirEntry) []journalFileInfo {
+	var out []journalFileInfo
 	for _, e := range entries {
 		if !e.IsDir() && isJournalFile(e.Name()) {
-			out = append(out, dir+"/"+e.Name())
+			out = append(out, journalFileFromEntry(dir, e))
 		}
 	}
 	return out
 }
 
-func journalFilesInDir(fs FS, dir string) ([]string, bool) {
+func journalFilesInDir(fs FS, dir string) ([]journalFileInfo, bool) {
 	entries, err := fs.ReadDir(dir)
 	if err != nil {
 		return nil, false
 	}
-	var files []string
+	var files []journalFileInfo
 	for _, e := range entries {
 		p := dir + "/" + e.Name()
 		if e.IsDir() {
@@ -78,17 +125,17 @@ func journalFilesInDir(fs FS, dir string) ([]string, bool) {
 			if err != nil {
 				continue
 			}
-			files = append(files, journalSubFiles(p, sub)...)
+			files = append(files, journalFilesFromEntries(p, sub)...)
 		} else if isJournalFile(e.Name()) {
-			files = append(files, p)
+			files = append(files, journalFileFromEntry(dir, e))
 		}
 	}
 	return files, true
 }
 
-func listJournalFiles(fs FS, dirs []string) ([]string, bool) {
+func listJournalFiles(fs FS, dirs []string) ([]journalFileInfo, bool) {
 	foundDir := false
-	var files []string
+	var files []journalFileInfo
 	for _, dir := range dirs {
 		got, ok := journalFilesInDir(fs, dir)
 		if !ok {
@@ -97,96 +144,159 @@ func listJournalFiles(fs FS, dirs []string) ([]string, bool) {
 		foundDir = true
 		files = append(files, got...)
 	}
-	sort.Strings(files)
+	sort.SliceStable(files, func(i, j int) bool {
+		if files[i].active != files[j].active {
+			return files[i].active
+		}
+		if !files[i].modTime.Equal(files[j].modTime) {
+			return files[i].modTime.After(files[j].modTime)
+		}
+		return files[i].name > files[j].name
+	})
 	if len(files) > journalMaxFiles {
-		files = files[len(files)-journalMaxFiles:]
+		files = files[:journalMaxFiles]
 	}
+	sort.SliceStable(files, func(i, j int) bool {
+		if !files[i].modTime.Equal(files[j].modTime) {
+			return files[i].modTime.Before(files[j].modTime)
+		}
+		if files[i].active != files[j].active {
+			return !files[i].active
+		}
+		return files[i].name < files[j].name
+	})
 	return files, foundDir
 }
 
 func readAtExact(f File, buf []byte, off int64) error {
-	_, err := f.ReadAt(buf, off)
-	return err
+	if off < 0 {
+		return errors.New("negative read offset")
+	}
+	n, err := f.ReadAt(buf, off)
+	if err != nil && n < len(buf) {
+		return err
+	}
+	if n != len(buf) {
+		return errors.New("short read")
+	}
+	return nil
 }
 
-func journalHeaderStart(f File, size int64) (int64, error) {
-	bufLen := int64(journalHeaderSize)
-	if size < bufLen {
-		bufLen = size
+func validateHeaderOffsets(hdr journalHeader, size int64) error {
+	if hdr.tailObjectOffset != 0 {
+		if hdr.tailObjectOffset < hdr.headerSize || hdr.tailObjectOffset+16 > size {
+			return fmt.Errorf("invalid journal tail object offset %d", hdr.tailObjectOffset)
+		}
 	}
-	if bufLen < 16 {
-		return 0, errors.New("journal file too small")
+	if hdr.nEntries > 0 && hdr.tailObjectOffset == 0 {
+		return errors.New("journal header has entries but no tail object")
 	}
-	buf := make([]byte, bufLen)
-	if err := readAtExact(f, buf, 0); err != nil {
-		return 0, err
-	}
+	return nil
+}
+
+func parseJournalHeader(buf []byte, size int64) (journalHeader, error) {
 	if string(buf[:8]) != "LPKSHHRH" {
-		return 0, errors.New("bad journal signature")
+		return journalHeader{}, errors.New("bad journal signature")
 	}
-	if bufLen < 96 {
-		return journalHeaderSize, nil
+	if len(buf) < 160 {
+		return journalHeader{}, errors.New("journal header too small")
 	}
-	hs := binary.LittleEndian.Uint64(buf[88:96])
-	if hs < 16 || hs > uint64(size) {
-		return 0, errors.New("bad journal header size")
+	incompatible := binary.LittleEndian.Uint32(buf[12:16])
+	if incompatible&^uint32(journalIncompatKnownMask) != 0 {
+		return journalHeader{}, fmt.Errorf("unsupported journal incompatible flags 0x%x", incompatible)
 	}
-	return int64(hs), nil
+	headerSize := int64(binary.LittleEndian.Uint64(buf[88:96]))
+	if headerSize < journalHeaderMinSize || headerSize > size || headerSize > journalHeaderMaxSize || headerSize%8 != 0 {
+		return journalHeader{}, fmt.Errorf("invalid journal header size %d", headerSize)
+	}
+	hdr := journalHeader{
+		headerSize: headerSize, incompatible: incompatible,
+		compact: incompatible&journalIncompatCompact != 0,
+	}
+	hdr.tailObjectOffset = int64(binary.LittleEndian.Uint64(buf[136:144]))
+	hdr.nEntries = binary.LittleEndian.Uint64(buf[152:160])
+	if err := validateHeaderOffsets(hdr, size); err != nil {
+		return journalHeader{}, err
+	}
+	return hdr, nil
 }
 
-func readJournalData(f File, fileSize int64, off int64) (string, string, bool) {
-	if off < 0 || off+24 > fileSize {
-		return "", "", false
+func readJournalHeader(f File, size int64) (journalHeader, error) {
+	if size < journalHeaderMinSize {
+		return journalHeader{}, errors.New("journal file too small")
 	}
-	var hdr [24]byte
-	if err := readAtExact(f, hdr[:], off); err != nil {
-		return "", "", false
+	readLen := int64(journalHeaderReadSize)
+	if size < readLen {
+		readLen = size
 	}
-	if hdr[0] != journalObjectData {
-		return "", "", false
+	buf := make([]byte, readLen)
+	if err := readAtExact(f, buf, 0); err != nil {
+		return journalHeader{}, err
 	}
-	if hdr[1]&0x07 != 0 {
-		return "", "", false
+	return parseJournalHeader(buf, size)
+}
+
+func align8Int64(v int64) int64 {
+	if v%8 == 0 {
+		return v
 	}
-	dataSize := int64(binary.LittleEndian.Uint64(hdr[8:16]))
-	if dataSize < 24 || off+dataSize > fileSize {
-		return "", "", false
+	return v + 8 - v%8
+}
+
+func journalDataHeaderLen(hdr journalHeader) int64 {
+	if hdr.compact {
+		return journalDataHeaderCompact
 	}
-	payloadLen := dataSize - 24
-	if payloadLen > 256*1024 {
-		return "", "", false
+	return journalDataHeaderRegular
+}
+
+func readJournalData(f File, fileSize int64, hdr journalHeader, off int64) (string, string, error) {
+	if off < hdr.headerSize || off+16 > fileSize {
+		return "", "", fmt.Errorf("journal data object offset out of range: %d", off)
+	}
+	var oh [16]byte
+	if err := readAtExact(f, oh[:], off); err != nil {
+		return "", "", err
+	}
+	if oh[0] != journalObjectData {
+		return "", "", fmt.Errorf("journal data object expected at %d, got type %d", off, oh[0])
+	}
+	flags := oh[1]
+	objSize := int64(binary.LittleEndian.Uint64(oh[8:16]))
+	if objSize < 16 || objSize > fileSize-off {
+		return "", "", fmt.Errorf("journal data object invalid size %d at %d", objSize, off)
+	}
+	if flags&journalCompressedFlagsMask != 0 {
+		return "", "", journalCompressedError{flags: flags}
+	}
+	if flags&^byte(journalCompressedFlagsMask) != 0 {
+		return "", "", fmt.Errorf("journal data object unsupported flags 0x%x at %d", flags, off)
+	}
+	dataHdr := journalDataHeaderLen(hdr)
+	if objSize < dataHdr {
+		return "", "", fmt.Errorf("journal data object too small %d at %d", objSize, off)
+	}
+	payloadLen := objSize - dataHdr
+	if payloadLen > journalMaxDataObjectBytes {
+		return "", "", fmt.Errorf("journal data object too large %d at %d", payloadLen, off)
 	}
 	payload := make([]byte, payloadLen)
 	if payloadLen > 0 {
-		if err := readAtExact(f, payload, off+24); err != nil {
-			return "", "", false
+		if err := readAtExact(f, payload, off+dataHdr); err != nil {
+			return "", "", err
 		}
-	}
-	for len(payload) > 0 && payload[len(payload)-1] == 0 {
-		payload = payload[:len(payload)-1]
 	}
 	field, value, ok := strings.Cut(string(payload), "=")
 	if !ok || field == "" {
-		return "", "", false
+		return "", "", fmt.Errorf("journal data object payload malformed at %d", off)
 	}
-	return field, value, true
+	return field, value, nil
 }
 
-type journalEntryFields map[string]string
-
-func (m journalEntryFields) put(field, value string) {
-	if _, exists := m[field]; !exists {
-		m[field] = value
-	}
-}
-
-func readJournalEntry(f File, fileSize int64, off int64, seq uint64, realtimeUs uint64, fields journalEntryFields) (journalFileEntry, bool) {
-	if len(fields) == 0 {
-		return journalFileEntry{}, false
-	}
+func buildJournalEntry(off int64, seq, realtime uint64, fields map[string]string) journalFileEntry {
 	if v := fields["__REALTIME_TIMESTAMP"]; v != "" {
 		if n, err := strconv.ParseUint(v, 10, 64); err == nil && n > 0 {
-			realtimeUs = n
+			realtime = n
 		}
 	}
 	unit := fields["UNIT"]
@@ -198,9 +308,9 @@ func readJournalEntry(f File, fileSize int64, off int64, seq uint64, realtimeUs 
 	if identifier == "" {
 		identifier = comm
 	}
-	tsUs := int64(realtimeUs)
+	tsUs := int64(realtime)
 	rec := JournalRecord{
-		Cursor:      journalCursor(seq, realtimeUs, uint64(off)),
+		Cursor:      journalCursor(seq, realtime, uint64(off)),
 		TimestampUs: tsUs,
 		TimestampMs: tsUs / 1000,
 		Unit:        unit,
@@ -211,83 +321,142 @@ func readJournalEntry(f File, fileSize int64, off int64, seq uint64, realtimeUs 
 		Message:     TruncateText(fields["MESSAGE"], MaxJournalMessageRunes),
 	}
 	return journalFileEntry{
-		record: rec, seq: seq, tsUs: realtimeUs, offset: uint64(off),
-	}, true
+		record: rec, seq: seq, tsUs: realtime, offset: uint64(off),
+	}
 }
 
-func parseJournalEntryObject(f File, fileSize, off, size int64) (journalFileEntry, bool) {
-	if size < 60 || off+size > fileSize {
-		return journalFileEntry{}, false
+func parseJournalEntryObject(f File, fileSize, off, objSize int64, hdr journalHeader, fileOrder int) (journalFileEntry, error) {
+	if objSize < journalEntryHeaderSize || off+objSize > fileSize {
+		return journalFileEntry{}, fmt.Errorf("invalid journal entry object size %d at %d", objSize, off)
 	}
-	buf := make([]byte, size)
+	buf := make([]byte, objSize)
 	if err := readAtExact(f, buf, off); err != nil {
-		return journalFileEntry{}, false
+		return journalFileEntry{}, err
 	}
 	seq := binary.LittleEndian.Uint64(buf[16:24])
 	realtime := binary.LittleEndian.Uint64(buf[24:32])
-	items := (size - 60) / 8
-	fields := journalEntryFields{}
-	for i := int64(0); i < items; i++ {
-		start := 60 + i*8
-		item := binary.LittleEndian.Uint64(buf[start : start+8])
-		if item == 0 {
-			continue
+	itemWidth := int64(journalEntryItemRegular)
+	if hdr.compact {
+		itemWidth = journalEntryItemCompact
+	}
+	if (objSize-journalEntryHeaderSize)%itemWidth != 0 {
+		return journalFileEntry{}, fmt.Errorf("journal entry item table misaligned at %d", off)
+	}
+	nItems := (objSize - journalEntryHeaderSize) / itemWidth
+	fields := map[string]string{}
+	compressedFlags := byte(0)
+	for i := int64(0); i < nItems; i++ {
+		pos := journalEntryHeaderSize + i*itemWidth
+		var dataOff int64
+		if hdr.compact {
+			dataOff = int64(binary.LittleEndian.Uint32(buf[pos : pos+4]))
+		} else {
+			dataOff = int64(binary.LittleEndian.Uint64(buf[pos : pos+8]))
 		}
-		dataOff := int64(item >> 16)
-		field, value, ok := readJournalData(f, fileSize, dataOff)
-		if ok {
-			fields.put(field, value)
+		if dataOff <= 0 {
+			return journalFileEntry{}, fmt.Errorf("journal entry invalid item offset at %d", off)
+		}
+		field, value, err := readJournalData(f, fileSize, hdr, dataOff)
+		if err != nil {
+			var compressed journalCompressedError
+			if errors.As(err, &compressed) {
+				compressedFlags |= compressed.flags
+				continue
+			}
+			return journalFileEntry{}, fmt.Errorf("journal entry at %d item %d: %w", off, i, err)
+		}
+		if _, exists := fields[field]; !exists {
+			fields[field] = value
 		}
 	}
-	return readJournalEntry(f, fileSize, off, seq, realtime, fields)
+	entry := buildJournalEntry(off, seq, realtime, fields)
+	entry.fileOrder = fileOrder
+	entry.compressedFlags = compressedFlags
+	return entry, nil
 }
 
-func scanJournalFile(fs FS, path string, fileOrder int, out *[]journalFileEntry) error {
-	f, err := fs.Open(path)
+func readJournalObject(f File, path string, size, offset int64, hdr journalHeader, fileOrder int) (journalFileEntry, int64, bool, error) {
+	if offset+16 > size {
+		return journalFileEntry{}, 0, false, fmt.Errorf("journal %s: truncated object header at %d", path, offset)
+	}
+	var oh [16]byte
+	if err := readAtExact(f, oh[:], offset); err != nil {
+		return journalFileEntry{}, 0, false, fmt.Errorf("journal %s: read object at %d: %w", path, offset, err)
+	}
+	objType := oh[0]
+	objSize := int64(binary.LittleEndian.Uint64(oh[8:16]))
+	if objSize < 16 || objSize > size-offset {
+		return journalFileEntry{}, 0, false, fmt.Errorf("journal %s: invalid object size %d at %d", path, objSize, offset)
+	}
+	if objType != journalObjectEntry {
+		return journalFileEntry{}, objSize, false, nil
+	}
+	entry, err := parseJournalEntryObject(f, size, offset, objSize, hdr, fileOrder)
 	if err != nil {
-		return err
+		return journalFileEntry{}, 0, false, fmt.Errorf("journal %s: %w", path, err)
+	}
+	return entry, objSize, true, nil
+}
+
+func scanJournalFile(fs FS, info journalFileInfo, fileOrder int, out *[]journalFileEntry) error {
+	f, err := fs.Open(info.path)
+	if err != nil {
+		return fmt.Errorf("journal %s: %w", info.path, err)
 	}
 	defer f.Close()
-	info, err := f.Stat()
+	st, err := f.Stat()
 	if err != nil {
-		return err
+		return fmt.Errorf("journal %s: %w", info.path, err)
 	}
-	size := info.Size()
-	offset, err := journalHeaderStart(f, size)
+	size := st.Size()
+	hdr, err := readJournalHeader(f, size)
 	if err != nil {
-		return err
+		return fmt.Errorf("journal %s: %w", info.path, err)
 	}
-	for offset+16 <= size {
-		var hdr [16]byte
-		if err := readAtExact(f, hdr[:], offset); err != nil {
+	if hdr.nEntries == 0 {
+		return nil
+	}
+	var parsed uint64
+	offset := hdr.headerSize
+	for offset <= hdr.tailObjectOffset {
+		entry, objSize, isEntry, err := readJournalObject(f, info.path, size, offset, hdr, fileOrder)
+		if err != nil {
+			return err
+		}
+		if isEntry {
+			*out = append(*out, entry)
+			parsed++
+		}
+		if offset == hdr.tailObjectOffset {
 			break
 		}
-		objType := hdr[0]
-		objSize := int64(binary.LittleEndian.Uint64(hdr[8:16]))
-		if objSize < 16 || offset+objSize > size {
-			break
+		next := align8Int64(offset + objSize)
+		if next <= offset || next > hdr.tailObjectOffset {
+			return fmt.Errorf("journal %s: invalid next object offset %d after %d", info.path, next, offset)
 		}
-		if objType == journalObjectEntry {
-			if entry, ok := parseJournalEntryObject(f, size, offset, objSize); ok {
-				entry.fileOrder = fileOrder
-				*out = append(*out, entry)
-			}
-		}
-		offset += objSize
+		offset = next
+	}
+	if parsed != hdr.nEntries {
+		return fmt.Errorf("journal %s: parsed %d entries, header declares %d", info.path, parsed, hdr.nEntries)
 	}
 	return nil
 }
 
 func collectJournalEntries(fs FS) ([]journalFileEntry, error) {
 	files, foundDir := listJournalFiles(fs, []string{JournalRunDir, JournalVarDir})
-	if !foundDir {
-		return nil, errors.New("journal unavailable: no journal directory")
+	if !foundDir || len(files) == 0 {
+		return nil, errors.New("journal files unavailable: no journal directory or files")
 	}
 	var out []journalFileEntry
-	for i, path := range files {
-		_ = scanJournalFile(fs, path, i, &out)
+	for i, info := range files {
+		if err := scanJournalFile(fs, info, i, &out); err != nil {
+			return nil, err
+		}
 	}
-	sort.Slice(out, func(i, j int) bool {
+	if len(out) == 0 {
+		return nil, errors.New("journal contains no entries")
+	}
+	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].tsUs != out[j].tsUs {
 			return out[i].tsUs < out[j].tsUs
 		}
@@ -348,6 +517,9 @@ func queryLocalJournal(fs FS, q JournalQuery) ([]JournalRecord, error) {
 	for _, e := range entries {
 		if !entryMatchesQuery(e, q, hasT, cursorTs, cursorX, hasX) {
 			continue
+		}
+		if e.compressedFlags != 0 {
+			return nil, fmt.Errorf("journal entry at offset %d contains compressed data (flags=0x%x); unsupported", e.offset, e.compressedFlags)
 		}
 		out = append(out, e.record)
 	}

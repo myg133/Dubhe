@@ -219,15 +219,24 @@ func validateBuiltinToolGroup(name string, g BuiltinToolGroupConfig) error {
 	return nil
 }
 
+func cloneStringSlice(in []string) []string {
+	if in == nil {
+		return nil
+	}
+	out := make([]string, len(in))
+	copy(out, in)
+	return out
+}
+
 func toBuiltinGroupConfig(g BuiltinToolGroupConfig) builtin.GroupConfig {
 	return builtin.GroupConfig{
 		ReadOnly:            g.EffectiveReadOnly(),
-		WriteTools:          append([]string(nil), g.WriteTools...),
-		AllowedUnits:        append([]string(nil), g.AllowedUnits...),
-		AllowedRestartUnits: append([]string(nil), g.AllowedRestartUnits...),
-		AllowedPaths:        append([]string(nil), g.AllowedPaths...),
-		AllowedLogs:         append([]string(nil), g.AllowedLogs...),
-		AllowedServices:     append([]string(nil), g.AllowedServices...),
+		WriteTools:          cloneStringSlice(g.WriteTools),
+		AllowedUnits:        cloneStringSlice(g.AllowedUnits),
+		AllowedRestartUnits: cloneStringSlice(g.AllowedRestartUnits),
+		AllowedPaths:        cloneStringSlice(g.AllowedPaths),
+		AllowedLogs:         cloneStringSlice(g.AllowedLogs),
+		AllowedServices:     cloneStringSlice(g.AllowedServices),
 		StateFile:           g.StateFile,
 		TimeoutMs:           g.TimeoutMs,
 	}

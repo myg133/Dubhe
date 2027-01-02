@@ -45,7 +45,7 @@ func ParseMeminfoOS(text string) (MemoryInfo, bool) {
 		avail = vals["MemFree"]
 	}
 	buffCache := vals["Buffers"] + vals["Cached"] + vals["SReclaimable"]
-	used := total - vals["MemFree"] - buffCache
+	used := total - avail
 	if used < 0 {
 		used = 0
 	}

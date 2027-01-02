@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"compress/bzip2"
 	"compress/gzip"
+	"errors"
 	"fmt"
 	"io"
 	"sort"
@@ -55,8 +56,8 @@ func descJoined(fields map[string][]string, key string) string {
 	return strings.Join(vals, " ")
 }
 
-func readPacmanLocalPackages(fs FS) ([]pacmanLocalPackage, error) {
-	entries, err := fs.ReadDir(PacmanLocal)
+func readPacmanLocalPackages(fs FS, localDir string) ([]pacmanLocalPackage, error) {
+	entries, err := fs.ReadDir(localDir)
 	if err != nil {
 		return nil, fmt.Errorf("pacman local database unavailable: %w", err)
 	}
@@ -65,7 +66,7 @@ func readPacmanLocalPackages(fs FS) ([]pacmanLocalPackage, error) {
 		if !e.IsDir() {
 			continue
 		}
-		raw, err := fs.ReadFile(PacmanLocal + "/" + e.Name() + "/desc")
+		raw, err := fs.ReadFile(localDir + "/" + e.Name() + "/desc")
 		if err != nil {
 			continue
 		}
@@ -81,8 +82,8 @@ func readPacmanLocalPackages(fs FS) ([]pacmanLocalPackage, error) {
 	return out, nil
 }
 
-func pacmanInstalledFromFS(fs FS) ([]PacmanPackage, error) {
-	pkgs, err := readPacmanLocalPackages(fs)
+func pacmanInstalledFromFS(fs FS, localDir string) ([]PacmanPackage, error) {
+	pkgs, err := readPacmanLocalPackages(fs, localDir)
 	if err != nil {
 		return nil, err
 	}
@@ -161,8 +162,8 @@ func pacmanInfoMap(fields map[string][]string) map[string]string {
 	return out
 }
 
-func pacmanInfoFromFS(fs FS, pkg string) (map[string]string, error) {
-	pkgs, err := readPacmanLocalPackages(fs)
+func pacmanInfoFromFS(fs FS, localDir, pkg string) (map[string]string, error) {
+	pkgs, err := readPacmanLocalPackages(fs, localDir)
 	if err != nil {
 		return nil, err
 	}
@@ -174,8 +175,8 @@ func pacmanInfoFromFS(fs FS, pkg string) (map[string]string, error) {
 	return map[string]string{}, nil
 }
 
-func pacmanSearchFromFS(fs FS, query string) ([]PacmanPackage, error) {
-	pkgs, err := readPacmanLocalPackages(fs)
+func pacmanSearchFromFS(fs FS, localDir, query string) ([]PacmanPackage, error) {
+	pkgs, err := readPacmanLocalPackages(fs, localDir)
 	if err != nil {
 		return nil, err
 	}
@@ -193,33 +194,60 @@ func pacmanSearchFromFS(fs FS, query string) ([]PacmanPackage, error) {
 	return out, nil
 }
 
-func syncDBReader(raw []byte) io.Reader {
-	if len(raw) >= 2 && raw[0] == 0x1f && raw[1] == 0x8b {
-		gz, err := gzip.NewReader(bytes.NewReader(raw))
-		if err == nil {
-			return gz
-		}
+func detectSyncCompression(raw []byte) string {
+	if bytes.HasPrefix(raw, []byte{0x1f, 0x8b}) {
+		return "gzip"
 	}
-	if len(raw) >= 3 && raw[0] == 'B' && raw[1] == 'Z' && raw[2] == 'h' {
-		return bzip2.NewReader(bytes.NewReader(raw))
+	if bytes.HasPrefix(raw, []byte("BZh")) {
+		return "bzip2"
 	}
-	return bytes.NewReader(raw)
+	if bytes.HasPrefix(raw, []byte{0x28, 0xb5, 0x2f, 0xfd}) {
+		return "zstd"
+	}
+	if bytes.HasPrefix(raw, []byte{0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00}) {
+		return "xz"
+	}
+	return ""
 }
 
-func parseSyncDB(raw []byte) map[string]string {
+func syncDBReader(path string, raw []byte) (io.Reader, error) {
+	switch detectSyncCompression(raw) {
+	case "gzip":
+		gz, err := gzip.NewReader(bytes.NewReader(raw))
+		if err != nil {
+			return nil, fmt.Errorf("sync database gzip invalid %s: %w", path, err)
+		}
+		return gz, nil
+	case "bzip2":
+		return bzip2.NewReader(bytes.NewReader(raw)), nil
+	case "zstd", "xz":
+		return nil, fmt.Errorf("sync database compression unsupported: %s (%s)", path, detectSyncCompression(raw))
+	default:
+		return bytes.NewReader(raw), nil
+	}
+}
+
+func parseSyncDB(path string, raw []byte) (map[string]string, error) {
+	reader, err := syncDBReader(path, raw)
+	if err != nil {
+		return nil, err
+	}
 	out := map[string]string{}
-	tr := tar.NewReader(syncDBReader(raw))
+	tr := tar.NewReader(reader)
 	for {
 		hdr, err := tr.Next()
-		if err != nil {
+		if err == io.EOF {
 			break
+		}
+		if err != nil {
+			return nil, fmt.Errorf("sync database parse failed %s: %w", path, err)
 		}
 		if !strings.HasSuffix(hdr.Name, "/desc") && hdr.Name != "desc" {
 			continue
 		}
 		content, err := io.ReadAll(io.LimitReader(tr, 1<<20))
 		if err != nil {
-			continue
+			return nil, fmt.Errorf("sync database entry unreadable %s: %w", path, err)
 		}
 		fields := parsePacmanDesc(string(content))
 		name := descFirst(fields, "NAME")
@@ -229,32 +257,40 @@ func parseSyncDB(raw []byte) map[string]string {
 		}
 		out[name] = version
 	}
-	return out
+	return out, nil
 }
 
-func pacmanUpgradesFromFS(fs FS) ([]PacmanUpgrade, error) {
-	installed, err := readPacmanLocalPackages(fs)
+func pacmanUpgradesFromFS(fs FS, localDir, syncDir string) ([]PacmanUpgrade, error) {
+	installed, err := readPacmanLocalPackages(fs, localDir)
 	if err != nil {
 		return nil, err
 	}
-	syncVersions := map[string]string{}
-	entries, err := fs.ReadDir(PacmanSync)
-	if err == nil {
-		names := make([]string, 0, len(entries))
-		for _, e := range entries {
-			if !e.IsDir() && strings.HasSuffix(e.Name(), ".db") {
-				names = append(names, e.Name())
-			}
+	entries, err := fs.ReadDir(syncDir)
+	if err != nil {
+		return nil, fmt.Errorf("pacman sync database unavailable: %w", err)
+	}
+	names := make([]string, 0, len(entries))
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), ".db") {
+			names = append(names, e.Name())
 		}
-		sort.Strings(names)
-		for _, name := range names {
-			raw, err := fs.ReadFile(PacmanSync + "/" + name)
-			if err != nil {
-				continue
-			}
-			for pkg, version := range parseSyncDB(raw) {
-				syncVersions[pkg] = version
-			}
+	}
+	if len(names) == 0 {
+		return nil, errors.New("pacman sync database unavailable: no .db files")
+	}
+	sort.Strings(names)
+	syncVersions := map[string]string{}
+	for _, name := range names {
+		raw, err := fs.ReadFile(syncDir + "/" + name)
+		if err != nil {
+			return nil, fmt.Errorf("pacman sync database unreadable %s: %w", name, err)
+		}
+		parsed, err := parseSyncDB(name, raw)
+		if err != nil {
+			return nil, err
+		}
+		for pkg, version := range parsed {
+			syncVersions[pkg] = version
 		}
 	}
 	out := make([]PacmanUpgrade, 0)

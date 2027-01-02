@@ -81,11 +81,11 @@ func (d *DBusSystemd) LoadUnit(ctx context.Context, unit string) (string, error)
 	return path, nil
 }
 
-func (d *DBusSystemd) UnitProperties(ctx context.Context, unitPath string) (map[string]any, error) {
+func (d *DBusSystemd) getProperties(ctx context.Context, unitPath, iface string) (map[string]any, error) {
 	reply, err := dbusCall(ctx, dbusRequest{
 		Address: d.address(), Dest: "org.freedesktop.systemd1",
 		Path: unitPath, Interface: "org.freedesktop.DBus.Properties", Member: "GetAll",
-		Args: []string{"org.freedesktop.systemd1.Unit"},
+		Args: []string{iface},
 	})
 	if err != nil {
 		return nil, err
@@ -93,6 +93,22 @@ func (d *DBusSystemd) UnitProperties(ctx context.Context, unitPath string) (map[
 	props, ok := reply.(map[string]any)
 	if !ok {
 		return nil, errors.New("systemd GetAll: unexpected reply")
+	}
+	return props, nil
+}
+
+func (d *DBusSystemd) UnitProperties(ctx context.Context, unitPath string) (map[string]any, error) {
+	props, err := d.getProperties(ctx, unitPath, "org.freedesktop.systemd1.Unit")
+	if err != nil {
+		return nil, err
+	}
+	extra, err := d.getProperties(ctx, unitPath, "org.freedesktop.systemd1.Service")
+	if err == nil {
+		for k, v := range extra {
+			if _, exists := props[k]; !exists {
+				props[k] = v
+			}
+		}
 	}
 	return props, nil
 }

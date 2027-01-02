@@ -2,6 +2,7 @@ package osops
 
 import (
 	"encoding/binary"
+	"strings"
 	"testing"
 )
 
@@ -31,7 +32,7 @@ func (w *testWire) u64(v uint64) {
 
 func (w *testWire) str(v string) {
 	w.align(4)
-	w.u32(uint32(len(v) + 1))
+	w.u32(uint32(len(v)))
 	w.buf = append(w.buf, v...)
 	w.buf = append(w.buf, 0)
 }
@@ -197,4 +198,84 @@ func TestDBusCallMessageEncoding(t *testing.T) {
 	if err != nil || arg != "cron.service" {
 		t.Fatalf("call body mismatch: %v err=%v", arg, err)
 	}
+}
+
+func safeDecodeSignature(sig string, body []byte) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = nil
+			panic(r)
+		}
+	}()
+	msg := dbusMessage{Type: 2, Signature: sig, Body: body}
+	_, err = dbusDecodeBody(msg)
+	return err
+}
+
+func TestDBusMalformedSignaturesAndFramesDoNotPanic(t *testing.T) {
+	badSigs := []string{"(", "(a(", "a", "{sv}", "a{sv", "((", "a{", strings.Repeat("(", 40), "z", "(a" + strings.Repeat("a", 300) + ")"}
+	for _, sig := range badSigs {
+		if err := validateSignature(sig); err == nil {
+			t.Fatalf("malformed signature %q must fail validation", sig)
+		}
+		var idx int
+		d := &dbusDecoder{data: []byte{0, 0, 0, 0}}
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					t.Fatalf("signature %q panicked: %v", sig, r)
+				}
+			}()
+			_, _ = d.decodeType(sig, &idx)
+		}()
+	}
+	badFrames := [][]byte{
+		{},
+		{0, 1, 2},
+		make([]byte, 15),
+		func() []byte { b := make([]byte, 16); b[0] = 'l'; b[3] = 1; return b }(),
+		func() []byte {
+			b := make([]byte, 16)
+			b[0] = 'B'
+			b[3] = 1
+			return b
+		}(),
+		func() []byte {
+			b := make([]byte, 16)
+			b[0] = 'l'
+			b[3] = 1
+			binary.LittleEndian.PutUint32(b[12:16], 0xffffffff)
+			return b
+		}(),
+		func() []byte {
+			b := make([]byte, 16)
+			b[0] = 'l'
+			b[3] = 1
+			binary.LittleEndian.PutUint32(b[4:8], 0xffffffff)
+			return b
+		}(),
+	}
+	for i, frame := range badFrames {
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					t.Fatalf("frame %d panicked: %v", i, r)
+				}
+			}()
+			if _, err := parseDBusMessage(frame); err == nil {
+				t.Fatalf("malformed frame %d must error", i)
+			}
+		}()
+	}
+	hugeArrayBody := []byte{0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0, 0, 0, 0, 0}
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				t.Fatalf("huge array panicked: %v", r)
+			}
+		}()
+		if err := safeDecodeSignature("a(ss)", hugeArrayBody); err == nil {
+			t.Fatal("huge array must error")
+		}
+	}()
 }

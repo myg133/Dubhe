@@ -11,9 +11,11 @@ import (
 )
 
 type LocalSystem struct {
-	FS      FS
-	Systemd SystemdClient
-	StatFS  StatFSFunc
+	FS          FS
+	Systemd     SystemdClient
+	StatFS      StatFSFunc
+	PacmanLocal string
+	PacmanSync  string
 }
 
 func NewLocalSystem(fs FS, systemd SystemdClient, statfs StatFSFunc) *LocalSystem {
@@ -21,6 +23,20 @@ func NewLocalSystem(fs FS, systemd SystemdClient, statfs StatFSFunc) *LocalSyste
 		fs = OSFS{}
 	}
 	return &LocalSystem{FS: fs, Systemd: systemd, StatFS: statfs}
+}
+
+func (l *LocalSystem) pacmanLocalDir() string {
+	if l != nil && l.PacmanLocal != "" {
+		return l.PacmanLocal
+	}
+	return PacmanLocal
+}
+
+func (l *LocalSystem) pacmanSyncDir() string {
+	if l != nil && l.PacmanSync != "" {
+		return l.PacmanSync
+	}
+	return PacmanSync
 }
 
 func (l *LocalSystem) fs() FS {
@@ -196,17 +212,17 @@ func (l *LocalSystem) QueryJournal(ctx context.Context, q JournalQuery) ([]Journ
 }
 
 func (l *LocalSystem) PacmanInstalled(ctx context.Context) ([]PacmanPackage, error) {
-	return pacmanInstalledFromFS(l.fs())
+	return pacmanInstalledFromFS(l.fs(), l.pacmanLocalDir())
 }
 
 func (l *LocalSystem) PacmanInfo(ctx context.Context, pkg string) (map[string]string, error) {
-	return pacmanInfoFromFS(l.fs(), pkg)
+	return pacmanInfoFromFS(l.fs(), l.pacmanLocalDir(), pkg)
 }
 
 func (l *LocalSystem) PacmanSearch(ctx context.Context, query string) ([]PacmanPackage, error) {
-	return pacmanSearchFromFS(l.fs(), query)
+	return pacmanSearchFromFS(l.fs(), l.pacmanLocalDir(), query)
 }
 
 func (l *LocalSystem) PacmanUpgrades(ctx context.Context) ([]PacmanUpgrade, error) {
-	return pacmanUpgradesFromFS(l.fs())
+	return pacmanUpgradesFromFS(l.fs(), l.pacmanLocalDir(), l.pacmanSyncDir())
 }

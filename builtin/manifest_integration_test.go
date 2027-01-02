@@ -115,7 +115,7 @@ func TestBuiltinToolGroupManifestIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = tp2.Close() })
-	if err := tp2.BuildManifest(context.Background()); err == nil || !strings.Contains(err.Error(), "cannot lower sensitivity") {
+	if err := tp2.BuildManifest(context.Background()); err == nil || !strings.Contains(err.Error(), "invalid sensitivity") {
 		t.Fatalf("relaxed sensitivity must be rejected: %v", err)
 	}
 }

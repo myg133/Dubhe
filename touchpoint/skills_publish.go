@@ -427,10 +427,22 @@ func parseSideEffectLabel(label string) (pb.ToolContract_SideEffect, error) {
 	}
 }
 
+func validSensitivityLabel(s string) bool {
+	switch s {
+	case "S1", "S2", "S3":
+		return true
+	default:
+		return false
+	}
+}
+
 func (t *Touchpoint) buildBuiltinContract(e tool.Entry) (*pb.ToolContract, error) {
 	cc := t.cfg.ToolContracts[e.Name]
 	if err := validateToolMetadata(cc.ToolVersion, cc.Tags); err != nil {
 		return nil, err
+	}
+	if !validSensitivityLabel(e.Sensitivity) {
+		return nil, fmt.Errorf("invalid builtin sensitivity %q", e.Sensitivity)
 	}
 	baseSE, err := parseSideEffectLabel(e.SideEffect)
 	if err != nil {
@@ -449,6 +461,9 @@ func (t *Touchpoint) buildBuiltinContract(e tool.Entry) (*pb.ToolContract, error
 	}
 	sens := e.Sensitivity
 	if cc.Sensitivity != "" {
+		if !validSensitivityLabel(cc.Sensitivity) {
+			return nil, fmt.Errorf("invalid sensitivity %q", cc.Sensitivity)
+		}
 		if sensitivityRank(cc.Sensitivity) < sensitivityRank(e.Sensitivity) {
 			return nil, fmt.Errorf("tool_contracts cannot lower sensitivity below %s", e.Sensitivity)
 		}

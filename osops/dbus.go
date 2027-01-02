@@ -7,12 +7,20 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"net"
 	"os"
 	"strconv"
 	"strings"
 	"time"
+)
+
+const (
+	dbusMaxMessageSize    = 16 << 20
+	dbusMaxSignatureDepth = 32
+	dbusMaxSignatureLen   = 255
+	dbusMaxStringLen      = 16 << 20
 )
 
 type dbusFieldSpec struct {
@@ -35,22 +43,27 @@ func (e *dbusEncoder) writeByte(v byte) { e.buf = append(e.buf, v) }
 
 func (e *dbusEncoder) writeU32(v uint32) {
 	e.align(4)
-	var b [4]byte
-	binary.LittleEndian.PutUint32(b[:], v)
-	e.buf = append(e.buf, b[:]...)
-}
-
-func (e *dbusEncoder) writeString(v string) {
-	e.align(4)
-	e.writeU32NoAlign(uint32(len(v) + 1))
-	e.buf = append(e.buf, v...)
-	e.buf = append(e.buf, 0)
+	e.writeU32NoAlign(v)
 }
 
 func (e *dbusEncoder) writeU32NoAlign(v uint32) {
 	var b [4]byte
 	binary.LittleEndian.PutUint32(b[:], v)
 	e.buf = append(e.buf, b[:]...)
+}
+
+func (e *dbusEncoder) writeU64(v uint64) {
+	e.align(8)
+	var b [8]byte
+	binary.LittleEndian.PutUint64(b[:], v)
+	e.buf = append(e.buf, b[:]...)
+}
+
+func (e *dbusEncoder) writeString(v string) {
+	e.align(4)
+	e.writeU32NoAlign(uint32(len(v)))
+	e.buf = append(e.buf, v...)
+	e.buf = append(e.buf, 0)
 }
 
 func (e *dbusEncoder) writeSignature(v string) {
@@ -71,6 +84,9 @@ func (e *dbusEncoder) writeValue(sig string, v any) error {
 		s, ok := v.(string)
 		if !ok {
 			return errors.New("dbus encode: expected signature")
+		}
+		if len(s) > dbusMaxSignatureLen {
+			return errors.New("dbus encode: signature too long")
 		}
 		e.writeSignature(s)
 	case "u":
@@ -110,15 +126,17 @@ type dbusDecoder struct {
 }
 
 func (d *dbusDecoder) align(n int) {
-	rem := d.pos % n
-	if rem != 0 {
+	if n <= 0 {
+		return
+	}
+	if rem := d.pos % n; rem != 0 {
 		d.pos += n - rem
 	}
 }
 
 func (d *dbusDecoder) need(n int) error {
-	if n < 0 || d.pos+n > len(d.data) {
-		return errors.New("dbus decode: truncated")
+	if n < 0 || d.pos < 0 || d.pos > len(d.data) || n > len(d.data)-d.pos {
+		return errors.New("dbus decode: truncated message")
 	}
 	return nil
 }
@@ -167,15 +185,19 @@ func (d *dbusDecoder) readString() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if n == 0 {
-		return "", nil
+	if uint64(n) > dbusMaxStringLen {
+		return "", errors.New("dbus decode: string too long")
 	}
-	if err := d.need(int(n)); err != nil {
-		return "", err
+	if uint64(n)+1 > uint64(len(d.data)-d.pos) {
+		return "", errors.New("dbus decode: truncated string")
 	}
 	raw := d.data[d.pos : d.pos+int(n)]
 	d.pos += int(n)
-	raw = raw[:len(raw)-1]
+	nul := d.data[d.pos]
+	d.pos++
+	if nul != 0 {
+		return "", errors.New("dbus decode: string missing nul terminator")
+	}
 	return string(raw), nil
 }
 
@@ -184,46 +206,143 @@ func (d *dbusDecoder) readSignature() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if n == 0 {
-		return "", nil
-	}
-	if err := d.need(int(n)); err != nil {
-		return "", err
+	if int(n)+1 > len(d.data)-d.pos {
+		return "", errors.New("dbus decode: truncated signature")
 	}
 	raw := d.data[d.pos : d.pos+int(n)]
 	d.pos += int(n)
-	if d.pos < len(d.data) {
-		d.pos++
+	nul := d.data[d.pos]
+	d.pos++
+	if nul != 0 {
+		return "", errors.New("dbus decode: signature missing nul terminator")
 	}
-	return string(raw), nil
+	sig := string(raw)
+	if err := validateSignature(sig); err != nil {
+		return "", err
+	}
+	return sig, nil
 }
 
-func consumeCompleteType(sig string, idx *int) string {
-	start := *idx
-	consumeType(sig, idx)
-	return sig[start:*idx]
-}
-
-func consumeType(sig string, idx *int) {
-	if *idx >= len(sig) {
-		return
-	}
-	c := sig[*idx]
-	*idx++
+func isBasicSignatureType(c byte) bool {
 	switch c {
-	case 'a':
-		consumeType(sig, idx)
-	case '(':
-		for *idx < len(sig) && sig[*idx] != ')' {
-			consumeType(sig, idx)
-		}
-		*idx++
-	case '{':
-		for *idx < len(sig) && sig[*idx] != '}' {
-			consumeType(sig, idx)
-		}
-		*idx++
+	case 'y', 'b', 'n', 'q', 'i', 'u', 'x', 't', 'd', 'h', 's', 'o', 'g', 'v':
+		return true
+	default:
+		return false
 	}
+}
+
+func isBasicKeyType(c byte) bool {
+	switch c {
+	case 'y', 'b', 'n', 'q', 'i', 'u', 'x', 't', 'd', 'h', 's', 'o', 'g':
+		return true
+	default:
+		return false
+	}
+}
+
+func consumeTypeAt(sig string, i int, depth int) (int, error) {
+	if depth > dbusMaxSignatureDepth {
+		return 0, errors.New("dbus decode: signature nesting too deep")
+	}
+	if i < 0 || i >= len(sig) {
+		return 0, errors.New("dbus decode: truncated signature")
+	}
+	c := sig[i]
+	i++
+	switch c {
+	case 'y', 'b', 'n', 'q', 'i', 'u', 'x', 't', 'd', 'h', 's', 'o', 'g', 'v':
+		return i, nil
+	case 'a':
+		if i >= len(sig) {
+			return 0, errors.New("dbus decode: array missing element type")
+		}
+		return consumeTypeAt(sig, i, depth+1)
+	case '(':
+		return consumeStructAt(sig, i, ')', depth+1)
+	case '{':
+		return consumeDictAt(sig, i, depth+1)
+	default:
+		return 0, fmt.Errorf("dbus decode: unsupported signature type %q", c)
+	}
+}
+
+func consumeStructAt(sig string, i int, closing byte, depth int) (int, error) {
+	count := 0
+	for i < len(sig) && sig[i] != closing {
+		if sig[i] == '{' {
+			return 0, errors.New("dbus decode: dict entry only allowed in array")
+		}
+		next, err := consumeTypeAt(sig, i, depth)
+		if err != nil {
+			return 0, err
+		}
+		i = next
+		count++
+	}
+	if i >= len(sig) || sig[i] != closing {
+		return 0, errors.New("dbus decode: unterminated container signature")
+	}
+	if count == 0 {
+		return 0, errors.New("dbus decode: empty container signature")
+	}
+	return i + 1, nil
+}
+
+func consumeDictAt(sig string, i int, depth int) (int, error) {
+	if i >= len(sig) || !isBasicKeyType(sig[i]) {
+		return 0, errors.New("dbus decode: invalid dict key type")
+	}
+	next, err := consumeTypeAt(sig, i, depth+1)
+	if err != nil {
+		return 0, err
+	}
+	if next >= len(sig) || sig[next] == '}' {
+		return 0, errors.New("dbus decode: invalid dict entry")
+	}
+	if sig[next] == '{' {
+		return 0, errors.New("dbus decode: nested dict entry")
+	}
+	valEnd, err := consumeTypeAt(sig, next, depth+1)
+	if err != nil {
+		return 0, err
+	}
+	if valEnd >= len(sig) || sig[valEnd] != '}' {
+		return 0, errors.New("dbus decode: unterminated dict entry")
+	}
+	return valEnd + 1, nil
+}
+
+func validateSignature(sig string) error {
+	if len(sig) > dbusMaxSignatureLen {
+		return errors.New("dbus decode: signature too long")
+	}
+	i := 0
+	for i < len(sig) {
+		if sig[i] == '{' {
+			return errors.New("dbus decode: dict entry only allowed in array")
+		}
+		next, err := consumeTypeAt(sig, i, 0)
+		if err != nil {
+			return err
+		}
+		i = next
+	}
+	return nil
+}
+
+func validateSingleType(sig string) error {
+	if sig == "" {
+		return errors.New("dbus decode: empty signature")
+	}
+	if err := validateSignature(sig); err != nil {
+		return err
+	}
+	end, _ := consumeTypeAt(sig, 0, 0)
+	if end != len(sig) {
+		return errors.New("dbus decode: signature has multiple types")
+	}
+	return nil
 }
 
 func dbusAlignOf(sig string) int {
@@ -231,84 +350,17 @@ func dbusAlignOf(sig string) int {
 		return 1
 	}
 	switch sig[0] {
-	case 'y', 'g':
+	case 'y', 'g', 'v':
 		return 1
 	case 'n', 'q':
 		return 2
-	case 'b', 'i', 'u', 's', 'o', 'a', 'h':
+	case 'b', 'i', 'u', 'h', 's', 'o', 'a':
 		return 4
 	case 'x', 't', 'd', '(', '{':
 		return 8
 	default:
 		return 1
 	}
-}
-
-func (d *dbusDecoder) decodeStruct(sig string) ([]any, error) {
-	d.align(8)
-	var out []any
-	idx := 1
-	for idx < len(sig) && sig[idx] != ')' && sig[idx] != '}' {
-		fieldSig := consumeCompleteType(sig, &idx)
-		fieldIdx := 0
-		v, err := d.decodeType(fieldSig, &fieldIdx)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, v)
-	}
-	return out, nil
-}
-
-func (d *dbusDecoder) decodeArray(elemSig string) (any, error) {
-	byteLen, err := d.readU32()
-	if err != nil {
-		return nil, err
-	}
-	align := dbusAlignOf(elemSig)
-	d.align(align)
-	end := d.pos + int(byteLen)
-	if end > len(d.data) {
-		return nil, errors.New("dbus decode: bad array length")
-	}
-	if elemSig == "y" {
-		out := append([]byte(nil), d.data[d.pos:end]...)
-		d.pos = end
-		return out, nil
-	}
-	if strings.HasPrefix(elemSig, "{") {
-		out := map[string]any{}
-		inner := elemSig[1 : len(elemSig)-1]
-		for d.pos < end {
-			d.align(8)
-			idx := 0
-			key, err := d.decodeType(inner, &idx)
-			if err != nil {
-				return nil, err
-			}
-			valSig := consumeCompleteType(inner, &idx)
-			valIdx := 0
-			val, err := d.decodeType(valSig, &valIdx)
-			if err != nil {
-				return nil, err
-			}
-			out[fmt.Sprint(key)] = val
-		}
-		d.pos = end
-		return out, nil
-	}
-	out := []any{}
-	for d.pos < end {
-		d.align(align)
-		idx := 0
-		v, err := d.decodeType(elemSig, &idx)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, v)
-	}
-	d.pos = end
-	return out, nil
 }
 
 func (d *dbusDecoder) decodeBasic(c byte) (any, bool, error) {
@@ -328,7 +380,7 @@ func (d *dbusDecoder) decodeBasic(c byte) (any, bool, error) {
 	case 'i':
 		n, err := d.readU32()
 		return int32(n), true, err
-	case 'u':
+	case 'u', 'h':
 		v, err := d.readU32()
 		return v, true, err
 	case 'x':
@@ -351,52 +403,201 @@ func (d *dbusDecoder) decodeBasic(c byte) (any, bool, error) {
 	}
 }
 
-func (d *dbusDecoder) decodeType(sig string, idx *int) (any, error) {
-	if *idx >= len(sig) {
-		return nil, errors.New("dbus decode: empty signature")
+func (d *dbusDecoder) decodeVariant(i int, depth int) (any, int, error) {
+	vsig, err := d.readSignature()
+	if err != nil {
+		return nil, i, err
 	}
-	c := sig[*idx]
-	*idx++
-	if v, ok, err := d.decodeBasic(c); ok || err != nil {
-		return v, err
+	if vsig == "" {
+		return nil, i, errors.New("dbus decode: empty variant signature")
 	}
+	v, next, err := d.decode(vsig, 0, depth+1)
+	if err != nil {
+		return nil, i, err
+	}
+	if next != len(vsig) {
+		return nil, i, errors.New("dbus decode: variant signature has trailing data")
+	}
+	return v, i, nil
+}
+
+func (d *dbusDecoder) decodeContainer(sig string, c byte, i int, depth int) (any, int, error) {
 	switch c {
 	case 'v':
-		vsig, err := d.readSignature()
-		if err != nil {
-			return nil, err
-		}
-		inner := 0
-		return d.decodeType(vsig, &inner)
+		return d.decodeVariant(i, depth)
 	case 'a':
-		elemSig := consumeCompleteType(sig, idx)
-		return d.decodeArray(elemSig)
-	case '(':
-		start := *idx - 1
-		end := idx
-		consumeStructSig(sig, end)
-		sub := sig[start:*end]
-		*idx = *end
-		return d.decodeStruct(sub)
-	case '{':
-		start := *idx - 1
-		end := idx
-		consumeStructSig(sig, end)
-		sub := sig[start:*end]
-		*idx = *end
-		return d.decodeStruct(sub)
+		if i >= len(sig) {
+			return nil, i, errors.New("dbus decode: array missing element type")
+		}
+		end, err := consumeTypeAt(sig, i, depth+1)
+		if err != nil {
+			return nil, i, err
+		}
+		v, err := d.decodeArray(sig[i:end], depth+1)
+		return v, end, err
+	case '(', '{':
+		start := i - 1
+		end, err := consumeTypeAt(sig, start, depth+1)
+		if err != nil {
+			return nil, i, err
+		}
+		v, err := d.decodeStruct(sig[start:end], depth+1)
+		return v, end, err
 	default:
-		return nil, fmt.Errorf("dbus decode: unsupported type %c", c)
+		return nil, i, fmt.Errorf("dbus decode: unsupported type %c", c)
 	}
 }
 
-func consumeStructSig(sig string, idx *int) {
-	for *idx < len(sig) && sig[*idx] != ')' && sig[*idx] != '}' {
-		consumeType(sig, idx)
+func (d *dbusDecoder) decode(sig string, i int, depth int) (any, int, error) {
+	if depth > dbusMaxSignatureDepth {
+		return nil, 0, errors.New("dbus decode: nesting too deep")
 	}
-	if *idx < len(sig) {
-		*idx++
+	if i < 0 || i >= len(sig) {
+		return nil, 0, errors.New("dbus decode: empty signature")
 	}
+	c := sig[i]
+	i++
+	if v, ok, err := d.decodeBasic(c); ok || err != nil {
+		return v, i, err
+	}
+	return d.decodeContainer(sig, c, i, depth)
+}
+
+func (d *dbusDecoder) decodeType(sig string, idx *int) (any, error) {
+	v, next, err := d.decode(sig, *idx, 0)
+	if err != nil {
+		return nil, err
+	}
+	*idx = next
+	return v, nil
+}
+
+func (d *dbusDecoder) decodeStruct(sub string, depth int) ([]any, error) {
+	d.align(8)
+	i := 1
+	out := []any{}
+	for i < len(sub) && sub[i] != ')' && sub[i] != '}' {
+		end, err := consumeTypeAt(sub, i, depth)
+		if err != nil {
+			return nil, err
+		}
+		fieldSig := sub[i:end]
+		v, next, err := d.decode(fieldSig, 0, depth)
+		if err != nil {
+			return nil, err
+		}
+		if next != len(fieldSig) {
+			return nil, errors.New("dbus decode: struct field signature mismatch")
+		}
+		out = append(out, v)
+		i = end
+	}
+	if i >= len(sub) {
+		return nil, errors.New("dbus decode: unterminated struct")
+	}
+	return out, nil
+}
+
+func validateArrayElement(sig string) error {
+	if strings.HasPrefix(sig, "{") {
+		if len(sig) < 4 || sig[len(sig)-1] != '}' {
+			return errors.New("dbus decode: invalid dict signature")
+		}
+		end, err := consumeDictAt(sig, 1, 0)
+		if err != nil {
+			return err
+		}
+		if end != len(sig) {
+			return errors.New("dbus decode: dict signature trailing data")
+		}
+		return nil
+	}
+	return validateSingleType(sig)
+}
+
+func (d *dbusDecoder) decodeArray(elemSig string, depth int) (any, error) {
+	if err := validateArrayElement(elemSig); err != nil {
+		return nil, err
+	}
+	byteLen, err := d.readU32()
+	if err != nil {
+		return nil, err
+	}
+	align := dbusAlignOf(elemSig)
+	d.align(align)
+	if d.pos < 0 || d.pos > len(d.data) || uint64(byteLen) > uint64(len(d.data)-d.pos) {
+		return nil, errors.New("dbus decode: bad array length")
+	}
+	end := d.pos + int(byteLen)
+	if elemSig == "y" {
+		out := append([]byte(nil), d.data[d.pos:end]...)
+		d.pos = end
+		return out, nil
+	}
+	if strings.HasPrefix(elemSig, "{") {
+		return d.decodeDictArray(elemSig, end, depth)
+	}
+	out := []any{}
+	for d.pos < end {
+		d.align(align)
+		if d.pos >= end {
+			break
+		}
+		v, next, err := d.decode(elemSig, 0, depth)
+		if err != nil {
+			return nil, err
+		}
+		if next != len(elemSig) || d.pos > end {
+			return nil, errors.New("dbus decode: array element out of bounds")
+		}
+		out = append(out, v)
+	}
+	if d.pos != end {
+		return nil, errors.New("dbus decode: array length mismatch")
+	}
+	return out, nil
+}
+
+func (d *dbusDecoder) decodeDictArray(elemSig string, end int, depth int) (any, error) {
+	if len(elemSig) < 4 || elemSig[len(elemSig)-1] != '}' {
+		return nil, errors.New("dbus decode: invalid dict signature")
+	}
+	inner := elemSig[1 : len(elemSig)-1]
+	keyEnd, err := consumeTypeAt(inner, 0, depth)
+	if err != nil {
+		return nil, err
+	}
+	valSig := inner[keyEnd:]
+	if valSig == "" {
+		return nil, errors.New("dbus decode: dict missing value type")
+	}
+	keySig := inner[:keyEnd]
+	out := map[string]any{}
+	for d.pos < end {
+		d.align(8)
+		if d.pos >= end {
+			break
+		}
+		key, nextKey, err := d.decode(keySig, 0, depth)
+		if err != nil {
+			return nil, err
+		}
+		if nextKey != len(keySig) {
+			return nil, errors.New("dbus decode: dict key mismatch")
+		}
+		val, nextVal, err := d.decode(valSig, 0, depth)
+		if err != nil {
+			return nil, err
+		}
+		if nextVal != len(valSig) || d.pos > end {
+			return nil, errors.New("dbus decode: dict value out of bounds")
+		}
+		out[fmt.Sprint(key)] = val
+	}
+	if d.pos != end {
+		return nil, errors.New("dbus decode: dict array length mismatch")
+	}
+	return out, nil
 }
 
 type dbusMessage struct {
@@ -408,28 +609,69 @@ type dbusMessage struct {
 }
 
 func parseDBusMessage(frame []byte) (dbusMessage, error) {
-	if len(frame) < 16 || frame[0] != 'l' {
-		return dbusMessage{}, errors.New("dbus: bad frame header")
+	if len(frame) < 16 {
+		return dbusMessage{}, errors.New("dbus: frame too short")
+	}
+	if frame[0] != 'l' {
+		return dbusMessage{}, errors.New("dbus: unsupported byte order")
+	}
+	if frame[3] != 1 {
+		return dbusMessage{}, errors.New("dbus: unsupported protocol version")
 	}
 	bodyLen := binary.LittleEndian.Uint32(frame[4:8])
 	serial := binary.LittleEndian.Uint32(frame[8:12])
-	fieldsLen := int(binary.LittleEndian.Uint32(frame[12:16]))
-	bodyStart := 16 + fieldsLen
+	fieldsLen := binary.LittleEndian.Uint32(frame[12:16])
+	if uint64(fieldsLen) > uint64(len(frame)-16) {
+		return dbusMessage{}, errors.New("dbus: header fields truncated")
+	}
+	fieldsEnd := 16 + int(fieldsLen)
+	bodyStart := fieldsEnd
 	if bodyStart%8 != 0 {
 		bodyStart += 8 - bodyStart%8
 	}
-	if bodyStart+int(bodyLen) > len(frame) {
-		return dbusMessage{}, errors.New("dbus: truncated frame")
+	if bodyStart > len(frame) || uint64(bodyLen) > uint64(len(frame)-bodyStart) {
+		return dbusMessage{}, errors.New("dbus: body truncated")
 	}
-	fields := frame[16 : 16+fieldsLen]
-	msg := dbusMessage{Type: frame[1], Serial: serial, Fields: map[byte]any{}, Body: frame[bodyStart : bodyStart+int(bodyLen)]}
-	if err := parseDBusHeaderFields(fields, &msg); err != nil {
+	msg := dbusMessage{
+		Type: frame[1], Serial: serial, Fields: map[byte]any{},
+		Body: frame[bodyStart : bodyStart+int(bodyLen)],
+	}
+	if err := parseDBusHeaderFields(frame[16:fieldsEnd], &msg); err != nil {
 		return dbusMessage{}, err
 	}
 	if sig, ok := msg.Fields[8].(string); ok {
+		if err := validateSignature(sig); err != nil {
+			return dbusMessage{}, err
+		}
 		msg.Signature = sig
 	}
+	if err := validateDBusMessageHeader(&msg); err != nil {
+		return dbusMessage{}, err
+	}
 	return msg, nil
+}
+
+func validateDBusMessageHeader(msg *dbusMessage) error {
+	if msg.Serial == 0 {
+		return errors.New("dbus: missing serial")
+	}
+	switch msg.Type {
+	case 1:
+		if _, ok := msg.Fields[1].(string); !ok {
+			return errors.New("dbus: method call missing path")
+		}
+		if _, ok := msg.Fields[3].(string); !ok {
+			return errors.New("dbus: method call missing member")
+		}
+	case 2, 3:
+		if _, ok := msg.Fields[5].(uint32); !ok {
+			return errors.New("dbus: reply missing reply serial")
+		}
+	case 4:
+	default:
+		return errors.New("dbus: invalid message type")
+	}
+	return nil
 }
 
 func parseDBusHeaderFields(fields []byte, msg *dbusMessage) error {
@@ -447,10 +689,15 @@ func parseDBusHeaderFields(fields []byte, msg *dbusMessage) error {
 		if err != nil {
 			return err
 		}
-		idx := 0
-		val, err := d.decodeType(sig, &idx)
+		if err := validateSingleType(sig); err != nil {
+			return err
+		}
+		val, next, err := d.decode(sig, 0, 0)
 		if err != nil {
 			return err
+		}
+		if next != len(sig) || d.pos > len(fields) {
+			return errors.New("dbus: header field out of bounds")
 		}
 		msg.Fields[code] = val
 	}
@@ -459,42 +706,37 @@ func parseDBusHeaderFields(fields []byte, msg *dbusMessage) error {
 
 func dbusReadFrame(r *bufio.Reader) ([]byte, error) {
 	head := make([]byte, 16)
-	if _, err := readFull(r, head); err != nil {
+	if _, err := io.ReadFull(r, head); err != nil {
 		return nil, err
+	}
+	if head[0] != 'l' {
+		return nil, errors.New("dbus: unsupported byte order")
 	}
 	bodyLen := binary.LittleEndian.Uint32(head[4:8])
 	fieldsLen := binary.LittleEndian.Uint32(head[12:16])
+	if uint64(fieldsLen) > dbusMaxMessageSize || uint64(bodyLen) > dbusMaxMessageSize {
+		return nil, errors.New("dbus: frame too large")
+	}
 	bodyStart := 16 + int(fieldsLen)
 	if bodyStart%8 != 0 {
 		bodyStart += 8 - bodyStart%8
 	}
 	total := bodyStart + int(bodyLen)
-	if total < 16 || total > 16<<20 {
+	if total < 16 || total > dbusMaxMessageSize {
 		return nil, errors.New("dbus: invalid frame size")
 	}
 	buf := make([]byte, total)
 	copy(buf, head)
-	if _, err := readFull(r, buf[16:]); err != nil {
+	if _, err := io.ReadFull(r, buf[16:]); err != nil {
 		return nil, err
 	}
 	return buf, nil
 }
 
-func readFull(r *bufio.Reader, buf []byte) (int, error) {
-	total := 0
-	for total < len(buf) {
-		n, err := r.Read(buf[total:])
-		total += n
-		if err != nil {
-			return total, err
-		}
-	}
-	return total, nil
-}
-
 type dbusConn struct {
-	conn net.Conn
-	br   *bufio.Reader
+	conn   net.Conn
+	br     *bufio.Reader
+	serial uint32
 }
 
 func systemBusAddress() string {
@@ -520,9 +762,17 @@ func dialDBus(ctx context.Context, address string) (*dbusConn, error) {
 		return nil, err
 	}
 	applyDBusDeadline(conn, ctx)
-	if _, err := conn.Write([]byte{0}); err != nil {
+	br := bufio.NewReader(conn)
+	if err := dbusAuthenticate(conn, br, ctx); err != nil {
 		_ = conn.Close()
 		return nil, err
+	}
+	return &dbusConn{conn: conn, br: br}, nil
+}
+
+func dbusAuthenticate(conn net.Conn, br *bufio.Reader, ctx context.Context) error {
+	if _, err := conn.Write([]byte{0}); err != nil {
+		return err
 	}
 	uid := os.Getuid()
 	if uid < 0 {
@@ -530,23 +780,59 @@ func dialDBus(ctx context.Context, address string) (*dbusConn, error) {
 	}
 	auth := "AUTH EXTERNAL " + hex.EncodeToString([]byte(strconv.Itoa(uid))) + "\r\n"
 	if _, err := conn.Write([]byte(auth)); err != nil {
-		_ = conn.Close()
+		return err
+	}
+	line, err := br.ReadString('\n')
+	if err != nil {
+		return err
+	}
+	if !strings.HasPrefix(line, "OK") {
+		return fmt.Errorf("dbus auth rejected: %s", strings.TrimSpace(line))
+	}
+	if _, err := conn.Write([]byte("BEGIN\r\n")); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (c *dbusConn) nextSerial() uint32 {
+	c.serial++
+	if c.serial == 0 {
+		c.serial = 1
+	}
+	return c.serial
+}
+
+func (c *dbusConn) call(ctx context.Context, req dbusRequest) (any, error) {
+	serial := c.nextSerial()
+	msg, err := dbusBuildCallMessage(req, serial)
+	if err != nil {
 		return nil, err
 	}
-	br := bufio.NewReader(conn)
-	line, err := br.ReadString('\n')
-	if err != nil || !strings.HasPrefix(line, "OK") {
-		_ = conn.Close()
+	if _, err := c.conn.Write(msg); err != nil {
+		return nil, err
+	}
+	for {
+		frame, err := dbusReadFrame(c.br)
 		if err != nil {
 			return nil, err
 		}
-		return nil, fmt.Errorf("dbus auth rejected: %s", strings.TrimSpace(line))
+		m, err := parseDBusMessage(frame)
+		if err != nil {
+			return nil, err
+		}
+		if m.Type != 2 && m.Type != 3 {
+			continue
+		}
+		replySerial, _ := m.Fields[5].(uint32)
+		if replySerial != serial {
+			continue
+		}
+		if m.Type == 3 {
+			return nil, dbusErrorMessage(m)
+		}
+		return dbusDecodeBody(m)
 	}
-	if _, err := conn.Write([]byte("BEGIN\r\n")); err != nil {
-		_ = conn.Close()
-		return nil, err
-	}
-	return &dbusConn{conn: conn, br: br}, nil
 }
 
 func dbusBuildCallMessage(req dbusRequest, serial uint32) ([]byte, error) {
@@ -602,15 +888,29 @@ func dbusDecodeBody(m dbusMessage) (any, error) {
 	if m.Signature == "" {
 		return nil, nil
 	}
+	if err := validateSingleType(m.Signature); err != nil {
+		return nil, err
+	}
 	d := &dbusDecoder{data: m.Body}
 	idx := 0
-	return d.decodeType(m.Signature, &idx)
+	v, err := d.decodeType(m.Signature, &idx)
+	if err != nil {
+		return nil, err
+	}
+	if idx != len(m.Signature) {
+		return nil, errors.New("dbus decode: body signature mismatch")
+	}
+	return v, nil
 }
 
 func dbusErrorMessage(m dbusMessage) error {
 	name, _ := m.Fields[4].(string)
-	body, _ := dbusDecodeBody(m)
-	text := fmt.Sprint(body)
+	text := ""
+	if m.Signature != "" {
+		if v, err := dbusDecodeBody(m); err == nil {
+			text = fmt.Sprint(v)
+		}
+	}
 	if name == "" {
 		return fmt.Errorf("dbus error: %s", text)
 	}
@@ -626,33 +926,12 @@ func dbusCall(ctx context.Context, req dbusRequest) (any, error) {
 		return nil, err
 	}
 	defer dc.conn.Close()
-	serial := uint32(1)
-	msg, err := dbusBuildCallMessage(req, serial)
-	if err != nil {
-		return nil, err
+	hello := dbusRequest{
+		Dest: "org.freedesktop.DBus", Path: "/org/freedesktop/DBus",
+		Interface: "org.freedesktop.DBus", Member: "Hello",
 	}
-	if _, err := dc.conn.Write(msg); err != nil {
-		return nil, err
+	if _, err := dc.call(ctx, hello); err != nil {
+		return nil, fmt.Errorf("dbus hello failed: %w", err)
 	}
-	for {
-		frame, err := dbusReadFrame(dc.br)
-		if err != nil {
-			return nil, err
-		}
-		m, err := parseDBusMessage(frame)
-		if err != nil {
-			return nil, err
-		}
-		if m.Type != 2 && m.Type != 3 {
-			continue
-		}
-		replySerial, _ := m.Fields[5].(uint32)
-		if replySerial != serial {
-			continue
-		}
-		if m.Type == 3 {
-			return nil, dbusErrorMessage(m)
-		}
-		return dbusDecodeBody(m)
-	}
+	return dc.call(ctx, req)
 }

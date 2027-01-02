@@ -123,6 +123,7 @@ func markMonitoredUnit(unhealthy map[string]map[string]any, unit string, detail 
 func (t *Touchpoint) pollSystemdFailedSource(ctx context.Context, src SourceConfig) {
 	sys := t.osSystem
 	if sys == nil {
+		log.Printf("[touchpoint %s] systemd failed-units probe skipped: system reader unavailable", t.cfg.TouchpointID)
 		return
 	}
 	nowMs := t.now().UnixMilli()
@@ -132,6 +133,8 @@ func (t *Touchpoint) pollSystemdFailedSource(ctx context.Context, src SourceConf
 	if err == nil {
 		probed = true
 		markFailedUnits(unhealthy, failed)
+	} else {
+		log.Printf("[touchpoint %s] systemd failed-units probe failed: %v", t.cfg.TouchpointID, err)
 	}
 	failedProbeUnits := map[string]bool{}
 	for _, unit := range src.Units {
@@ -141,6 +144,7 @@ func (t *Touchpoint) pollSystemdFailedSource(ctx context.Context, src SourceConf
 		detail, derr := sys.UnitStatus(ctx, unit)
 		if derr != nil {
 			failedProbeUnits[unit] = true
+			log.Printf("[touchpoint %s] systemd unit probe %s failed: %v", t.cfg.TouchpointID, unit, derr)
 			continue
 		}
 		probed = true
@@ -193,6 +197,7 @@ func (t *Touchpoint) pollSystemdFailedSource(ctx context.Context, src SourceConf
 func (t *Touchpoint) pollJournalUnitSource(ctx context.Context, src SourceConfig) {
 	sys := t.osSystem
 	if sys == nil {
+		log.Printf("[touchpoint %s] journal unit probe skipped: system reader unavailable", t.cfg.TouchpointID)
 		return
 	}
 	units := src.Units
@@ -204,6 +209,7 @@ func (t *Touchpoint) pollJournalUnitSource(ctx context.Context, src SourceConfig
 	if !ok || cursor == "" {
 		seedRecords, err := sys.QueryJournal(ctx, osops.JournalQuery{Units: units, Limit: 1})
 		if err != nil {
+			log.Printf("[touchpoint %s] journal seed query failed: %v", t.cfg.TouchpointID, err)
 			return
 		}
 		if len(seedRecords) == 0 {
@@ -215,6 +221,7 @@ func (t *Touchpoint) pollJournalUnitSource(ctx context.Context, src SourceConfig
 	}
 	records, err := sys.QueryJournal(ctx, osops.JournalQuery{Units: units, AfterCursor: cursor})
 	if err != nil {
+		log.Printf("[touchpoint %s] journal query failed: %v", t.cfg.TouchpointID, err)
 		return
 	}
 	allowed := map[string]bool{}

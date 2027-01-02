@@ -5,12 +5,12 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
-	"encoding/binary"
 	"errors"
+	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path"
-	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -129,108 +129,104 @@ func (f *fakeSystemd) UnitProperties(ctx context.Context, unitPath string) (map[
 	return props, nil
 }
 
-func alignUp8(n int) int {
-	if n%8 == 0 {
-		return n
+const archivedJournalName = "system@3a80676faf5143d298e890808dddf4ab-000000000000a81e-00065f1a3963cfc5.journal"
+
+func loadJournalFixture(t *testing.T, name string) string {
+	t.Helper()
+	raw, err := os.ReadFile(path.Join("testdata", name))
+	if err != nil {
+		t.Fatal(err)
 	}
-	return n + 8 - n%8
-}
-
-func appendJournalData(buf []byte, payload string) ([]byte, int64) {
-	off := int64(len(buf))
-	size := alignUp8(24 + len(payload))
-	obj := make([]byte, size)
-	obj[0] = journalObjectData
-	binary.LittleEndian.PutUint64(obj[8:16], uint64(size))
-	copy(obj[24:], payload)
-	return append(buf, obj...), off
-}
-
-type journalFixtureEntry struct {
-	seq    uint64
-	tsUs   uint64
-	fields map[string]string
-}
-
-func buildJournalFile(entries []journalFixtureEntry) []byte {
-	buf := make([]byte, journalHeaderSize)
-	copy(buf, []byte("LPKSHHRH"))
-	binary.LittleEndian.PutUint64(buf[88:96], journalHeaderSize)
-	for _, e := range entries {
-		keys := make([]string, 0, len(e.fields))
-		for k := range e.fields {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		offsets := make([]int64, 0, len(keys))
-		for _, k := range keys {
-			var off int64
-			buf, off = appendJournalData(buf, k+"="+e.fields[k])
-			offsets = append(offsets, off)
-		}
-		size := alignUp8(60 + 8*len(offsets))
-		obj := make([]byte, size)
-		obj[0] = journalObjectEntry
-		binary.LittleEndian.PutUint64(obj[8:16], uint64(size))
-		binary.LittleEndian.PutUint64(obj[16:24], e.seq)
-		binary.LittleEndian.PutUint64(obj[24:32], e.tsUs)
-		for i, off := range offsets {
-			binary.LittleEndian.PutUint64(obj[60+i*8:60+i*8+8], uint64(off)<<16)
-		}
-		buf = append(buf, obj...)
+	gz, err := gzip.NewReader(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
 	}
-	return buf
+	data, err := io.ReadAll(gz)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
 }
 
-func journalTestFS() *fakeOSFS {
-	entries := []journalFixtureEntry{
-		{seq: 1, tsUs: 1_800_000_000_000_000, fields: map[string]string{
-			"UNIT": "cron.service", "_COMM": "systemd", "_PID": "1", "SYSLOG_IDENTIFIER": "systemd", "PRIORITY": "6", "MESSAGE": "Stopped cron.service.",
-		}},
-		{seq: 2, tsUs: 1_800_000_001_000_000, fields: map[string]string{
-			"_SYSTEMD_UNIT": "cron.service", "_COMM": "systemd", "_PID": "1", "MESSAGE": "Started cron.service.",
-		}},
-		{seq: 3, tsUs: 1_800_000_002_000_000, fields: map[string]string{
-			"UNIT": "ssh.service", "_COMM": "systemd", "_PID": "1", "SYSLOG_IDENTIFIER": "systemd", "MESSAGE": "Started ssh.service.",
-		}},
-	}
+func journalFixtureFS(t *testing.T) *fakeOSFS {
+	t.Helper()
 	f := newFakeOSFS()
-	f.files["/var/log/journal/machine/system.journal"] = string(buildJournalFile(entries))
+	f.files["/var/log/journal/machine/system.journal"] = loadJournalFixture(t, "journal-current.journal.gz")
+	f.files["/var/log/journal/machine/"+archivedJournalName] = loadJournalFixture(t, "journal-archived.journal.gz")
 	f.addDir("/var/log/journal", fakeOSEntry{name: "machine", dir: true})
-	f.addDir("/var/log/journal/machine", fakeOSEntry{name: "system.journal", dir: false})
+	f.addDir("/var/log/journal/machine", fakeOSEntry{name: "system.journal", dir: false}, fakeOSEntry{name: archivedJournalName, dir: false})
 	return f
 }
 
 func TestLocalSystemJournalQueries(t *testing.T) {
-	sys := NewLocalSystem(journalTestFS(), &fakeSystemd{}, nil)
-	recs, err := sys.QueryJournal(context.Background(), JournalQuery{Unit: "cron.service"})
+	sys := NewLocalSystem(journalFixtureFS(t), &fakeSystemd{}, nil)
+	recs, err := sys.QueryJournal(context.Background(), JournalQuery{Unit: "systemd-journald.service"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(recs) != 2 || recs[0].Message != "Stopped cron.service." || recs[1].Message != "Started cron.service." {
-		t.Fatalf("journal query mismatch: %+v", recs)
+	if len(recs) != 18 {
+		t.Fatalf("expected 18 real journal records for systemd-journald.service, got %d", len(recs))
 	}
-	if recs[0].TimestampMs != 1_800_000_000_000 || recs[0].Unit != "cron.service" || recs[0].Comm != "systemd" || recs[0].PID != "1" {
-		t.Fatalf("journal record fields mismatch: %+v", recs[0])
+	for i := 1; i < len(recs); i++ {
+		if recs[i].TimestampMs < recs[i-1].TimestampMs {
+			t.Fatalf("journal records not sorted by timestamp")
+		}
 	}
-	if recs[0].Cursor == "" || !strings.Contains(recs[0].Cursor, "t=") {
-		t.Fatalf("journal cursor missing: %+v", recs[0])
+	first := recs[0]
+	if first.Unit != "systemd-journald.service" || first.Cursor == "" || !strings.Contains(first.Cursor, "t=") || first.Message == "" {
+		t.Fatalf("journal record fields mismatch: %+v", first)
 	}
-	limited, err := sys.QueryJournal(context.Background(), JournalQuery{Unit: "cron.service", Limit: 1})
-	if err != nil || len(limited) != 1 || limited[0].Message != "Started cron.service." {
+	limited, err := sys.QueryJournal(context.Background(), JournalQuery{Unit: "systemd-journald.service", Limit: 1})
+	if err != nil || len(limited) != 1 || limited[0].Cursor != recs[len(recs)-1].Cursor {
 		t.Fatalf("journal limit mismatch: %+v err=%v", limited, err)
 	}
-	after, err := sys.QueryJournal(context.Background(), JournalQuery{Units: []string{"cron.service"}, AfterCursor: recs[0].Cursor})
-	if err != nil || len(after) != 1 || after[0].Message != "Started cron.service." {
-		t.Fatalf("journal after cursor mismatch: %+v err=%v", after, err)
+	after, err := sys.QueryJournal(context.Background(), JournalQuery{Units: []string{"systemd-journald.service"}, AfterCursor: first.Cursor})
+	if err != nil || len(after) != len(recs)-1 {
+		t.Fatalf("journal after cursor mismatch: len=%d err=%v", len(after), err)
 	}
-	byUnits, err := sys.QueryJournal(context.Background(), JournalQuery{Units: []string{"ssh.service"}})
-	if err != nil || len(byUnits) != 1 || byUnits[0].Unit != "ssh.service" {
-		t.Fatalf("journal units filter mismatch: %+v err=%v", byUnits, err)
+	byUnits, err := sys.QueryJournal(context.Background(), JournalQuery{Units: []string{"systemd-journald.service"}})
+	if err != nil || len(byUnits) != len(recs) {
+		t.Fatalf("journal units filter mismatch: len=%d err=%v", len(byUnits), err)
+	}
+	if _, err := sys.QueryJournal(context.Background(), JournalQuery{Unit: "systemd-resolved.service"}); err == nil || !strings.Contains(err.Error(), "compressed") {
+		t.Fatalf("compressed real journal data must return explicit error: %v", err)
 	}
 	missing := NewLocalSystem(newFakeOSFS(), &fakeSystemd{}, nil)
-	if _, err := missing.QueryJournal(context.Background(), JournalQuery{Unit: "cron.service"}); err == nil {
+	if _, err := missing.QueryJournal(context.Background(), JournalQuery{Unit: "systemd-journald.service"}); err == nil {
 		t.Fatal("missing journal dir must error")
+	}
+	bad := newFakeOSFS()
+	bad.files["/var/log/journal/machine/system.journal"] = "garbage"
+	bad.addDir("/var/log/journal", fakeOSEntry{name: "machine", dir: true})
+	bad.addDir("/var/log/journal/machine", fakeOSEntry{name: "system.journal", dir: false})
+	if _, err := NewLocalSystem(bad, &fakeSystemd{}, nil).QueryJournal(context.Background(), JournalQuery{Unit: "systemd-journald.service"}); err == nil {
+		t.Fatal("corrupt journal file must error")
+	}
+}
+
+func TestListJournalFilesKeepsActiveWithManyFiles(t *testing.T) {
+	f := newFakeOSFS()
+	entries := []os.DirEntry{fakeOSEntry{name: "system.journal", dir: false}}
+	for i := 0; i < 40; i++ {
+		entries = append(entries, fakeOSEntry{name: fmt.Sprintf("system@%02d.journal", i), dir: false})
+	}
+	f.addDir("/var/log/journal", fakeOSEntry{name: "machine", dir: true})
+	f.addDir("/var/log/journal/machine", entries...)
+	files, ok := listJournalFiles(f, []string{"/var/log/journal"})
+	if !ok || len(files) != journalMaxFiles {
+		t.Fatalf("journal file selection mismatch: ok=%v len=%d", ok, len(files))
+	}
+	active := false
+	for _, info := range files {
+		if info.active {
+			active = true
+		}
+	}
+	if !active {
+		t.Fatal("active system.journal must be kept when file count exceeds limit")
 	}
 }
 
@@ -300,8 +296,11 @@ func TestLocalSystemDiskMemoryProc(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if mem.TotalKiB != 8028896 || mem.AvailableKiB != 1834244 || mem.BuffCacheKiB != 2100000 || mem.SharedKiB != 175000 || mem.UsedKiB != 5655760 {
+	if mem.TotalKiB != 8028896 || mem.AvailableKiB != 1834244 || mem.BuffCacheKiB != 2100000 || mem.SharedKiB != 175000 || mem.UsedKiB != 6194652 {
 		t.Fatalf("memory mismatch: %+v", mem)
+	}
+	if mem.UsedKiB != mem.TotalKiB-mem.AvailableKiB {
+		t.Fatalf("used_kib must match total-available: %+v", mem)
 	}
 	if mem.SummaryMap()["used_pct"] != 77.2 || mem.SummaryMap()["swap_used_pct"] != 19.6 {
 		t.Fatalf("memory pct mismatch: %+v", mem.SummaryMap())
@@ -392,10 +391,34 @@ func TestLocalSystemPacmanDatabase(t *testing.T) {
 	if _, err := NewLocalSystem(newFakeOSFS(), &fakeSystemd{}, nil).PacmanInstalled(context.Background()); err == nil {
 		t.Fatal("missing pacman db must error")
 	}
+	for _, tc := range []struct {
+		name string
+		data string
+	}{
+		{"zstd", string([]byte{0x28, 0xb5, 0x2f, 0xfd, 1, 2, 3, 4})},
+		{"xz", string([]byte{0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00, 1, 2})},
+	} {
+		cf := pacmanTestFS(t)
+		cf.files[PacmanSync+"/core.db"] = tc.data
+		csys := NewLocalSystem(cf, &fakeSystemd{}, nil)
+		if _, err := csys.PacmanUpgrades(context.Background()); err == nil || !strings.Contains(err.Error(), "compression unsupported") {
+			t.Fatalf("%s sync db must return explicit unsupported error: %v", tc.name, err)
+		}
+	}
+	broken := pacmanTestFS(t)
+	broken.files[PacmanSync+"/core.db"] = "not a tar archive"
+	if _, err := NewLocalSystem(broken, &fakeSystemd{}, nil).PacmanUpgrades(context.Background()); err == nil {
+		t.Fatal("corrupt sync db must return error")
+	}
+	noSync := pacmanTestFS(t)
+	delete(noSync.dirs, PacmanSync)
+	if _, err := NewLocalSystem(noSync, &fakeSystemd{}, nil).PacmanUpgrades(context.Background()); err == nil || !strings.Contains(err.Error(), "sync database unavailable") {
+		t.Fatalf("missing sync dir must return error: %v", err)
+	}
 }
 
 func TestServiceInvokeWithLocalSystemAndPolicy(t *testing.T) {
-	f := journalTestFS()
+	f := journalFixtureFS(t)
 	f.files[MeminfoPath] = "MemTotal: 8028896 kB\nMemFree: 273136 kB\nMemAvailable: 1834244 kB\nBuffers: 100000 kB\nCached: 2000000 kB\nShmem: 175000 kB\nSwapTotal: 8388600 kB\nSwapFree: 6745152 kB\n"
 	f.files[MountsPath] = "/dev/vda2 / ext4 rw 0 0\n"
 	f.files[PasswdPath] = "alice:x:1000:1000::/home/alice:/bin/sh\n"
@@ -422,8 +445,19 @@ func TestServiceInvokeWithLocalSystemAndPolicy(t *testing.T) {
 	}
 	statfs := func(string) (FSStat, error) { return FSStat{Bsize: 1024, Blocks: 1000, Bfree: 780, Bavail: 780}, nil }
 	sys := NewLocalSystem(f, sd, statfs)
-	svc := Service{Sys: sys, Now: func() time.Time { return time.UnixMilli(1_800_000_005_000) }, Units: UnitPolicy{Enforce: true, Allowed: map[string]bool{"ssh.service": true}}}
 	ctx := context.Background()
+	allJournal, err := sys.QueryJournal(ctx, JournalQuery{Unit: "systemd-journald.service"})
+	if err != nil || len(allJournal) == 0 {
+		t.Fatalf("journal fixture query failed: %v", err)
+	}
+	maxMs := allJournal[len(allJournal)-1].TimestampMs
+	svc := Service{
+		Sys: sys,
+		Now: func() time.Time { return time.UnixMilli(maxMs + 1000) },
+		Units: UnitPolicy{Enforce: true, Allowed: map[string]bool{
+			"ssh.service": true, "systemd-journald.service": true,
+		}},
+	}
 	if _, err := svc.Invoke(ctx, "osops.unit_status", map[string]any{"unit": "cron.service"}); err == nil || !strings.Contains(err.Error(), "unit_not_allowed") {
 		t.Fatalf("policy must deny cron.service: %v", err)
 	}
@@ -458,8 +492,19 @@ func TestServiceInvokeWithLocalSystemAndPolicy(t *testing.T) {
 	if _, err := svc.Invoke(ctx, "osops.query_journal", map[string]any{"unit": "cron.service"}); err == nil || !strings.Contains(err.Error(), "unit_not_allowed") {
 		t.Fatalf("journal policy must deny cron.service: %v", err)
 	}
-	j, err := svc.Invoke(ctx, "osops.query_journal", map[string]any{"unit": "ssh.service"})
-	if err != nil || j["count"] != 1 {
+	j, err := svc.Invoke(ctx, "osops.query_journal", map[string]any{
+		"unit": "systemd-journald.service", "since_ms": maxMs - 6*3600*1000, "until_ms": maxMs + 1000,
+	})
+	if err != nil || j["count"] != 7 {
 		t.Fatalf("query_journal mismatch: %+v err=%v", j, err)
+	}
+	emptySvc := Service{Sys: sys, Now: svc.Now, Units: UnitPolicy{Enforce: true, Allowed: map[string]bool{}}}
+	for _, toolName := range []string{"osops.failed_units", "osops.service_list"} {
+		if _, err := emptySvc.Invoke(ctx, toolName, nil); err == nil || !strings.Contains(err.Error(), "whitelist is empty") {
+			t.Fatalf("%s must fail explicitly on empty whitelist: %v", toolName, err)
+		}
+	}
+	if _, err := emptySvc.Invoke(ctx, "osops.unit_status", map[string]any{"unit": "ssh.service"}); err == nil || !strings.Contains(err.Error(), "unit_not_allowed") {
+		t.Fatalf("unit_status must fail closed on empty whitelist: %v", err)
 	}
 }

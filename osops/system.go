@@ -352,7 +352,17 @@ func (s Service) unitStatus(ctx context.Context, args map[string]any) (map[strin
 	}, nil
 }
 
+func (s Service) requireUnitWhitelistNonEmpty() error {
+	if s.Units.Enforce && len(s.Units.Allowed) == 0 {
+		return errors.New("unit_not_allowed: unit whitelist is empty")
+	}
+	return nil
+}
+
 func (s Service) failedUnits(ctx context.Context) (map[string]any, error) {
+	if err := s.requireUnitWhitelistNonEmpty(); err != nil {
+		return nil, err
+	}
 	units, err := s.Sys.FailedUnits(ctx)
 	if err != nil {
 		return nil, err
@@ -380,6 +390,9 @@ func (s Service) hostStatus(ctx context.Context) (map[string]any, error) {
 }
 
 func (s Service) serviceList(ctx context.Context, args map[string]any) (map[string]any, error) {
+	if err := s.requireUnitWhitelistNonEmpty(); err != nil {
+		return nil, err
+	}
 	limit := CapLimit(args, "limit", DefaultServiceListLimit, MaxServiceListUnits)
 	units, err := s.Sys.ServiceUnits(ctx)
 	if err != nil {

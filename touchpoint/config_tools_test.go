@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"agentos/tool"
 )
 
 func boolPointer(v bool) *bool {
@@ -142,7 +144,13 @@ func TestToolSourceConfigBuiltinToolsValidation(t *testing.T) {
 
 	enabled := toolSourceBaseConfig(t)
 	enabled.BuiltinTools = BuiltinToolsConfig{"osops": {Enabled: true, AllowedUnits: []string{"cron.service"}}}
-	assertCFG32(t, enabled.Validate(), "not supported on this platform")
+	if tool.BuiltinGroupRegistered("osops") {
+		if err := enabled.Validate(); err != nil {
+			t.Fatalf("registered osops group must validate: %v", err)
+		}
+	} else {
+		assertCFG32(t, enabled.Validate(), "not supported on this platform")
+	}
 
 	enabledUnknownPlatform := toolSourceBaseConfig(t)
 	enabledUnknownPlatform.BuiltinTools = BuiltinToolsConfig{"anchor": {Enabled: true}}
