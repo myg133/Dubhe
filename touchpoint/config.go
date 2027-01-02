@@ -45,7 +45,7 @@ type Config struct {
 	Perception          PerceptionConfig              `json:"perception,omitempty"`
 	BuiltinTools        BuiltinToolsConfig            `json:"builtin_tools,omitempty"`
 	IRTools             IRToolsConfig                 `json:"ir_tools,omitempty"`
-	MCPUpstreams        []MCPUpstreamConfig           `json:"mcp_upstreams,omitempty"`
+	MCPUpstreams        MCPUpstreamsConfig            `json:"mcp_upstreams,omitempty"`
 }
 
 type ShadowConfig struct {

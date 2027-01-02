@@ -6,7 +6,7 @@
 
 | 组件 | 二进制/来源 | 说明 |
 | --- | --- | --- |
-| 桌面向导工具集（内置组 `builtin_tools.desktop` 单进程） | 编译进 `cmd/touchpointd` → `var/win10-host/bin/touchpointd.exe` | 单进程模板 `touchpoint.builtin.json`：`read_only:true` 默认 3 个只读工具 `desktop.window_list`、`desktop.process_list`、`desktop.screenshot`（READ_ONLY/S1）；写工具 `desktop.mouse_click`/`desktop.type_text`（REVERSIBLE_WRITE/S2）默认不暴露，需显式 `read_only:false` + `write_tools`；legacy `touchpoint.json` 保留旧 `agentos-mcp-desktop`（127.0.0.1:18087/mcp，5 个工具）供阶段 1/回滚 |
+| 桌面向导工具集（内置组 `builtin_tools.desktop` 单进程） | 编译进 `cmd/touchpointd` → `var/win10-host/bin/touchpointd.exe` | 单进程模板 `touchpoint.builtin.json`：`read_only:true` 默认 3 个只读工具 `desktop.window_list`、`desktop.process_list`、`desktop.screenshot`（READ_ONLY/S1）；写工具 `desktop.mouse_click`/`desktop.type_text`（REVERSIBLE_WRITE/S2）默认不暴露，需要写能力时显式列出 `write_tools`（等价 `read_only:false`；也可同时写 `read_only:false` + `write_tools[]`；显式 `read_only:true` 同时给 `write_tools[]` 会冲突拒绝）；legacy `touchpoint.json` 保留旧 `agentos-mcp-desktop`（127.0.0.1:18087/mcp，5 个工具）供阶段 1/回滚 |
 | 锚运行时（PEP/通道/技能/审计） | `cmd/touchpointd` → `var/win10-host/bin/touchpointd.exe` | 经回环 `127.0.0.1:7443` mTLS 连接本机 cabin1；health 127.0.0.1:18089 |
 | 桌面能力模块 | `desktop/`（`config/policy/mask/service/args/gate/platform_windows/platform`） | 白名单配置与校验、进程树归属、z-order 遮罩/裁剪、Windows API 适配（EnumWindows/GetWindowThreadProcessId/QueryFullProcessImageNameW/GetProcessTimes/CreateDIBSection+BitBlt/WindowFromPoint/SendInput/OpenInputDesktop）、锚侧桌面门 |
 | 事件源 | `desktop-window-poll`（`touchpoint/desktop_presence.go`） | 默认 5s 轮询白名单窗口集合变化，发出 `desktop.window.state`（S1）；在本机已产生事件并进入 situation |
@@ -83,6 +83,6 @@ touchpointd 在 PEP 中、审批检查之前对 `desktop.*` 命令执行本地�
 
 ## 8. 单进程迁移样例（K6）
 
-- legacy 模板 `touchpoint.json` 保持 `mcp_server_url` 指向旧 `agentos-mcp-desktop`，继续可用；单进程模板见同目录 `touchpoint.builtin.json`：移除 `mcp_server_url`，启用 `builtin_tools.desktop`（`read_only:true`，默认只暴露 `desktop.window_list`/`desktop.process_list`/`desktop.screenshot`，`desktop.mouse_click`/`desktop.type_text` 写工具不暴露；需要时显式 `read_only:false` + `write_tools`）。
+- legacy 模板 `touchpoint.json` 保持 `mcp_server_url` 指向旧 `agentos-mcp-desktop`，继续可用；单进程模板见同目录 `touchpoint.builtin.json`：移除 `mcp_server_url`，启用 `builtin_tools.desktop`（`read_only:true`，默认只暴露 `desktop.window_list`/`desktop.process_list`/`desktop.screenshot`，`desktop.mouse_click`/`desktop.type_text` 写工具不暴露；需要写能力时显式列出 `write_tools`，等价 `read_only:false`；显式 `read_only:true` 同时给 `write_tools[]` 会冲突拒绝，`read_only:false` 必须配 `write_tools[]`）。
 - 迁移到外部上游或自定义 `mcp_upstreams[]`（含 `headers_ref`）与两阶段切换/回滚见 `deploy/anchor-single-process-migration.md`。
 - 升级前只读核对现网 `mcp_timeout_ms` 与各 `timeout_ms`（硬上限 `300000`，超限启动失败 `ERR-CFG-32`）；Windows 只读核对命令见 `deploy/anchor-single-process-migration.md` 第 3 节。win10 桌面锚仍必须在交互式桌面会话（session 1）运行，不要恢复已禁用的 `AgentOS-Win10DesktopMCP` 自启任务。

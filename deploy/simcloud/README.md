@@ -5,7 +5,7 @@
 - `agentos-mcp-simcloud`：独立 MCP server 进程，持有模拟云实例状态（本地状态文件/内存对象），提供工具 `simcloud.instance_create` / `simcloud.instance_list` / `simcloud.instance_terminate`；仅监听回环地址，不触碰任何真实云账号或资源。
 - `touchpointd`：按既有触点模式加载 `deploy/simcloud/skills/` 三个 skill 包（`instance.create@1.0.0`、`instance.list@1.0.0`、`instance.terminate@1.0.0`）并连接星核。
 
-单进程迁移（K6）：legacy 模板见 `deploy/simcloud/touchpoint.json`（保留 `mcp_server_url` 与旧 MCP 进程，供阶段 1 与回滚）；单进程模板见 `deploy/simcloud/touchpoint.builtin.json`（移除 `mcp_server_url`，启用 `builtin_tools.simcloud` 并保留 `state_file=/var/lib/agentos/simcloud/state.json`，默认 `read_only:true` 只暴露只读 `simcloud.instance_list`，写工具 `simcloud.instance_create`/`simcloud.instance_terminate` 需显式 `read_only:false` + `write_tools` 才暴露；事件源改为锚内 `simcloud-inventory-poll`）。对照与回滚步骤见 `deploy/anchor-single-process-migration.md`；升级前须只读核对现网 `mcp_timeout_ms` 与各 `timeout_ms`（硬上限 `300000`，超限启动失败 `ERR-CFG-32`），命令见该说明第 3 节。
+单进程迁移（K6）：legacy 模板见 `deploy/simcloud/touchpoint.json`（保留 `mcp_server_url` 与旧 MCP 进程，供阶段 1 与回滚）；单进程模板见 `deploy/simcloud/touchpoint.builtin.json`（移除 `mcp_server_url`，启用 `builtin_tools.simcloud` 并保留 `state_file=/var/lib/agentos/simcloud/state.json`，默认 `read_only:true` 只暴露只读 `simcloud.instance_list`，写工具 `simcloud.instance_create`/`simcloud.instance_terminate` 需显式列出 `write_tools`（等价 `read_only:false`；显式 `read_only:true` 同时给 `write_tools[]` 会冲突拒绝，`read_only:false` 必须配 `write_tools[]`）才暴露；事件源改为锚内 `simcloud-inventory-poll`）。对照与回滚步骤见 `deploy/anchor-single-process-migration.md`；升级前须只读核对现网 `mcp_timeout_ms` 与各 `timeout_ms`（硬上限 `300000`，超限启动失败 `ERR-CFG-32`），命令见该说明第 3 节。
 
 本刀仅在本地完成实现与验证，**不部署**；部署到 hub-b（IT 核）由下一刀双机实测统一执行。以下是给下一刀的部署要点。
 

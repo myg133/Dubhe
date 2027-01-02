@@ -249,7 +249,7 @@ func buildReadme(p *plan) string {
 	}
 	b.WriteString("## 单进程工具源与迁移样例\n\n")
 	b.WriteString("- `deploy/touchpoint.json` 保持 legacy `mcp_server_url` 兼容入口；`deploy/touchpoint.single-process.example.json` 给出单进程对照：移除 `mcp_server_url`，改用可选 `mcp_upstreams[]`（`{name,url,timeout_ms?,enabled?,headers_ref?}`），并保留 `builtin_tools` 样例。\n")
-	b.WriteString("- `builtin_tools` 样例覆盖 `osops`/`armops`/`desktop`/`simcloud`：默认 `enabled=false`、`read_only=true`，写工具默认不暴露（仅显式 `write_tools` 或 `read_only:false` 才启用）；`timeout_ms` 合法区间为 `0..300000`，超过 300000 启动校验拒绝（ERR-CFG-32），升级前先只读核对现网 `mcp_timeout_ms` 与各 `timeout_ms`。\n")
+	b.WriteString("- `builtin_tools` 样例覆盖 `osops`/`armops`/`desktop`/`simcloud`：默认 `enabled=false`、`read_only=true`，写工具默认不暴露；需要写能力时显式列出 `write_tools`（显式 `write_tools[]` 等价 `read_only:false`，仅当显式 `read_only:true` 又给 `write_tools[]` 时冲突拒绝，`read_only:false` 必须配 `write_tools[]`）；`timeout_ms` 合法区间为 `0..300000`，超过 300000 启动校验拒绝（ERR-CFG-32），升级前先只读核对现网 `mcp_timeout_ms` 与各 `timeout_ms`。\n")
 	b.WriteString("- 外部上游写法示例：`mcp_upstreams[{name,url,timeout_ms,enabled,headers_ref:\"auth/main\"}]`；`headers_ref` 只写凭据名（每次 RPC 经本地凭据提供方解析为 HTTP 头），不写明文头或令牌；`mcp_upstreams` 与 legacy `mcp_server_url` 互斥。\n\n")
 	b.WriteString("## 领地与白名单\n\n")
 	b.WriteString("- 编辑 `deploy/anchor-policy.json` 填写允许的服务/路径/目标/SQL 模板/命令白名单与主机白名单；空白名单 fail-closed，领地外一律拒绝。\n")

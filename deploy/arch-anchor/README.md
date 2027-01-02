@@ -36,6 +36,6 @@
 
 ## 单进程迁移样例（K6）
 
-- legacy 模板 `touchpoint.json` 保持 `mcp_server_url` 指向旧 `agentos-mcp-osops`，继续可用；单进程模板见同目录 `touchpoint.builtin.json`：移除 `mcp_server_url`，启用 `builtin_tools.osops`（`read_only:true`，默认只读、不暴露 `osops.restart_unit` 写工具，需要时显式 `read_only:false` + `write_tools` + `allowed_restart_units`）。
+- legacy 模板 `touchpoint.json` 保持 `mcp_server_url` 指向旧 `agentos-mcp-osops`，继续可用；单进程模板见同目录 `touchpoint.builtin.json`：移除 `mcp_server_url`，启用 `builtin_tools.osops`（`read_only:true`，默认只读、不暴露 `osops.restart_unit` 写工具；需要写能力时显式列出 `write_tools`（等价 `read_only:false`；显式 `read_only:true` 同时给 `write_tools[]` 会冲突拒绝，`read_only:false` 必须配 `write_tools[]`）并列出 `allowed_restart_units`）。
 - 迁移到外部上游或自定义 `mcp_upstreams[]`（含 `headers_ref`）与两阶段切换/回滚见 `deploy/anchor-single-process-migration.md`。
 - 升级前只读核对现网 `mcp_timeout_ms` 与各 `timeout_ms`（硬上限 `300000`，超限启动失败 `ERR-CFG-32`）；核对命令见 `deploy/anchor-single-process-migration.md` 第 3 节。

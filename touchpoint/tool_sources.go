@@ -136,11 +136,11 @@ func (t *Touchpoint) resolveUpstreamHeaders(ctx context.Context, upstream, ref s
 		DeptID: t.cfg.OwnerDept, Connection: upstream, Name: ref,
 	})
 	if err != nil || cred == nil || strings.TrimSpace(cred.Value) == "" {
-		return nil, toolSourceError("mcp_upstreams.%s.headers_ref credential unavailable", upstream)
+		return nil, toolSourceKindError(toolSourceKindCredentialUnavailable, "mcp_upstreams.%s.headers_ref credential unavailable", upstream)
 	}
 	headers, perr := parseUpstreamHeaders(cred.Value)
 	if perr != nil {
-		return nil, toolSourceError("mcp_upstreams.%s.headers_ref credential invalid", upstream)
+		return nil, toolSourceKindError(toolSourceKindCredentialInvalid, "mcp_upstreams.%s.headers_ref credential invalid", upstream)
 	}
 	return headers, nil
 }
@@ -261,11 +261,13 @@ func (t *Touchpoint) invokeTool(ctx context.Context, cmd *pb.Command, args map[s
 	return toolResultFromMCP(res), nil
 }
 
+var errToolPanic = errors.New("tool_panic: handler panic")
+
 func invokeHandlerSafe(handler tool.Handler, ctx context.Context, req tool.Request) (res *tool.Result, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			res = nil
-			err = errors.New("tool_panic: handler panic")
+			err = errToolPanic
 		}
 	}()
 	return handler(ctx, req)

@@ -20,11 +20,36 @@ import (
 
 const maxToolTimeoutMs = 300000
 
+func toolSourceDecodeError(label string, err error) error {
+	if isToolSourceConfigError(err) {
+		return err
+	}
+	var typeErr *json.UnmarshalTypeError
+	if errors.As(err, &typeErr) {
+		if typeErr.Field != "" {
+			return toolSourceError("%s: invalid type for field %s", label, typeErr.Field)
+		}
+		return toolSourceError("%s: invalid json type", label)
+	}
+	var synErr *json.SyntaxError
+	if errors.As(err, &synErr) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return toolSourceError("%s: invalid json", label)
+	}
+	return toolSourceError("%s: %v", label, err)
+}
+
 func decodeStrictToolSourceJSON(data []byte, dst any, label string) error {
-	dec := json.NewDecoder(bytes.NewReader(data))
+	trimmed := bytes.TrimSpace(data)
+	if bytes.Equal(trimmed, []byte("null")) {
+		return nil
+	}
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return toolSourceError("%s must be a json object", label)
+	}
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(dst); err != nil {
-		return toolSourceError("%s: %v", label, err)
+		return toolSourceDecodeError(label, err)
 	}
 	var extra any
 	if err := dec.Decode(&extra); err != io.EOF {
@@ -38,6 +63,34 @@ func validToolTimeoutMs(v int) bool {
 }
 
 type BuiltinToolsConfig map[string]BuiltinToolGroupConfig
+
+func (b *BuiltinToolsConfig) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if bytes.Equal(trimmed, []byte("null")) {
+		*b = nil
+		return nil
+	}
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return toolSourceError("builtin_tools must be a json object")
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(trimmed, &raw); err != nil {
+		return toolSourceDecodeError("builtin_tools", err)
+	}
+	out := make(BuiltinToolsConfig, len(raw))
+	for name, item := range raw {
+		var g BuiltinToolGroupConfig
+		if err := json.Unmarshal(item, &g); err != nil {
+			if isToolSourceConfigError(err) {
+				return err
+			}
+			return toolSourceDecodeError("builtin_tools."+name, err)
+		}
+		out[name] = g
+	}
+	*b = out
+	return nil
+}
 
 type BuiltinToolGroupConfig struct {
 	Enabled             bool     `json:"enabled"`
@@ -87,6 +140,36 @@ func (ir *IRToolsConfig) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+type MCPUpstreamsConfig []MCPUpstreamConfig
+
+func (m *MCPUpstreamsConfig) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if bytes.Equal(trimmed, []byte("null")) {
+		*m = nil
+		return nil
+	}
+	if len(trimmed) == 0 || trimmed[0] != '[' {
+		return toolSourceError("mcp_upstreams must be a json array")
+	}
+	var raw []json.RawMessage
+	if err := json.Unmarshal(trimmed, &raw); err != nil {
+		return toolSourceDecodeError("mcp_upstreams", err)
+	}
+	out := make(MCPUpstreamsConfig, 0, len(raw))
+	for i, item := range raw {
+		var u MCPUpstreamConfig
+		if err := json.Unmarshal(item, &u); err != nil {
+			if isToolSourceConfigError(err) {
+				return err
+			}
+			return toolSourceDecodeError(fmt.Sprintf("mcp_upstreams[%d]", i), err)
+		}
+		out = append(out, u)
+	}
+	*m = out
+	return nil
+}
+
 type MCPUpstreamConfig struct {
 	Name       string `json:"name"`
 	URL        string `json:"url"`
@@ -116,14 +199,27 @@ var (
 	headersRefPattern   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$`)
 )
 
+type toolSourceConfigKind string
+
+const (
+	toolSourceKindNone                  toolSourceConfigKind = ""
+	toolSourceKindCredentialUnavailable toolSourceConfigKind = "credential_unavailable"
+	toolSourceKindCredentialInvalid     toolSourceConfigKind = "credential_invalid"
+)
+
 type toolSourceConfigError struct {
-	msg string
+	msg  string
+	kind toolSourceConfigKind
 }
 
 func (e *toolSourceConfigError) Error() string { return e.msg }
 
 func toolSourceError(format string, args ...any) error {
 	return &toolSourceConfigError{msg: fmt.Sprintf("touchpoint: ERR-CFG-32: "+format, args...)}
+}
+
+func toolSourceKindError(kind toolSourceConfigKind, format string, args ...any) error {
+	return &toolSourceConfigError{msg: fmt.Sprintf("touchpoint: ERR-CFG-32: "+format, args...), kind: kind}
 }
 
 func isToolSourceConfigError(err error) bool {

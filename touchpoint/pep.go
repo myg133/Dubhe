@@ -552,7 +552,7 @@ func toolCallErrorReason(callErr error, callCtx context.Context) string {
 }
 
 func toolCallErrorReasonFor(callErr error, callCtx context.Context, newUpstream bool) string {
-	if callErr != nil && strings.HasPrefix(callErr.Error(), "tool_panic") {
+	if errors.Is(callErr, errToolPanic) {
 		return "tool_panic"
 	}
 	if errors.Is(callErr, context.DeadlineExceeded) || (callCtx != nil && errors.Is(callCtx.Err(), context.DeadlineExceeded)) {
@@ -561,14 +561,13 @@ func toolCallErrorReasonFor(callErr error, callCtx context.Context, newUpstream 
 	if newUpstream {
 		var cfgErr *toolSourceConfigError
 		if errors.As(callErr, &cfgErr) {
-			msg := cfgErr.Error()
-			switch {
-			case strings.Contains(msg, "credential unavailable"):
+			switch cfgErr.kind {
+			case toolSourceKindCredentialUnavailable:
 				return "mcp_error: credential_unavailable"
-			case strings.Contains(msg, "credential invalid"):
+			case toolSourceKindCredentialInvalid:
 				return "mcp_error: credential_invalid"
 			default:
-				return "mcp_error: credential"
+				return "mcp_error: config"
 			}
 		}
 		var urlErr *url.Error
