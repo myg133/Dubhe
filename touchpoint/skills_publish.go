@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"google.golang.org/protobuf/proto"
 
@@ -288,7 +289,7 @@ func (t *Touchpoint) registerUpstreamTool(reg *tool.Registry, contracts map[stri
 	}
 	c, cerr := t.buildUpstreamContract(ut)
 	if cerr != nil {
-		if strings.Contains(cerr.Error(), "ERR-CFG-32") {
+		if isToolSourceConfigError(cerr) {
 			return cerr
 		}
 		return toolSourceError("mcp upstream %s tool %s: %v", ut.source.Name, ut.tool.Name, cerr)
@@ -304,7 +305,7 @@ func (t *Touchpoint) registerUpstreamTool(reg *tool.Registry, contracts map[stri
 }
 
 func classifyUpstreamStartupError(stage string, u upstreamSource, err error) error {
-	if strings.Contains(err.Error(), "ERR-CFG-32") {
+	if isToolSourceConfigError(err) {
 		return err
 	}
 	if isRetryableMCPError(err) {
@@ -370,14 +371,6 @@ type upstreamBaseContract struct {
 	ToolVersion string
 }
 
-func annotationString(ann map[string]any, key string) string {
-	if ann == nil {
-		return ""
-	}
-	s, _ := ann[key].(string)
-	return s
-}
-
 func annotationStringList(ann map[string]any, key string) ([]string, bool) {
 	if ann == nil {
 		return nil, true
@@ -409,19 +402,67 @@ func upstreamIdempotent(ann map[string]any) bool {
 	return ok && v
 }
 
+func annotationOptionalString(ann map[string]any, key string) (string, bool) {
+	if ann == nil {
+		return "", true
+	}
+	v, exists := ann[key]
+	if !exists || v == nil {
+		return "", true
+	}
+	s, ok := v.(string)
+	if !ok {
+		return "", false
+	}
+	return s, true
+}
+
+func validUpstreamToolVersion(v string) bool {
+	return len(v) <= 64 && toolVersionPattern.MatchString(v)
+}
+
+func validUpstreamRollback(v string) bool {
+	if v == "" || len(v) > 128 || strings.TrimSpace(v) != v {
+		return false
+	}
+	for _, r := range v {
+		if !unicode.IsPrint(r) {
+			return false
+		}
+	}
+	return true
+}
+
 func upstreamBaseContractFromTool(mt MCPTool) (upstreamBaseContract, error) {
+	version, ok := annotationOptionalString(mt.Annotations, "tool_version")
+	if !ok {
+		return upstreamBaseContract{}, errors.New("invalid upstream tool_version annotation")
+	}
+	if version == "" {
+		version, ok = annotationOptionalString(mt.Annotations, "toolVersion")
+		if !ok {
+			return upstreamBaseContract{}, errors.New("invalid upstream tool_version annotation")
+		}
+	}
+	rollback, ok := annotationOptionalString(mt.Annotations, "rollback")
+	if !ok {
+		return upstreamBaseContract{}, errors.New("invalid upstream rollback annotation")
+	}
 	base := upstreamBaseContract{
 		Sensitivity: defaultToolSensitivity,
 		SideEffect:  upstreamSideEffect(mt.Annotations),
 		Idempotent:  upstreamIdempotent(mt.Annotations),
 		Rollback:    defaultToolRollback,
-		ToolVersion: annotationString(mt.Annotations, "tool_version"),
+		ToolVersion: version,
 	}
-	if base.ToolVersion == "" {
-		base.ToolVersion = annotationString(mt.Annotations, "toolVersion")
+	if base.ToolVersion != "" && !validUpstreamToolVersion(base.ToolVersion) {
+		return base, errors.New("invalid upstream tool_version annotation")
 	}
-	if v := annotationString(mt.Annotations, "rollback"); v != "" {
-		base.Rollback = v
+	if rollback != "" {
+		base.Rollback = rollback
+	}
+	if !validUpstreamRollback(base.Rollback) {
+		return base, errors.New("invalid upstream rollback annotation")
 	}
 	perms, ok := annotationStringList(mt.Annotations, "permissions")
 	if !ok {
@@ -487,6 +528,9 @@ func resolveUpstreamRollback(base upstreamBaseContract, cc ToolContractConfig) (
 	}
 	if strings.TrimSpace(cc.Rollback) == "" || (!rollbackIsNone(base.Rollback) && rollbackIsNone(cc.Rollback)) {
 		return "", errors.New("tool_contracts cannot weaken or clear rollback")
+	}
+	if !validUpstreamRollback(cc.Rollback) {
+		return "", errors.New("invalid rollback for upstream tool")
 	}
 	return cc.Rollback, nil
 }

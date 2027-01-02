@@ -105,6 +105,18 @@ func TestToolSourceConfigValidateMCPUpstreams(t *testing.T) {
 	badTimeout.MCPServerURL = ""
 	badTimeout.MCPUpstreams = []MCPUpstreamConfig{{Name: "up-one", URL: "http://127.0.0.1:9001/mcp", TimeoutMs: -1}}
 	assertCFG32(t, badTimeout.Validate(), "timeout_ms")
+	for _, huge := range []int{300001, 9223372036854775807} {
+		badHuge := toolSourceBaseConfig(t)
+		badHuge.MCPServerURL = ""
+		badHuge.MCPUpstreams = []MCPUpstreamConfig{{Name: "up-one", URL: "http://127.0.0.1:9001/mcp", TimeoutMs: huge}}
+		assertCFG32(t, badHuge.Validate(), "timeout_ms")
+	}
+	okTimeout := toolSourceBaseConfig(t)
+	okTimeout.MCPServerURL = ""
+	okTimeout.MCPUpstreams = []MCPUpstreamConfig{{Name: "up-one", URL: "http://127.0.0.1:9001/mcp", TimeoutMs: 300000}}
+	if err := okTimeout.Validate(); err != nil {
+		t.Fatalf("max allowed timeout rejected: %v", err)
+	}
 	badHeaders := toolSourceBaseConfig(t)
 	badHeaders.MCPServerURL = ""
 	badHeaders.MCPUpstreams = []MCPUpstreamConfig{{Name: "up-one", URL: "http://127.0.0.1:9001/mcp", HeadersRef: "bad header"}}
@@ -120,6 +132,11 @@ func TestToolSourceConfigValidateMCPUpstreams(t *testing.T) {
 	validHeaders.MCPUpstreams = []MCPUpstreamConfig{{Name: "up-one", URL: "http://127.0.0.1:9001/mcp", HeadersRef: "auth/main"}}
 	if err := validHeaders.Validate(); err != nil {
 		t.Fatalf("valid headers_ref rejected: %v", err)
+	}
+	hugeGlobal := toolSourceBaseConfig(t)
+	hugeGlobal.MCPTimeoutMs = 9223372036854775807
+	if err := hugeGlobal.Validate(); err == nil || !strings.Contains(err.Error(), "mcp_timeout_ms") {
+		t.Fatalf("huge global mcp_timeout_ms must be rejected: %v", err)
 	}
 }
 

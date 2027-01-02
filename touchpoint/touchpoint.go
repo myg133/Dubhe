@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -314,7 +313,7 @@ func (t *Touchpoint) Run(ctx context.Context) error {
 }
 
 func isManifestFatalError(err error) bool {
-	return err != nil && strings.Contains(err.Error(), "ERR-CFG-32")
+	return isToolSourceConfigError(err)
 }
 
 func (t *Touchpoint) runCleanupLoop(ctx context.Context, interval time.Duration) {

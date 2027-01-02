@@ -2,6 +2,7 @@ package touchpoint
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -14,6 +15,12 @@ import (
 	"agentos/osops"
 	"agentos/tool"
 )
+
+const maxToolTimeoutMs = 300000
+
+func validToolTimeoutMs(v int) bool {
+	return v >= 0 && v <= maxToolTimeoutMs
+}
 
 type BuiltinToolsConfig map[string]BuiltinToolGroupConfig
 
@@ -64,8 +71,19 @@ var (
 	headersRefPattern   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$`)
 )
 
+type toolSourceConfigError struct {
+	msg string
+}
+
+func (e *toolSourceConfigError) Error() string { return e.msg }
+
 func toolSourceError(format string, args ...any) error {
-	return fmt.Errorf("touchpoint: ERR-CFG-32: "+format, args...)
+	return &toolSourceConfigError{msg: fmt.Sprintf("touchpoint: ERR-CFG-32: "+format, args...)}
+}
+
+func isToolSourceConfigError(err error) bool {
+	var target *toolSourceConfigError
+	return errors.As(err, &target)
 }
 
 func validHeadersRef(ref string) bool {
@@ -135,8 +153,8 @@ func validateMCPUpstream(i int, u MCPUpstreamConfig, seen map[string]bool) error
 	if err := validateUpstreamURL(u.URL); err != nil {
 		return toolSourceError("mcp_upstreams[%d].url is invalid", i)
 	}
-	if u.TimeoutMs < 0 {
-		return toolSourceError("mcp_upstreams[%d].timeout_ms must be >= 0", i)
+	if !validToolTimeoutMs(u.TimeoutMs) {
+		return toolSourceError("mcp_upstreams[%d].timeout_ms must be within 0..%d", i, maxToolTimeoutMs)
 	}
 	if u.HeadersRef != "" && !validHeadersRef(u.HeadersRef) {
 		return toolSourceError("mcp_upstreams[%d].headers_ref is invalid", i)
@@ -224,8 +242,8 @@ func validateBuiltinToolGroup(name string, g BuiltinToolGroupConfig) error {
 	if !tool.KnownBuiltinGroup(name) {
 		return toolSourceError("builtin_tools.%s is not a known builtin group", name)
 	}
-	if g.TimeoutMs < 0 {
-		return toolSourceError("builtin_tools.%s.timeout_ms must be >= 0", name)
+	if !validToolTimeoutMs(g.TimeoutMs) {
+		return toolSourceError("builtin_tools.%s.timeout_ms must be within 0..%d", name, maxToolTimeoutMs)
 	}
 	if !g.runtimeReadOnly() && len(g.WriteTools) == 0 {
 		return toolSourceError("builtin_tools.%s.read_only=false requires write_tools", name)
@@ -359,8 +377,8 @@ func validateAbsPathToken(path string) error {
 
 func (c *Config) validateIRTools() error {
 	ir := c.IRTools
-	if ir.TimeoutMs < 0 || ir.MaxSteps < 0 || ir.MaxResponseBytes < 0 || ir.MaxOutputBytes < 0 {
-		return toolSourceError("ir_tools limits must be >= 0")
+	if !validToolTimeoutMs(ir.TimeoutMs) || ir.MaxSteps < 0 || ir.MaxResponseBytes < 0 || ir.MaxOutputBytes < 0 {
+		return toolSourceError("ir_tools limits are out of range")
 	}
 	for _, h := range ir.HostAllowlist {
 		if !hostEntryPattern.MatchString(h) {

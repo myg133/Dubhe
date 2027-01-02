@@ -36,31 +36,31 @@ func protocolError(format string, args ...any) error {
 	return &mcpProtocolError{msg: fmt.Sprintf(format, args...)}
 }
 
+type mcpRPCError struct {
+	Code int
+}
+
+func (e *mcpRPCError) Error() string {
+	return fmt.Sprintf("mcp error %d", e.Code)
+}
+
 type mcpStatusError struct {
-	Status  int
-	Code    int
-	Message string
+	Status int
+	Code   int
 }
 
 func (e *mcpStatusError) Error() string {
 	if e.Code != 0 {
-		return fmt.Sprintf("mcp server returned HTTP %d: mcp error %d: %s", e.Status, e.Code, e.Message)
-	}
-	if e.Message != "" {
-		return fmt.Sprintf("mcp server returned HTTP %d: %s", e.Status, e.Message)
+		return fmt.Sprintf("mcp server returned HTTP %d: mcp error %d", e.Status, e.Code)
 	}
 	return fmt.Sprintf("mcp server returned HTTP %d", e.Status)
 }
 
 type mcpUnavailableError struct {
-	Status  int
-	Message string
+	Status int
 }
 
 func (e *mcpUnavailableError) Error() string {
-	if e.Message != "" {
-		return fmt.Sprintf("mcp upstream unavailable: HTTP %d: %s", e.Status, e.Message)
-	}
 	return fmt.Sprintf("mcp upstream unavailable: HTTP %d", e.Status)
 }
 
@@ -75,6 +75,9 @@ type MCPClient struct {
 func NewMCPClient(url string, timeoutMs int) *MCPClient {
 	if timeoutMs <= 0 {
 		timeoutMs = 5000
+	}
+	if timeoutMs > maxToolTimeoutMs {
+		timeoutMs = maxToolTimeoutMs
 	}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = nil
@@ -154,9 +157,7 @@ type mcpRPCResponse struct {
 	ID      int64           `json:"id"`
 	Result  json.RawMessage `json:"result"`
 	Error   *struct {
-		Code    int             `json:"code"`
-		Message string          `json:"message"`
-		Data    json.RawMessage `json:"data"`
+		Code int `json:"code"`
 	} `json:"error"`
 }
 
@@ -241,6 +242,9 @@ func (c *MCPClient) applyRequestHeaders(ctx context.Context, req *http.Request, 
 			return herr
 		}
 		for k, v := range headers {
+			if !validHTTPHeaderName(k) || !validHTTPHeaderValue(v) || isReservedUpstreamHeader(k) {
+				return protocolError("mcp header provider returned invalid or reserved header")
+			}
 			req.Header.Set(k, v)
 		}
 	}
@@ -262,7 +266,7 @@ func classifyMCPTransportError(err error) error {
 func readMCPResponseBody(resp *http.Response) ([]byte, error) {
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, mcpResponseLimit+1))
 	if err != nil {
-		return nil, fmt.Errorf("mcp response read: %w", err)
+		return nil, protocolError("mcp response read failed")
 	}
 	if len(raw) > mcpResponseLimit {
 		return nil, protocolError("mcp response too large")
@@ -270,27 +274,37 @@ func readMCPResponseBody(resp *http.Response) ([]byte, error) {
 	return raw, nil
 }
 
-func decodeMCPResponse(status int, raw []byte, out any) error {
-	if status >= 500 {
-		return &mcpUnavailableError{Status: status, Message: truncate(strings.TrimSpace(string(raw)), 200)}
-	}
-	if status >= 300 {
-		return parseMCPStatusError(status, raw)
-	}
+func decodeMCPResponse(raw []byte, out any) error {
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return protocolError("mcp response empty body")
 	}
 	var rpc mcpRPCResponse
 	if err := json.Unmarshal(raw, &rpc); err != nil {
-		return protocolError("mcp response invalid json: %v", err)
+		return protocolError("mcp response invalid json")
 	}
 	if rpc.Error != nil {
-		return protocolError("mcp error %d: %s", rpc.Error.Code, rpc.Error.Message)
+		return &mcpRPCError{Code: rpc.Error.Code}
 	}
 	if out != nil && len(rpc.Result) > 0 {
 		if err := json.Unmarshal(rpc.Result, out); err != nil {
-			return protocolError("mcp result decode: %v", err)
+			return protocolError("mcp result decode failed")
 		}
+	}
+	return nil
+}
+
+func classifyMCPHTTPError(status int, raw []byte, readErr error) error {
+	if status >= 500 {
+		return &mcpUnavailableError{Status: status}
+	}
+	if status >= 300 {
+		if readErr != nil {
+			return &mcpStatusError{Status: status}
+		}
+		return parseMCPStatusError(status, raw)
+	}
+	if readErr != nil {
+		return readErr
 	}
 	return nil
 }
@@ -317,22 +331,25 @@ func (c *MCPClient) rpc(ctx context.Context, method string, params any, out any)
 	}
 	resp, err := c.hc.Do(req)
 	if err != nil {
+		if resp != nil && resp.StatusCode >= 300 {
+			return &mcpStatusError{Status: resp.StatusCode}
+		}
 		return classifyMCPTransportError(err)
 	}
 	defer resp.Body.Close()
-	raw, err := readMCPResponseBody(resp)
-	if err != nil {
-		return err
+	raw, readErr := readMCPResponseBody(resp)
+	if statusErr := classifyMCPHTTPError(resp.StatusCode, raw, readErr); statusErr != nil {
+		return statusErr
 	}
-	return decodeMCPResponse(resp.StatusCode, raw, out)
+	return decodeMCPResponse(raw, out)
 }
 
 func parseMCPStatusError(status int, raw []byte) error {
 	var rpc mcpRPCResponse
 	if len(bytes.TrimSpace(raw)) > 0 && json.Unmarshal(raw, &rpc) == nil && rpc.Error != nil {
-		return &mcpStatusError{Status: status, Code: rpc.Error.Code, Message: rpc.Error.Message}
+		return &mcpStatusError{Status: status, Code: rpc.Error.Code}
 	}
-	return &mcpStatusError{Status: status, Message: truncate(strings.TrimSpace(string(raw)), 200)}
+	return &mcpStatusError{Status: status}
 }
 
 func validateModernResultEnvelope(obj map[string]any, label string, requireCapabilities bool) error {
@@ -388,7 +405,13 @@ func (c *MCPClient) parseDiscoverResult(raw json.RawMessage) (map[string]any, er
 	if err := json.Unmarshal(raw, &obj); err != nil || obj == nil {
 		return nil, protocolError("mcp discover result invalid")
 	}
-	if versionsRaw, ok := obj["supportedVersions"]; ok {
+	_, hasSupported := obj["supportedVersions"]
+	_, hasResultType := obj["resultType"]
+	if hasSupported || hasResultType {
+		versionsRaw, ok := obj["supportedVersions"]
+		if !ok {
+			return nil, protocolError("mcp discover result missing supportedVersions")
+		}
 		versions, ok := stringSliceFromAny(versionsRaw)
 		if !ok || !containsString(versions, MCPProtocolVersion) {
 			return nil, protocolError("mcp unsupported protocol version")
@@ -404,12 +427,7 @@ func (c *MCPClient) parseDiscoverResult(raw json.RawMessage) (map[string]any, er
 		return nil, protocolError("mcp discover result missing protocol version")
 	}
 	if pv != MCPProtocolVersion {
-		return nil, protocolError("mcp unsupported protocol version: %s", pv)
-	}
-	if _, ok := obj["resultType"]; ok {
-		if err := validateModernResultEnvelope(obj, "discover", false); err != nil {
-			return nil, err
-		}
+		return nil, protocolError("mcp unsupported protocol version")
 	}
 	c.modern.Store(false)
 	return obj, nil

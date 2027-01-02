@@ -50,6 +50,9 @@ func (t *Touchpoint) buildUpstreamSources() []upstreamSource {
 		if timeout <= 0 {
 			timeout = 5000
 		}
+		if timeout > maxToolTimeoutMs {
+			timeout = maxToolTimeoutMs
+		}
 		client := NewMCPClient(u.URL, timeout)
 		if u.HeadersRef != "" {
 			up := u
@@ -64,9 +67,16 @@ func (t *Touchpoint) buildUpstreamSources() []upstreamSource {
 
 var reservedUpstreamHeaders = map[string]bool{
 	"host": true, "content-length": true, "connection": true, "transfer-encoding": true,
-	"upgrade": true, "accept": true, "content-type": true, "mcp-protocol-version": true,
-	"mcp-method": true, "mcp-name": true, "mcp-session-id": true, "traceparent": true,
+	"upgrade": true, "accept": true, "content-type": true, "traceparent": true,
 	"te": true, "trailer": true, "proxy-connection": true, "keep-alive": true,
+}
+
+func isReservedUpstreamHeader(name string) bool {
+	lower := strings.ToLower(name)
+	if strings.HasPrefix(lower, "mcp-") {
+		return true
+	}
+	return reservedUpstreamHeaders[lower]
 }
 
 func validHTTPHeaderName(name string) bool {
@@ -112,7 +122,7 @@ func parseUpstreamHeaders(raw string) (map[string]string, error) {
 			return nil, errors.New("invalid headers credential")
 		}
 		lower := strings.ToLower(k)
-		if reservedUpstreamHeaders[lower] || seen[lower] {
+		if isReservedUpstreamHeader(k) || seen[lower] {
 			return nil, errors.New("invalid headers credential")
 		}
 		seen[lower] = true
@@ -193,6 +203,11 @@ func (t *Touchpoint) upstreamHandler(src upstreamSource) tool.Handler {
 	}
 }
 
+func (t *Touchpoint) isNewUpstreamTool(name string) bool {
+	entry, ok := t.registryEntry(name)
+	return ok && entry.Source.Kind == tool.SourceUpstream && t.cfg.MCPServerURL == ""
+}
+
 func (t *Touchpoint) registryEntry(name string) (tool.Entry, bool) {
 	if t == nil {
 		return tool.Entry{}, false
@@ -216,9 +231,19 @@ func (t *Touchpoint) registryLoaded() bool {
 
 func (t *Touchpoint) toolTimeoutMs(name string) int {
 	if e, ok := t.registryEntry(name); ok && e.TimeoutMs > 0 {
-		return e.TimeoutMs
+		return clampToolTimeoutMs(e.TimeoutMs)
 	}
-	return t.cfg.MCPTimeoutMs
+	return clampToolTimeoutMs(t.cfg.MCPTimeoutMs)
+}
+
+func clampToolTimeoutMs(v int) int {
+	if v <= 0 {
+		return 5000
+	}
+	if v > maxToolTimeoutMs {
+		return maxToolTimeoutMs
+	}
+	return v
 }
 
 func (t *Touchpoint) invokeTool(ctx context.Context, cmd *pb.Command, args map[string]any) (*tool.Result, error) {

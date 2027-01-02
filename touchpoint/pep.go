@@ -477,6 +477,9 @@ func (t *Touchpoint) pepExecute(ctx context.Context, cmd *pb.Command) *pb.Receip
 			permit.failure()
 			r.Outcome = "failed"
 			reason, sideEffect, desc := classifyToolResultError(res.RawText(), callCtx)
+			if t.isNewUpstreamTool(cmd.ToolName) {
+				reason, sideEffect, desc = sanitizeNewUpstreamToolResultError(res.RawText(), callCtx)
+			}
 			r.Reason = reason
 			r.SideEffect = sideEffect
 			r.SideEffectDesc = desc
@@ -550,7 +553,33 @@ func toolCallErrorReason(callErr error, callCtx context.Context) string {
 	if errors.Is(callErr, context.DeadlineExceeded) || (callCtx != nil && errors.Is(callCtx.Err(), context.DeadlineExceeded)) {
 		return "tool_timeout"
 	}
-	return "mcp_error: " + truncate(callErr.Error(), 200)
+	return sanitizedMCPErrorReason(callErr)
+}
+
+func sanitizedMCPErrorReason(err error) string {
+	var statusErr *mcpStatusError
+	if errors.As(err, &statusErr) {
+		if statusErr.Code != 0 {
+			return fmt.Sprintf("mcp_error: HTTP %d: mcp error %d", statusErr.Status, statusErr.Code)
+		}
+		return fmt.Sprintf("mcp_error: HTTP %d", statusErr.Status)
+	}
+	var unavailable *mcpUnavailableError
+	if errors.As(err, &unavailable) {
+		return fmt.Sprintf("mcp_error: HTTP %d", unavailable.Status)
+	}
+	var rpcErr *mcpRPCError
+	if errors.As(err, &rpcErr) {
+		return fmt.Sprintf("mcp_error: mcp error %d", rpcErr.Code)
+	}
+	var protocolErr *mcpProtocolError
+	if errors.As(err, &protocolErr) {
+		return "mcp_error: protocol"
+	}
+	if errors.Is(err, errMCPRedirect) {
+		return "mcp_error: redirect_blocked"
+	}
+	return "mcp_error"
 }
 
 func classifyToolResultError(raw string, callCtx context.Context) (string, bool, string) {
@@ -558,6 +587,20 @@ func classifyToolResultError(raw string, callCtx context.Context) (string, bool,
 		return "tool_timeout", false, ""
 	}
 	return pepToolError(raw)
+}
+
+func sanitizeNewUpstreamToolResultError(raw string, callCtx context.Context) (string, bool, string) {
+	if callCtx != nil && errors.Is(callCtx.Err(), context.DeadlineExceeded) {
+		return "tool_timeout", false, ""
+	}
+	code := pepToolErrorLeadingCode(raw)
+	switch code {
+	case "local_audit_failed":
+		return "local_audit_failed", false, "local_audit_failed:not_executed"
+	case "local_audit_failed_after_exec":
+		return "local_audit_failed_after_exec", true, "local_audit_failed_after_exec:may_have_side_effect"
+	}
+	return "tool_error", false, ""
 }
 
 func pepToolError(raw string) (string, bool, string) {
