@@ -3,6 +3,7 @@ package touchpoint
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -12,37 +13,106 @@ import (
 	"agentos/osops"
 )
 
-type osTestRunner struct {
-	mu    sync.Mutex
-	calls [][]string
-	fn    func(name string, args []string) osops.CommandResult
+type fakeOSSystem struct {
+	mu         sync.Mutex
+	failed     []osops.FailedUnit
+	failedErr  error
+	units      map[string]osops.UnitDetail
+	journalFn  func(q osops.JournalQuery) ([]osops.JournalRecord, error)
+	journalLog []osops.JournalQuery
 }
 
-func (r *osTestRunner) run(ctx context.Context, name string, args ...string) osops.CommandResult {
-	r.mu.Lock()
-	r.calls = append(r.calls, append([]string{name}, args...))
-	fn := r.fn
-	r.mu.Unlock()
-	return fn(name, args)
+func newFakeOSSystem() *fakeOSSystem {
+	return &fakeOSSystem{units: map[string]osops.UnitDetail{}}
 }
 
-func (r *osTestRunner) set(fn func(name string, args []string) osops.CommandResult) {
-	r.mu.Lock()
-	r.fn = fn
-	r.mu.Unlock()
+func (f *fakeOSSystem) setFailed(units []osops.FailedUnit) {
+	f.mu.Lock()
+	f.failed = units
+	f.mu.Unlock()
 }
 
-func (r *osTestRunner) Calls() [][]string {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	out := make([][]string, 0, len(r.calls))
-	for _, c := range r.calls {
-		out = append(out, append([]string(nil), c...))
+func (f *fakeOSSystem) setUnit(unit, load, active, sub string) {
+	f.mu.Lock()
+	f.units[unit] = osops.UnitDetail{Unit: unit, LoadState: load, ActiveState: active, SubState: sub, IsActive: active}
+	f.mu.Unlock()
+}
+
+func (f *fakeOSSystem) setJournal(fn func(q osops.JournalQuery) ([]osops.JournalRecord, error)) {
+	f.mu.Lock()
+	f.journalFn = fn
+	f.mu.Unlock()
+}
+
+func (f *fakeOSSystem) Queries() []osops.JournalQuery {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]osops.JournalQuery(nil), f.journalLog...)
+}
+
+func (f *fakeOSSystem) QueryJournal(ctx context.Context, q osops.JournalQuery) ([]osops.JournalRecord, error) {
+	f.mu.Lock()
+	f.journalLog = append(f.journalLog, q)
+	fn := f.journalFn
+	f.mu.Unlock()
+	if fn == nil {
+		return nil, nil
 	}
-	return out
+	return fn(q)
 }
 
-func newOSTestTouchpoint(t *testing.T, sources []SourceConfig, now time.Time) (*Touchpoint, *osTestRunner) {
+func (f *fakeOSSystem) UnitStatus(ctx context.Context, unit string) (osops.UnitDetail, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	d, ok := f.units[unit]
+	if !ok {
+		return osops.UnitDetail{}, errors.New("unit not found")
+	}
+	return d, nil
+}
+
+func (f *fakeOSSystem) FailedUnits(ctx context.Context) ([]osops.FailedUnit, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.failedErr != nil {
+		return nil, f.failedErr
+	}
+	return append([]osops.FailedUnit(nil), f.failed...), nil
+}
+
+func (f *fakeOSSystem) ServiceUnits(ctx context.Context) ([]osops.ServiceUnit, error) {
+	return nil, nil
+}
+
+func (f *fakeOSSystem) HostDisk(ctx context.Context) (map[string]string, error) {
+	return nil, nil
+}
+
+func (f *fakeOSSystem) HostMemory(ctx context.Context) (osops.MemoryInfo, error) {
+	return osops.MemoryInfo{}, nil
+}
+
+func (f *fakeOSSystem) TopProcesses(ctx context.Context, limit int) ([]osops.ProcessRSS, error) {
+	return nil, nil
+}
+
+func (f *fakeOSSystem) PacmanInstalled(ctx context.Context) ([]osops.PacmanPackage, error) {
+	return nil, nil
+}
+
+func (f *fakeOSSystem) PacmanInfo(ctx context.Context, pkg string) (map[string]string, error) {
+	return nil, nil
+}
+
+func (f *fakeOSSystem) PacmanSearch(ctx context.Context, query string) ([]osops.PacmanPackage, error) {
+	return nil, nil
+}
+
+func (f *fakeOSSystem) PacmanUpgrades(ctx context.Context) ([]osops.PacmanUpgrade, error) {
+	return nil, nil
+}
+
+func newOSTestTouchpoint(t *testing.T, sources []SourceConfig, now time.Time) (*Touchpoint, *fakeOSSystem) {
 	t.Helper()
 	srcCopy := append([]SourceConfig(nil), sources...)
 	cfg := &Config{
@@ -62,9 +132,9 @@ func newOSTestTouchpoint(t *testing.T, sources []SourceConfig, now time.Time) (*
 	t.Cleanup(func() { _ = st.Close() })
 	tp := &Touchpoint{cfg: cfg, store: st, now: func() time.Time { return now }}
 	tp.ch.init()
-	runner := &osTestRunner{fn: func(string, []string) osops.CommandResult { return osops.CommandResult{} }}
-	tp.osRunner = runner.run
-	return tp, runner
+	sys := newFakeOSSystem()
+	tp.osSystem = sys
+	return tp, sys
 }
 
 func unackedPayload(t *testing.T, evPayload []byte) map[string]any {
@@ -122,38 +192,9 @@ func TestSystemdFailedPollerEventsAndDeduplication(t *testing.T) {
 		PriorityDefault: "HIGH", Sensitivity: "S1", IntervalMs: 15000,
 		Units: []string{"cron.service", "rsyslog.service"},
 	}
-	tp, runner := newOSTestTouchpoint(t, []SourceConfig{src}, now)
-	var mu sync.Mutex
-	failedList := ""
-	cronState := "active"
-	rsyslogState := "inactive"
-	runner.set(func(name string, args []string) osops.CommandResult {
-		mu.Lock()
-		fl, cs, rs := failedList, cronState, rsyslogState
-		mu.Unlock()
-		if name != osops.PathSystemctl {
-			return osops.CommandResult{ExitCode: 1}
-		}
-		if len(args) > 0 && args[0] == "list-units" {
-			return osops.CommandResult{Stdout: fl}
-		}
-		if len(args) > 0 && args[0] == "show" {
-			unit := args[1]
-			active := cs
-			sub := "running"
-			if unit == "rsyslog.service" {
-				active = rs
-				if rs == "inactive" {
-					sub = "dead"
-				}
-			}
-			if active == "inactive" {
-				sub = "dead"
-			}
-			return osops.CommandResult{Stdout: "LoadState=loaded\nActiveState=" + active + "\nSubState=" + sub + "\n"}
-		}
-		return osops.CommandResult{ExitCode: 1}
-	})
+	tp, sys := newOSTestTouchpoint(t, []SourceConfig{src}, now)
+	sys.setUnit("cron.service", "loaded", "active", "running")
+	sys.setUnit("rsyslog.service", "loaded", "inactive", "dead")
 	src = tp.cfg.Sources[0]
 	tp.pollSystemdFailedSource(context.Background(), src)
 	events, err := tp.store.UnackedEvents()
@@ -179,13 +220,9 @@ func TestSystemdFailedPollerEventsAndDeduplication(t *testing.T) {
 	if len(events) != 1 {
 		t.Fatalf("same unhealthy episode must not emit duplicate events, got %d", len(events))
 	}
-	mu.Lock()
-	rsyslogState = "active"
-	mu.Unlock()
+	sys.setUnit("rsyslog.service", "loaded", "active", "running")
 	tp.pollSystemdFailedSource(context.Background(), src)
-	mu.Lock()
-	rsyslogState = "inactive"
-	mu.Unlock()
+	sys.setUnit("rsyslog.service", "loaded", "inactive", "dead")
 	tp.pollSystemdFailedSource(context.Background(), src)
 	events, _ = tp.store.UnackedEvents()
 	if len(events) != 2 {
@@ -194,11 +231,9 @@ func TestSystemdFailedPollerEventsAndDeduplication(t *testing.T) {
 	if events[0].DedupKey == events[1].DedupKey {
 		t.Fatal("new failure episode must use a distinct dedup key")
 	}
-	mu.Lock()
-	failedList = "ssh.service loaded failed failed OpenSSH server daemon\n"
-	cronState = "active"
-	rsyslogState = "active"
-	mu.Unlock()
+	sys.setFailed([]osops.FailedUnit{{Unit: "ssh.service", LoadState: "loaded", ActiveState: "failed", SubState: "failed", Description: "OpenSSH server daemon"}})
+	sys.setUnit("cron.service", "loaded", "active", "running")
+	sys.setUnit("rsyslog.service", "loaded", "active", "running")
 	tp.pollSystemdFailedSource(context.Background(), src)
 	events, _ = tp.store.UnackedEvents()
 	if len(events) != 3 {
@@ -211,6 +246,13 @@ func TestSystemdFailedPollerEventsAndDeduplication(t *testing.T) {
 	}
 }
 
+func journalRecord(cursor string, tsMs int64, unit, comm, pid, msg string) osops.JournalRecord {
+	return osops.JournalRecord{
+		Cursor: cursor, TimestampUs: tsMs * 1000, TimestampMs: tsMs,
+		Unit: unit, Comm: comm, PID: pid, Identifier: comm, Priority: "6", Message: msg,
+	}
+}
+
 func TestJournalUnitPollerAbnormalRestartEvents(t *testing.T) {
 	now := time.UnixMilli(1_800_000_000_000)
 	src := SourceConfig{
@@ -218,30 +260,31 @@ func TestJournalUnitPollerAbnormalRestartEvents(t *testing.T) {
 		PriorityDefault: "NORMAL", Sensitivity: "S1", IntervalMs: 15000,
 		Units: []string{"cron.service", "rsyslog.service"},
 	}
-	tp, runner := newOSTestTouchpoint(t, []SourceConfig{src}, now)
+	tp, sys := newOSTestTouchpoint(t, []SourceConfig{src}, now)
 	src = tp.cfg.Sources[0]
-	seed := `{"__CURSOR":"cur-0","__REALTIME_TIMESTAMP":"1800000000000000","UNIT":"cron.service","_COMM":"systemd","_PID":"1","MESSAGE":"Started cron.service - Regular background program processing daemon."}` + "\n"
-	batch := `{"__CURSOR":"cur-1","__REALTIME_TIMESTAMP":"1800000001000000","UNIT":"cron.service","_COMM":"systemd","_PID":"1","MESSAGE":"Stopped cron.service."}` + "\n" +
-		`{"__CURSOR":"cur-2","__REALTIME_TIMESTAMP":"1800000002000000","_SYSTEMD_UNIT":"cron.service","_COMM":"CRON","_PID":"999","MESSAGE":"cron log noise"}` + "\n" +
-		`{"__CURSOR":"cur-3","__REALTIME_TIMESTAMP":"1800000003000000","UNIT":"cron.service","_COMM":"systemd","_PID":"1","MESSAGE":"Started cron.service - Regular background program processing daemon."}` + "\n" +
-		`{"__CURSOR":"cur-4","__REALTIME_TIMESTAMP":"1800000004000000","UNIT":"cron.service","_COMM":"systemd","_PID":"1","MESSAGE":"cron.service: Scheduled restart job, restart counter is at 1."}` + "\n"
+	seed := journalRecord("cur-0", 1_800_000_000_000, "cron.service", "systemd", "1", "Started cron.service - Regular background program processing daemon.")
+	batch := []osops.JournalRecord{
+		journalRecord("cur-1", 1_800_000_001_000, "cron.service", "systemd", "1", "Stopped cron.service."),
+		journalRecord("cur-2", 1_800_000_002_000, "cron.service", "CRON", "999", "cron log noise"),
+		journalRecord("cur-3", 1_800_000_003_000, "cron.service", "systemd", "1", "Started cron.service - Regular background program processing daemon."),
+		journalRecord("cur-4", 1_800_000_004_000, "cron.service", "systemd", "1", "cron.service: Scheduled restart job, restart counter is at 1."),
+	}
 	var mu sync.Mutex
-	nextBatch := ""
-	runner.set(func(name string, args []string) osops.CommandResult {
-		if name != osops.PathJournalctl {
-			return osops.CommandResult{ExitCode: 1}
-		}
-		joined := strings.Join(args, " ")
-		if strings.Contains(joined, "--after-cursor=cur-0") {
-			return osops.CommandResult{Stdout: batch}
-		}
-		if strings.Contains(joined, "--after-cursor=cur-4") {
+	nextBatch := []osops.JournalRecord(nil)
+	sys.setJournal(func(q osops.JournalQuery) ([]osops.JournalRecord, error) {
+		switch q.AfterCursor {
+		case "":
+			return []osops.JournalRecord{seed}, nil
+		case "cur-0":
+			return batch, nil
+		case "cur-4":
 			mu.Lock()
-			out := nextBatch
+			out := append([]osops.JournalRecord(nil), nextBatch...)
 			mu.Unlock()
-			return osops.CommandResult{Stdout: out}
+			return out, nil
+		default:
+			return nil, nil
 		}
-		return osops.CommandResult{Stdout: seed}
 	})
 	tp.pollJournalUnitSource(context.Background(), src)
 	events, _ := tp.store.UnackedEvents()
@@ -284,7 +327,7 @@ func TestJournalUnitPollerAbnormalRestartEvents(t *testing.T) {
 		t.Fatalf("empty poll must not emit duplicate events, got %d", len(events))
 	}
 	mu.Lock()
-	nextBatch = `{"__CURSOR":"cur-5","__REALTIME_TIMESTAMP":"1800000005000000","UNIT":"cron.service","_COMM":"systemd","_PID":"1","MESSAGE":"cron.service: Failed with result 'exit-code'."}` + "\n"
+	nextBatch = []osops.JournalRecord{journalRecord("cur-5", 1_800_000_005_000, "cron.service", "systemd", "1", "cron.service: Failed with result 'exit-code'.")}
 	mu.Unlock()
 	tp.pollJournalUnitSource(context.Background(), src)
 	events, _ = tp.store.UnackedEvents()
@@ -296,17 +339,16 @@ func TestJournalUnitPollerAbnormalRestartEvents(t *testing.T) {
 		t.Fatalf("unexpected final reason: %+v", lastPayload)
 	}
 	foundAfterCursor := false
-	foundCronUnitArg := false
-	for _, call := range runner.Calls() {
-		joined := strings.Join(call, " ")
-		if strings.Contains(joined, "--after-cursor=cur-0") {
+	foundUnits := false
+	for _, q := range sys.Queries() {
+		if q.AfterCursor == "cur-0" {
 			foundAfterCursor = true
 		}
-		if strings.Contains(joined, "--unit cron.service") && strings.Contains(joined, "--unit rsyslog.service") {
-			foundCronUnitArg = true
+		if len(q.Units) == 2 && q.Units[0] == "cron.service" && q.Units[1] == "rsyslog.service" {
+			foundUnits = true
 		}
 	}
-	if !foundAfterCursor || !foundCronUnitArg {
-		t.Fatalf("journalctl invocation mismatch: %+v", runner.Calls())
+	if !foundAfterCursor || !foundUnits {
+		t.Fatalf("journal query mismatch: %+v", sys.Queries())
 	}
 }

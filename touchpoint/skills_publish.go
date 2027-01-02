@@ -15,6 +15,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"agentos/builtin"
 	"agentos/shared/sign"
 	"agentos/tool"
 	pb "agentos/var/gen/proto/touchpoint/v1"
@@ -227,27 +228,32 @@ func (t *Touchpoint) BuildManifest(ctx context.Context) error {
 	if t.cfg.IRTools.Enabled {
 		return errors.New("touchpoint: ir tool source is not available")
 	}
-	allTools, err := t.listUpstreamTools(ctx)
-	if err != nil {
-		return err
-	}
 	contracts := map[string]*pb.ToolContract{}
 	manifests := t.skills.CurrentManifests()
-	filtered := filterUpstreamTools(allTools, internalExcludedTools(manifests))
 	reg := tool.NewRegistry()
-	toolList := make([]*pb.ToolContract, 0, len(filtered)+len(manifests))
-	for _, ut := range filtered {
-		c, cerr := t.buildUpstreamContract(ut)
-		if cerr != nil {
-			return cerr
+	toolList := make([]*pb.ToolContract, 0, len(manifests))
+	if err := t.buildBuiltinTools(reg, contracts, &toolList); err != nil {
+		return err
+	}
+	if len(t.upstreams) > 0 {
+		allTools, err := t.listUpstreamTools(ctx)
+		if err != nil {
+			return err
 		}
-		src := tool.Source{Kind: tool.SourceUpstream, Name: ut.source.Name}
-		entry := toolEntryFromContract(src, c, t.upstreamHandler(ut.source), ut.source.TimeoutMs)
-		if rerr := reg.Register(entry); rerr != nil {
-			return fmt.Errorf("tool source %s: %w", ut.source.Name, rerr)
+		filtered := filterUpstreamTools(allTools, internalExcludedTools(manifests))
+		for _, ut := range filtered {
+			c, cerr := t.buildUpstreamContract(ut)
+			if cerr != nil {
+				return cerr
+			}
+			src := tool.Source{Kind: tool.SourceUpstream, Name: ut.source.Name}
+			entry := toolEntryFromContract(src, c, t.upstreamHandler(ut.source), ut.source.TimeoutMs)
+			if rerr := reg.Register(entry); rerr != nil {
+				return fmt.Errorf("tool source %s: %w", ut.source.Name, rerr)
+			}
+			contracts[c.Name] = c
+			toolList = append(toolList, c)
 		}
-		contracts[c.Name] = c
-		toolList = append(toolList, c)
 	}
 	scriptTools, err := t.appendScriptTools(reg, contracts, &toolList)
 	if err != nil {
@@ -256,6 +262,9 @@ func (t *Touchpoint) BuildManifest(ctx context.Context) error {
 	internalTools, err := appendLoopContracts(manifests, contracts, &toolList, reg)
 	if err != nil {
 		return err
+	}
+	if len(toolList) == 0 {
+		return errors.New("touchpoint: no tools available")
 	}
 	manifest := t.buildManifestProto(toolList)
 	if err := sign.PrepareManifest(t.kp, manifest); err != nil {
@@ -353,6 +362,129 @@ func (t *Touchpoint) buildUpstreamContract(ut mcpUpstreamTool) (*pb.ToolContract
 		CompensationTool: cc.CompensationTool,
 		ToolVersion:      cc.ToolVersion,
 		Tags:             append([]string(nil), cc.Tags...),
+	}, nil
+}
+
+func (t *Touchpoint) buildBuiltinTools(reg *tool.Registry, contracts map[string]*pb.ToolContract, toolList *[]*pb.ToolContract) error {
+	names := make([]string, 0, len(t.cfg.BuiltinTools))
+	for name, g := range t.cfg.BuiltinTools {
+		if g.Enabled {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		g := t.cfg.BuiltinTools[name]
+		if !tool.BuiltinGroupRegistered(name) || !builtin.Registered(name) {
+			return fmt.Errorf("builtin_tools.%s is not supported on this platform or build", name)
+		}
+		entries, err := builtin.Build(name, toBuiltinGroupConfig(g))
+		if err != nil {
+			return fmt.Errorf("builtin_tools.%s: %w", name, err)
+		}
+		for _, e := range entries {
+			c, cerr := t.buildBuiltinContract(e)
+			if cerr != nil {
+				return fmt.Errorf("builtin tool %s: %w", e.Name, cerr)
+			}
+			if _, exists := contracts[c.Name]; exists {
+				return fmt.Errorf("builtin tool %s conflicts with existing tool", c.Name)
+			}
+			entry := toolEntryFromContract(e.Source, c, e.Handler, e.TimeoutMs)
+			if rerr := reg.Register(entry); rerr != nil {
+				return fmt.Errorf("tool source %s: %w", name, rerr)
+			}
+			contracts[c.Name] = c
+			*toolList = append(*toolList, c)
+		}
+	}
+	return nil
+}
+
+func sideEffectRank(se pb.ToolContract_SideEffect) int {
+	switch se {
+	case pb.ToolContract_READ_ONLY:
+		return 0
+	case pb.ToolContract_REVERSIBLE_WRITE:
+		return 1
+	case pb.ToolContract_IRREVERSIBLE_WRITE:
+		return 2
+	default:
+		return 3
+	}
+}
+
+func parseSideEffectLabel(label string) (pb.ToolContract_SideEffect, error) {
+	switch label {
+	case tool.SideEffectReadOnly:
+		return pb.ToolContract_READ_ONLY, nil
+	case tool.SideEffectReversibleWrite:
+		return pb.ToolContract_REVERSIBLE_WRITE, nil
+	case tool.SideEffectIrreversibleWrite:
+		return pb.ToolContract_IRREVERSIBLE_WRITE, nil
+	default:
+		return pb.ToolContract_READ_ONLY, fmt.Errorf("unknown side_effect %q", label)
+	}
+}
+
+func (t *Touchpoint) buildBuiltinContract(e tool.Entry) (*pb.ToolContract, error) {
+	cc := t.cfg.ToolContracts[e.Name]
+	if err := validateToolMetadata(cc.ToolVersion, cc.Tags); err != nil {
+		return nil, err
+	}
+	baseSE, err := parseSideEffectLabel(e.SideEffect)
+	if err != nil {
+		return nil, err
+	}
+	se := baseSE
+	if cc.SideEffect != "" {
+		override, perr := parseSideEffectLabel(cc.SideEffect)
+		if perr != nil {
+			return nil, perr
+		}
+		if sideEffectRank(override) < sideEffectRank(baseSE) {
+			return nil, fmt.Errorf("tool_contracts cannot relax side_effect below %s", e.SideEffect)
+		}
+		se = override
+	}
+	sens := e.Sensitivity
+	if cc.Sensitivity != "" {
+		if sensitivityRank(cc.Sensitivity) < sensitivityRank(e.Sensitivity) {
+			return nil, fmt.Errorf("tool_contracts cannot lower sensitivity below %s", e.Sensitivity)
+		}
+		sens = cc.Sensitivity
+	}
+	idem := e.Idempotent
+	if cc.Idempotent != nil {
+		idem = *cc.Idempotent
+	}
+	rollback := e.Rollback
+	if cc.Rollback != "" {
+		rollback = cc.Rollback
+	}
+	perms := append([]string(nil), e.Permissions...)
+	if len(cc.Permissions) > 0 {
+		perms = append([]string(nil), cc.Permissions...)
+	}
+	tags := append([]string(nil), e.Tags...)
+	if len(cc.Tags) > 0 {
+		tags = append([]string(nil), cc.Tags...)
+	}
+	return &pb.ToolContract{
+		Name:             e.Name,
+		Description:      e.Description,
+		InputSchema:      e.InputSchema,
+		OutputSchema:     e.OutputSchema,
+		SideEffect:       se,
+		Permissions:      perms,
+		Sensitivity:      sens,
+		Idempotent:       idem,
+		Rollback:         rollback,
+		McpServer:        e.Source.MCPServer(),
+		McpToolName:      e.Name,
+		CompensationTool: cc.CompensationTool,
+		ToolVersion:      cc.ToolVersion,
+		Tags:             tags,
 	}, nil
 }
 
@@ -474,6 +606,10 @@ func (t *Touchpoint) manifestSnapshot() *pb.CapabilityManifest {
 		return nil
 	}
 	return proto.Clone(t.manifest).(*pb.CapabilityManifest)
+}
+
+func (t *Touchpoint) ManifestSnapshot() *pb.CapabilityManifest {
+	return t.manifestSnapshot()
 }
 
 func (t *Touchpoint) toolContracts() map[string]*pb.ToolContract {

@@ -86,52 +86,65 @@ func (t *Touchpoint) runOSSourcePoller(ctx context.Context, src SourceConfig) {
 	}
 }
 
+func markFailedUnits(unhealthy map[string]map[string]any, failed []osops.FailedUnit) {
+	for _, u := range failed {
+		unhealthy[u.Unit] = map[string]any{
+			"type":         EventTypeUnitFailed,
+			"unit":         u.Unit,
+			"load_state":   u.LoadState,
+			"active_state": u.ActiveState,
+			"sub_state":    u.SubState,
+			"reason":       "systemd_failed",
+		}
+	}
+}
+
+func markMonitoredUnit(unhealthy map[string]map[string]any, unit string, detail osops.UnitDetail) {
+	if detail.LoadState != "loaded" {
+		return
+	}
+	active := detail.ActiveState
+	sub := detail.SubState
+	if active == "failed" {
+		unhealthy[unit] = map[string]any{
+			"type": EventTypeUnitFailed, "unit": unit, "load_state": detail.LoadState,
+			"active_state": active, "sub_state": sub, "reason": "systemd_failed",
+		}
+		return
+	}
+	if active == "inactive" || active == "deactivating" {
+		unhealthy[unit] = map[string]any{
+			"type": EventTypeUnitFailed, "unit": unit, "load_state": detail.LoadState,
+			"active_state": active, "sub_state": sub, "reason": "monitored_unit_inactive",
+		}
+	}
+}
+
 func (t *Touchpoint) pollSystemdFailedSource(ctx context.Context, src SourceConfig) {
+	sys := t.osSystem
+	if sys == nil {
+		return
+	}
 	nowMs := t.now().UnixMilli()
 	unhealthy := map[string]map[string]any{}
 	probed := false
-	listRes := t.osRunner(ctx, osops.PathSystemctl, "list-units", "--state=failed", "--no-legend", "--plain", "--no-pager")
-	if !listRes.Failed() {
+	failed, err := sys.FailedUnits(ctx)
+	if err == nil {
 		probed = true
-		for _, u := range osops.ParseFailedUnits(listRes.Stdout) {
-			unhealthy[u.Unit] = map[string]any{
-				"type":         EventTypeUnitFailed,
-				"unit":         u.Unit,
-				"load_state":   u.LoadState,
-				"active_state": u.ActiveState,
-				"sub_state":    u.SubState,
-				"reason":       "systemd_failed",
-			}
-		}
+		markFailedUnits(unhealthy, failed)
 	}
 	failedProbeUnits := map[string]bool{}
 	for _, unit := range src.Units {
 		if _, ok := unhealthy[unit]; ok {
 			continue
 		}
-		showRes := t.osRunner(ctx, osops.PathSystemctl, "show", unit, "--no-pager", "-p", "LoadState", "-p", "ActiveState", "-p", "SubState")
-		if showRes.Failed() {
+		detail, derr := sys.UnitStatus(ctx, unit)
+		if derr != nil {
 			failedProbeUnits[unit] = true
 			continue
 		}
 		probed = true
-		props := osops.ParseShowOutput(showRes.Stdout)
-		if props["LoadState"] != "loaded" {
-			continue
-		}
-		active := props["ActiveState"]
-		sub := props["SubState"]
-		if active == "failed" {
-			unhealthy[unit] = map[string]any{
-				"type": EventTypeUnitFailed, "unit": unit, "load_state": props["LoadState"],
-				"active_state": active, "sub_state": sub, "reason": "systemd_failed",
-			}
-		} else if active == "inactive" || active == "deactivating" {
-			unhealthy[unit] = map[string]any{
-				"type": EventTypeUnitFailed, "unit": unit, "load_state": props["LoadState"],
-				"active_state": active, "sub_state": sub, "reason": "monitored_unit_inactive",
-			}
-		}
+		markMonitoredUnit(unhealthy, unit, detail)
 	}
 	if !probed {
 		return
@@ -178,6 +191,10 @@ func (t *Touchpoint) pollSystemdFailedSource(ctx context.Context, src SourceConf
 }
 
 func (t *Touchpoint) pollJournalUnitSource(ctx context.Context, src SourceConfig) {
+	sys := t.osSystem
+	if sys == nil {
+		return
+	}
 	units := src.Units
 	if len(units) == 0 {
 		return
@@ -185,15 +202,10 @@ func (t *Touchpoint) pollJournalUnitSource(ctx context.Context, src SourceConfig
 	cursorKey := "perceiver:" + src.Source + ":journal_cursor"
 	cursor, ok := t.store.GetKV(cursorKey)
 	if !ok || cursor == "" {
-		seedArgs := []string{"--no-pager", "--output=json", "--lines", "1"}
-		for _, u := range units {
-			seedArgs = append(seedArgs, "--unit", u)
-		}
-		seedRes := t.osRunner(ctx, osops.PathJournalctl, seedArgs...)
-		if seedRes.Failed() {
+		seedRecords, err := sys.QueryJournal(ctx, osops.JournalQuery{Units: units, Limit: 1})
+		if err != nil {
 			return
 		}
-		seedRecords := osops.ParseJournalRecords(seedRes.Stdout)
 		if len(seedRecords) == 0 {
 			_ = t.store.PutKV(cursorKey, "")
 			return
@@ -201,12 +213,8 @@ func (t *Touchpoint) pollJournalUnitSource(ctx context.Context, src SourceConfig
 		_ = t.store.PutKV(cursorKey, seedRecords[len(seedRecords)-1].Cursor)
 		return
 	}
-	args := []string{"--no-pager", "--output=json", "--after-cursor=" + cursor}
-	for _, u := range units {
-		args = append(args, "--unit", u)
-	}
-	res := t.osRunner(ctx, osops.PathJournalctl, args...)
-	if res.Failed() {
+	records, err := sys.QueryJournal(ctx, osops.JournalQuery{Units: units, AfterCursor: cursor})
+	if err != nil {
 		return
 	}
 	allowed := map[string]bool{}
@@ -219,7 +227,6 @@ func (t *Touchpoint) pollJournalUnitSource(ctx context.Context, src SourceConfig
 		_ = json.Unmarshal([]byte(raw), &states)
 	}
 	stateChanged := false
-	records := osops.ParseJournalRecords(res.Stdout)
 	for _, rec := range records {
 		if rec.Cursor != "" {
 			cursor = rec.Cursor

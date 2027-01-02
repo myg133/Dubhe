@@ -1137,13 +1137,6 @@
     {
       "file": "osops/mcpserver/server.go",
       "package": "mcpserver",
-      "function": "(*Server).queryJournal",
-      "cyclomatic": 18,
-      "cognitive": 19
-    },
-    {
-      "file": "osops/mcpserver/server.go",
-      "package": "mcpserver",
       "function": "(*Server).restartUnit",
       "cyclomatic": 18,
       "cognitive": 30

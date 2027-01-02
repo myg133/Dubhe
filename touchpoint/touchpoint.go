@@ -72,7 +72,7 @@ type Touchpoint struct {
 	sandbox   *Sandbox
 	breaker   *toolCircuitBreaker
 	now       func() time.Time
-	osRunner  osops.Runner
+	osSystem  osops.System
 
 	credMu sync.RWMutex
 	creds  CredentialProvider
@@ -154,7 +154,7 @@ func New(cfg *Config) (*Touchpoint, error) {
 		skills:          sm,
 		sandbox:         sb,
 		now:             time.Now,
-		osRunner:        osops.ExecRunner,
+		osSystem:        osops.DefaultSystem(),
 		creds:           NewEnvCredentialProvider(cfg.Credentials.KeyPrefix, cfg.Credentials.EnvFile),
 		tools:           map[string]*pb.ToolContract{},
 		scriptTools:     map[string]ScriptPackage{},

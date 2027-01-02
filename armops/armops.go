@@ -253,10 +253,23 @@ func TopProcs(procs []ProcEntry, limit int) []ProcEntry {
 	return sorted
 }
 
+func FindUnitInSpecs(specs []UnitSpec, name string) (UnitSpec, bool) {
+	for _, spec := range specs {
+		if spec.Name == name {
+			return spec, true
+		}
+	}
+	return UnitSpec{}, false
+}
+
 func CollectServiceStatus(fs FS, procs []ProcEntry, name string) ([]UnitStatus, error) {
-	specs := UnitWhitelist
+	return CollectServiceStatusWithSpecs(fs, procs, UnitWhitelist, name)
+}
+
+func CollectServiceStatusWithSpecs(fs FS, procs []ProcEntry, allowed []UnitSpec, name string) ([]UnitStatus, error) {
+	specs := allowed
 	if name != "" {
-		spec, ok := FindUnit(name)
+		spec, ok := FindUnitInSpecs(allowed, name)
 		if !ok {
 			return nil, fmt.Errorf("unit_not_allowed: %s", name)
 		}
@@ -377,8 +390,21 @@ func readSysInt(fs FS, path string) int {
 	return n
 }
 
+func FindLogInSpecs(specs []LogSpec, name string) (LogSpec, bool) {
+	for _, spec := range specs {
+		if spec.Name == name {
+			return spec, true
+		}
+	}
+	return LogSpec{}, false
+}
+
 func ReadLogTail(fs FS, name string, lines int) (LogTailResult, error) {
-	spec, ok := FindLog(name)
+	return ReadLogTailWithSpecs(fs, LogWhitelist, name, lines)
+}
+
+func ReadLogTailWithSpecs(fs FS, specs []LogSpec, name string, lines int) (LogTailResult, error) {
+	spec, ok := FindLogInSpecs(specs, name)
 	if !ok {
 		return LogTailResult{}, fmt.Errorf("log_not_allowed: %s", name)
 	}

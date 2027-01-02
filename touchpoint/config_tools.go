@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 
+	"agentos/builtin"
 	"agentos/osops"
 	"agentos/tool"
 )
@@ -172,16 +173,7 @@ func (c *Config) validateBuiltinTools() error {
 	return nil
 }
 
-func validateBuiltinToolGroup(name string, g BuiltinToolGroupConfig) error {
-	if !tool.KnownBuiltinGroup(name) {
-		return toolSourceError("builtin_tools.%s is not a known builtin group", name)
-	}
-	if g.TimeoutMs < 0 {
-		return toolSourceError("builtin_tools.%s.timeout_ms must be >= 0", name)
-	}
-	if !g.EffectiveReadOnly() && len(g.WriteTools) == 0 {
-		return toolSourceError("builtin_tools.%s.read_only=false requires write_tools", name)
-	}
+func validateBuiltinGroupLists(name string, g BuiltinToolGroupConfig) error {
 	if err := validateToolNames(name, "write_tools", g.WriteTools); err != nil {
 		return err
 	}
@@ -200,13 +192,45 @@ func validateBuiltinToolGroup(name string, g BuiltinToolGroupConfig) error {
 	if err := validatePathList(name, "allowed_logs", g.AllowedLogs); err != nil {
 		return err
 	}
-	if err := validateStateFile(name, g.StateFile); err != nil {
+	return validateStateFile(name, g.StateFile)
+}
+
+func validateBuiltinToolGroup(name string, g BuiltinToolGroupConfig) error {
+	if !tool.KnownBuiltinGroup(name) {
+		return toolSourceError("builtin_tools.%s is not a known builtin group", name)
+	}
+	if g.TimeoutMs < 0 {
+		return toolSourceError("builtin_tools.%s.timeout_ms must be >= 0", name)
+	}
+	if !g.EffectiveReadOnly() && len(g.WriteTools) == 0 {
+		return toolSourceError("builtin_tools.%s.read_only=false requires write_tools", name)
+	}
+	if err := validateBuiltinGroupLists(name, g); err != nil {
 		return err
 	}
 	if g.Enabled && !tool.BuiltinGroupRegistered(name) {
-		return toolSourceError("builtin_tools.%s is not supported on this platform", name)
+		return toolSourceError("builtin_tools.%s is not supported on this platform or build", name)
+	}
+	if tool.BuiltinGroupRegistered(name) {
+		if err := builtin.Validate(name, toBuiltinGroupConfig(g)); err != nil {
+			return toolSourceError("builtin_tools.%s: %v", name, err)
+		}
 	}
 	return nil
+}
+
+func toBuiltinGroupConfig(g BuiltinToolGroupConfig) builtin.GroupConfig {
+	return builtin.GroupConfig{
+		ReadOnly:            g.EffectiveReadOnly(),
+		WriteTools:          append([]string(nil), g.WriteTools...),
+		AllowedUnits:        append([]string(nil), g.AllowedUnits...),
+		AllowedRestartUnits: append([]string(nil), g.AllowedRestartUnits...),
+		AllowedPaths:        append([]string(nil), g.AllowedPaths...),
+		AllowedLogs:         append([]string(nil), g.AllowedLogs...),
+		AllowedServices:     append([]string(nil), g.AllowedServices...),
+		StateFile:           g.StateFile,
+		TimeoutMs:           g.TimeoutMs,
+	}
 }
 
 func validateToolNames(group, field string, names []string) error {
@@ -273,6 +297,11 @@ func validateAbsPathToken(path string) error {
 	}
 	if strings.ContainsAny(path, "*?\"'<>|\x00") {
 		return fmt.Errorf("path contains forbidden characters")
+	}
+	for _, r := range path {
+		if r < 0x20 || r == 0x7f {
+			return fmt.Errorf("path contains control characters")
+		}
 	}
 	if strings.Contains(path, "..") {
 		return fmt.Errorf("path contains ..")
