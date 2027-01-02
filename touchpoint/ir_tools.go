@@ -123,12 +123,12 @@ func (t *Touchpoint) buildIRTools(reg *tool.Registry, contracts map[string]*pb.T
 				return fmt.Errorf("ir tool %s: %w", irTool.Name, cerr)
 			}
 			if _, exists := contracts[c.Name]; exists {
-				return fmt.Errorf("ir tool %s conflicts with existing tool", c.Name)
+				return toolSourceError("ir tool %s conflicts with existing tool", c.Name)
 			}
 			src := tool.Source{Kind: tool.SourceIR, Name: tool.SourceNameIR}
 			entry := toolEntryFromContract(src, c, irTool.Handler(resolver), irTool.TimeoutMs)
 			if rerr := reg.Register(entry); rerr != nil {
-				return fmt.Errorf("tool source ir: %w", rerr)
+				return toolSourceError("ir tool %s: %v", c.Name, rerr)
 			}
 			contracts[c.Name] = c
 			*toolList = append(*toolList, c)

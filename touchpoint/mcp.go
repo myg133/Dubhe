@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -16,17 +17,100 @@ import (
 	"agentos/shared/obs"
 )
 
+const (
+	MCPProtocolVersion = "2026-07-28"
+	mcpClientName      = "agentos-touchpoint"
+	mcpClientVersion   = "0.1.0"
+	mcpResponseLimit   = 1 << 20
+)
+
+var errMCPRedirect = errors.New("mcp redirect not allowed")
+
+type mcpProtocolError struct {
+	msg string
+}
+
+func (e *mcpProtocolError) Error() string { return e.msg }
+
+func protocolError(format string, args ...any) error {
+	return &mcpProtocolError{msg: fmt.Sprintf(format, args...)}
+}
+
+type mcpStatusError struct {
+	Status  int
+	Code    int
+	Message string
+}
+
+func (e *mcpStatusError) Error() string {
+	if e.Code != 0 {
+		return fmt.Sprintf("mcp server returned HTTP %d: mcp error %d: %s", e.Status, e.Code, e.Message)
+	}
+	if e.Message != "" {
+		return fmt.Sprintf("mcp server returned HTTP %d: %s", e.Status, e.Message)
+	}
+	return fmt.Sprintf("mcp server returned HTTP %d", e.Status)
+}
+
+type mcpUnavailableError struct {
+	Status  int
+	Message string
+}
+
+func (e *mcpUnavailableError) Error() string {
+	if e.Message != "" {
+		return fmt.Sprintf("mcp upstream unavailable: HTTP %d: %s", e.Status, e.Message)
+	}
+	return fmt.Sprintf("mcp upstream unavailable: HTTP %d", e.Status)
+}
+
 type MCPClient struct {
-	URL string
-	hc  *http.Client
-	id  atomic.Int64
+	URL            string
+	hc             *http.Client
+	id             atomic.Int64
+	modern         atomic.Bool
+	headerProvider func(ctx context.Context) (map[string]string, error)
 }
 
 func NewMCPClient(url string, timeoutMs int) *MCPClient {
 	if timeoutMs <= 0 {
 		timeoutMs = 5000
 	}
-	return &MCPClient{URL: url, hc: &http.Client{Timeout: time.Duration(timeoutMs) * time.Millisecond}}
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = nil
+	hc := &http.Client{
+		Timeout:   time.Duration(timeoutMs) * time.Millisecond,
+		Transport: transport,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			return errMCPRedirect
+		},
+	}
+	return &MCPClient{URL: url, hc: hc}
+}
+
+func (c *MCPClient) SetHeaderProvider(fn func(ctx context.Context) (map[string]string, error)) {
+	c.headerProvider = fn
+}
+
+func isRetryableMCPError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, errMCPRedirect) {
+		return false
+	}
+	var uerr *url.Error
+	if errors.As(err, &uerr) {
+		if errors.Is(uerr.Err, errMCPRedirect) {
+			return false
+		}
+		return true
+	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return true
+	}
+	var unavailable *mcpUnavailableError
+	return errors.As(err, &unavailable)
 }
 
 type MCPTool struct {
@@ -70,14 +154,157 @@ type mcpRPCResponse struct {
 	ID      int64           `json:"id"`
 	Result  json.RawMessage `json:"result"`
 	Error   *struct {
-		Code    int    `json:"code"`
-		Message string `json:"message"`
+		Code    int             `json:"code"`
+		Message string          `json:"message"`
+		Data    json.RawMessage `json:"data"`
 	} `json:"error"`
 }
 
+func standardMCPMeta() map[string]any {
+	return map[string]any{
+		"io.modelcontextprotocol/protocolVersion":    MCPProtocolVersion,
+		"io.modelcontextprotocol/clientInfo":         map[string]any{"name": mcpClientName, "version": mcpClientVersion},
+		"io.modelcontextprotocol/clientCapabilities": map[string]any{},
+	}
+}
+
+func normalizeMCPParams(params any) (map[string]any, error) {
+	out := map[string]any{}
+	if params != nil {
+		src, ok := params.(map[string]any)
+		if !ok {
+			return nil, protocolError("mcp params must be an object")
+		}
+		for k, v := range src {
+			out[k] = v
+		}
+	}
+	meta := map[string]any{}
+	if existing, ok := out["_meta"]; ok {
+		src, ok := existing.(map[string]any)
+		if !ok {
+			return nil, protocolError("mcp params._meta must be an object")
+		}
+		for k, v := range src {
+			meta[k] = v
+		}
+	}
+	for k, v := range standardMCPMeta() {
+		meta[k] = v
+	}
+	out["_meta"] = meta
+	return out, nil
+}
+
+func mcpRequestName(method string, params map[string]any) (string, bool) {
+	key := ""
+	switch method {
+	case "tools/call", "prompts/get":
+		key = "name"
+	case "resources/read":
+		key = "uri"
+	default:
+		return "", false
+	}
+	v, ok := params[key].(string)
+	if !ok || v == "" {
+		return "", false
+	}
+	return v, true
+}
+
+func validateMCPMethodParams(method string, params map[string]any) error {
+	if method != "tools/call" {
+		return nil
+	}
+	name, ok := params["name"].(string)
+	if !ok || strings.TrimSpace(name) == "" {
+		return protocolError("mcp tools/call requires params.name")
+	}
+	return nil
+}
+
+func (c *MCPClient) applyRequestHeaders(ctx context.Context, req *http.Request, method string, params map[string]any) error {
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	req.Header.Set("MCP-Protocol-Version", MCPProtocolVersion)
+	req.Header.Set("Mcp-Method", method)
+	if name, ok := mcpRequestName(method, params); ok {
+		if strings.ContainsAny(name, "\r\n") {
+			return protocolError("mcp name is not a valid header value")
+		}
+		req.Header.Set("Mcp-Name", name)
+	}
+	if c.headerProvider != nil {
+		headers, herr := c.headerProvider(ctx)
+		if herr != nil {
+			return herr
+		}
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
+	}
+	obs.InjectTraceparent(ctx, req.Header)
+	return nil
+}
+
+func classifyMCPTransportError(err error) error {
+	if errors.Is(err, errMCPRedirect) {
+		return fmt.Errorf("mcp redirect blocked: %w", errMCPRedirect)
+	}
+	var uerr *url.Error
+	if errors.As(err, &uerr) && errors.Is(uerr.Err, errMCPRedirect) {
+		return fmt.Errorf("mcp redirect blocked: %w", errMCPRedirect)
+	}
+	return err
+}
+
+func readMCPResponseBody(resp *http.Response) ([]byte, error) {
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, mcpResponseLimit+1))
+	if err != nil {
+		return nil, fmt.Errorf("mcp response read: %w", err)
+	}
+	if len(raw) > mcpResponseLimit {
+		return nil, protocolError("mcp response too large")
+	}
+	return raw, nil
+}
+
+func decodeMCPResponse(status int, raw []byte, out any) error {
+	if status >= 500 {
+		return &mcpUnavailableError{Status: status, Message: truncate(strings.TrimSpace(string(raw)), 200)}
+	}
+	if status >= 300 {
+		return parseMCPStatusError(status, raw)
+	}
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return protocolError("mcp response empty body")
+	}
+	var rpc mcpRPCResponse
+	if err := json.Unmarshal(raw, &rpc); err != nil {
+		return protocolError("mcp response invalid json: %v", err)
+	}
+	if rpc.Error != nil {
+		return protocolError("mcp error %d: %s", rpc.Error.Code, rpc.Error.Message)
+	}
+	if out != nil && len(rpc.Result) > 0 {
+		if err := json.Unmarshal(rpc.Result, out); err != nil {
+			return protocolError("mcp result decode: %v", err)
+		}
+	}
+	return nil
+}
+
 func (c *MCPClient) rpc(ctx context.Context, method string, params any, out any) error {
+	norm, err := normalizeMCPParams(params)
+	if err != nil {
+		return err
+	}
+	if err := validateMCPMethodParams(method, norm); err != nil {
+		return err
+	}
 	id := c.id.Add(1)
-	body, err := json.Marshal(mcpRPCRequest{JSONRPC: "2.0", ID: id, Method: method, Params: params})
+	body, err := json.Marshal(mcpRPCRequest{JSONRPC: "2.0", ID: id, Method: method, Params: norm})
 	if err != nil {
 		return err
 	}
@@ -85,51 +312,216 @@ func (c *MCPClient) rpc(ctx context.Context, method string, params any, out any)
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Content-Type", "application/json")
-	obs.InjectTraceparent(ctx, req.Header)
+	if err := c.applyRequestHeaders(ctx, req, method, norm); err != nil {
+		return err
+	}
 	resp, err := c.hc.Do(req)
 	if err != nil {
-		return err
+		return classifyMCPTransportError(err)
 	}
 	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	raw, err := readMCPResponseBody(resp)
 	if err != nil {
 		return err
 	}
-	if resp.StatusCode >= 300 {
-		return fmt.Errorf("mcp server returned HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
-	}
+	return decodeMCPResponse(resp.StatusCode, raw, out)
+}
+
+func parseMCPStatusError(status int, raw []byte) error {
 	var rpc mcpRPCResponse
-	if err := json.Unmarshal(raw, &rpc); err != nil {
-		return fmt.Errorf("mcp response invalid json: %w", err)
+	if len(bytes.TrimSpace(raw)) > 0 && json.Unmarshal(raw, &rpc) == nil && rpc.Error != nil {
+		return &mcpStatusError{Status: status, Code: rpc.Error.Code, Message: rpc.Error.Message}
 	}
-	if rpc.Error != nil {
-		return fmt.Errorf("mcp error %d: %s", rpc.Error.Code, rpc.Error.Message)
+	return &mcpStatusError{Status: status, Message: truncate(strings.TrimSpace(string(raw)), 200)}
+}
+
+func validateModernResultEnvelope(obj map[string]any, label string, requireCapabilities bool) error {
+	rt, ok := obj["resultType"].(string)
+	if !ok || rt != "complete" {
+		return protocolError("mcp %s resultType invalid", label)
 	}
-	if out != nil && len(rpc.Result) > 0 {
-		if err := json.Unmarshal(rpc.Result, out); err != nil {
-			return fmt.Errorf("mcp result decode: %w", err)
+	if requireCapabilities {
+		if _, ok := obj["capabilities"].(map[string]any); !ok {
+			return protocolError("mcp %s capabilities invalid", label)
+		}
+	}
+	ttl, ok := obj["ttlMs"].(float64)
+	if !ok || ttl < 0 {
+		return protocolError("mcp %s ttlMs invalid", label)
+	}
+	if _, ok := obj["cacheScope"].(string); !ok {
+		return protocolError("mcp %s cacheScope invalid", label)
+	}
+	return nil
+}
+
+func stringSliceFromAny(v any) ([]string, bool) {
+	switch arr := v.(type) {
+	case []string:
+		return append([]string(nil), arr...), true
+	case []any:
+		out := make([]string, 0, len(arr))
+		for _, item := range arr {
+			s, ok := item.(string)
+			if !ok {
+				return nil, false
+			}
+			out = append(out, s)
+		}
+		return out, true
+	default:
+		return nil, false
+	}
+}
+
+func containsString(items []string, want string) bool {
+	for _, item := range items {
+		if item == want {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *MCPClient) parseDiscoverResult(raw json.RawMessage) (map[string]any, error) {
+	var obj map[string]any
+	if err := json.Unmarshal(raw, &obj); err != nil || obj == nil {
+		return nil, protocolError("mcp discover result invalid")
+	}
+	if versionsRaw, ok := obj["supportedVersions"]; ok {
+		versions, ok := stringSliceFromAny(versionsRaw)
+		if !ok || !containsString(versions, MCPProtocolVersion) {
+			return nil, protocolError("mcp unsupported protocol version")
+		}
+		if err := validateModernResultEnvelope(obj, "discover", true); err != nil {
+			return nil, err
+		}
+		c.modern.Store(true)
+		return obj, nil
+	}
+	pv, ok := obj["protocolVersion"].(string)
+	if !ok || pv == "" {
+		return nil, protocolError("mcp discover result missing protocol version")
+	}
+	if pv != MCPProtocolVersion {
+		return nil, protocolError("mcp unsupported protocol version: %s", pv)
+	}
+	if _, ok := obj["resultType"]; ok {
+		if err := validateModernResultEnvelope(obj, "discover", false); err != nil {
+			return nil, err
+		}
+	}
+	c.modern.Store(false)
+	return obj, nil
+}
+
+func (c *MCPClient) Discover(ctx context.Context) (map[string]any, error) {
+	var raw json.RawMessage
+	if err := c.rpc(ctx, "server/discover", map[string]any{}, &raw); err != nil {
+		return nil, err
+	}
+	return c.parseDiscoverResult(raw)
+}
+
+func (c *MCPClient) parseListToolsResult(raw json.RawMessage) ([]MCPTool, error) {
+	var obj map[string]any
+	if err := json.Unmarshal(raw, &obj); err != nil || obj == nil {
+		return nil, protocolError("mcp tools/list result invalid")
+	}
+	toolsRaw, exists := obj["tools"]
+	if !exists || toolsRaw == nil {
+		return nil, protocolError("mcp tools/list result missing tools")
+	}
+	if c.modern.Load() {
+		if err := validateModernResultEnvelope(obj, "tools/list", false); err != nil {
+			return nil, err
+		}
+	} else if _, ok := obj["resultType"]; ok {
+		if err := validateModernResultEnvelope(obj, "tools/list", false); err != nil {
+			return nil, err
+		}
+	}
+	b, err := json.Marshal(toolsRaw)
+	if err != nil {
+		return nil, protocolError("mcp tools/list tools invalid")
+	}
+	var tools []MCPTool
+	if err := json.Unmarshal(b, &tools); err != nil || tools == nil {
+		return nil, protocolError("mcp tools/list tools invalid")
+	}
+	return tools, nil
+}
+
+func (c *MCPClient) ListTools(ctx context.Context) ([]MCPTool, error) {
+	var raw json.RawMessage
+	if err := c.rpc(ctx, "tools/list", map[string]any{}, &raw); err != nil {
+		return nil, err
+	}
+	return c.parseListToolsResult(raw)
+}
+
+func validateCallToolResultType(obj map[string]json.RawMessage, modern bool) error {
+	rtRaw, hasRT := obj["resultType"]
+	if !hasRT {
+		if modern {
+			return protocolError("mcp tools/call result missing resultType")
+		}
+		return nil
+	}
+	var rt string
+	if err := json.Unmarshal(rtRaw, &rt); err != nil {
+		return protocolError("mcp tools/call resultType invalid")
+	}
+	if rt == "input_required" {
+		return protocolError("mcp input_required not supported")
+	}
+	if rt != "complete" {
+		return protocolError("mcp tools/call resultType invalid")
+	}
+	return nil
+}
+
+func decodeCallToolFields(obj map[string]json.RawMessage, res *MCPToolResult) error {
+	if contentRaw, ok := obj["content"]; ok {
+		if string(bytes.TrimSpace(contentRaw)) == "null" {
+			return protocolError("mcp tools/call content invalid")
+		}
+		if err := json.Unmarshal(contentRaw, &res.Content); err != nil {
+			return protocolError("mcp tools/call content invalid")
+		}
+	}
+	if sc, ok := obj["structuredContent"]; ok {
+		if err := json.Unmarshal(sc, &res.StructuredContent); err != nil {
+			return protocolError("mcp tools/call structuredContent invalid")
+		}
+	}
+	if isErr, ok := obj["isError"]; ok {
+		if err := json.Unmarshal(isErr, &res.IsError); err != nil {
+			return protocolError("mcp tools/call isError invalid")
 		}
 	}
 	return nil
 }
 
-func (c *MCPClient) Discover(ctx context.Context) (map[string]any, error) {
-	var out map[string]any
-	if err := c.rpc(ctx, "server/discover", map[string]any{}, &out); err != nil {
+func (c *MCPClient) parseCallToolResult(raw json.RawMessage) (*MCPToolResult, error) {
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &obj); err != nil || obj == nil {
+		return nil, protocolError("mcp tools/call result invalid")
+	}
+	modern := c.modern.Load()
+	if err := validateCallToolResultType(obj, modern); err != nil {
 		return nil, err
 	}
-	return out, nil
-}
-
-func (c *MCPClient) ListTools(ctx context.Context) ([]MCPTool, error) {
-	var out struct {
-		Tools []MCPTool `json:"tools"`
+	if modern {
+		if _, ok := obj["content"]; !ok {
+			return nil, protocolError("mcp tools/call result missing content")
+		}
 	}
-	if err := c.rpc(ctx, "tools/list", map[string]any{}, &out); err != nil {
+	res := &MCPToolResult{}
+	if err := decodeCallToolFields(obj, res); err != nil {
 		return nil, err
 	}
-	return out.Tools, nil
+	return res, nil
 }
 
 func (c *MCPClient) CallTool(ctx context.Context, name string, args map[string]any) (*MCPToolResult, error) {
@@ -137,17 +529,24 @@ func (c *MCPClient) CallTool(ctx context.Context, name string, args map[string]a
 }
 
 func (c *MCPClient) CallToolWithMeta(ctx context.Context, name string, args map[string]any, meta map[string]any) (*MCPToolResult, error) {
+	if strings.TrimSpace(name) == "" {
+		return nil, protocolError("mcp tools/call requires tool name")
+	}
 	if args == nil {
 		args = map[string]any{}
 	}
 	start := time.Now()
 	ctx, span := obs.StartSpan(ctx, "mcp.call", "touchpoint.mcp", map[string]string{"tool": name})
-	var out MCPToolResult
 	params := map[string]any{"name": name, "arguments": args}
 	if len(meta) > 0 {
 		params["_meta"] = map[string]any{"agentos": meta}
 	}
-	err := c.rpc(ctx, "tools/call", params, &out)
+	var raw json.RawMessage
+	err := c.rpc(ctx, "tools/call", params, &raw)
+	var out *MCPToolResult
+	if err == nil {
+		out, err = c.parseCallToolResult(raw)
+	}
 	outcome := "ok"
 	status := "ok"
 	if err != nil {
@@ -165,7 +564,7 @@ func (c *MCPClient) CallToolWithMeta(ctx context.Context, name string, args map[
 	if err != nil {
 		return nil, err
 	}
-	return &out, nil
+	return out, nil
 }
 
 func (c *MCPClient) Probe(ctx context.Context) error {

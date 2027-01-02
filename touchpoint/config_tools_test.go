@@ -109,6 +109,18 @@ func TestToolSourceConfigValidateMCPUpstreams(t *testing.T) {
 	badHeaders.MCPServerURL = ""
 	badHeaders.MCPUpstreams = []MCPUpstreamConfig{{Name: "up-one", URL: "http://127.0.0.1:9001/mcp", HeadersRef: "bad header"}}
 	assertCFG32(t, badHeaders.Validate(), "headers_ref")
+	for _, ref := range []string{"../secret", "a..b", "path/../x", "..", "/../x"} {
+		dotDot := toolSourceBaseConfig(t)
+		dotDot.MCPServerURL = ""
+		dotDot.MCPUpstreams = []MCPUpstreamConfig{{Name: "up-one", URL: "http://127.0.0.1:9001/mcp", HeadersRef: ref}}
+		assertCFG32(t, dotDot.Validate(), "headers_ref")
+	}
+	validHeaders := toolSourceBaseConfig(t)
+	validHeaders.MCPServerURL = ""
+	validHeaders.MCPUpstreams = []MCPUpstreamConfig{{Name: "up-one", URL: "http://127.0.0.1:9001/mcp", HeadersRef: "auth/main"}}
+	if err := validHeaders.Validate(); err != nil {
+		t.Fatalf("valid headers_ref rejected: %v", err)
+	}
 }
 
 func TestToolSourceConfigBuiltinToolsValidation(t *testing.T) {

@@ -1,0 +1,38 @@
+{
+  "touchpoint_id": "sample-anchor",
+  "owner_dept": "it-ops",
+  "scope": "dept-private",
+  "core_addr": "127.0.0.1:7443",
+  "data_dir": "/var/lib/agentos/sample",
+  "mcp_timeout_ms": 5000,
+  "transport": {"mode": "dev_plaintext"},
+  "sources": [
+    {"source": "sample-alerts", "kind": "alert-poll", "url": "http://127.0.0.1:18080"}
+  ],
+  "credentials": {
+    "provider": "env",
+    "env_file": "/etc/agentos/secrets/keys.env",
+    "key_prefix": "AGENTOS_SYS_"
+  },
+  "builtin_tools": {
+    "osops": {"enabled": false, "read_only": true, "allowed_units": ["cron.service"]}
+  },
+  "ir_tools": {
+    "enabled": false,
+    "trust_file": "/etc/agentos/skill-trust.json",
+    "host_allowlist": ["api.example.com"]
+  },
+  "mcp_upstreams": [
+    {"name": "alerting-demo", "url": "http://127.0.0.1:18081/mcp", "timeout_ms": 3000, "headers_ref": "auth"},
+    {"name": "audit-demo", "url": "https://audit.example.com/mcp", "enabled": false}
+  ],
+  "tool_contracts": {
+    "alerting.list_alerts": {
+      "sensitivity": "S3",
+      "side_effect": "read_only",
+      "permissions": ["alerting.read"],
+      "tags": ["upstream"],
+      "tool_version": "1.0.0"
+    }
+  }
+}

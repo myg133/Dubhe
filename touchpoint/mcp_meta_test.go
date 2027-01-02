@@ -5,13 +5,19 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	pb "agentos/var/gen/proto/touchpoint/v1"
 )
 
 func TestMCPCallToolWithMeta(t *testing.T) {
-	var got map[string]any
+	type capturedRequest struct {
+		method  string
+		headers http.Header
+		params  map[string]any
+	}
+	var got []capturedRequest
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			ID     int64          `json:"id"`
@@ -22,7 +28,7 @@ func TestMCPCallToolWithMeta(t *testing.T) {
 			http.Error(w, "bad", 400)
 			return
 		}
-		got = req.Params
+		got = append(got, capturedRequest{method: req.Method, headers: r.Header.Clone(), params: req.Params})
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"jsonrpc": "2.0", "id": req.ID,
 			"result": map[string]any{"content": []map[string]any{{"type": "text", "text": "{}"}}, "structuredContent": map[string]any{"ok": true}},
@@ -35,19 +41,51 @@ func TestMCPCallToolWithMeta(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	meta, ok := got["_meta"].(map[string]any)
-	if !ok {
-		t.Fatalf("meta missing from MCP request: %v", got)
-	}
-	agentos, _ := meta["agentos"].(map[string]any)
-	if agentos["command_ref"] != "cmd-1" || agentos["approval_ref"] != "apr-1" {
-		t.Fatalf("meta refs unexpected: %v", meta)
-	}
 	if _, err := client.CallTool(context.Background(), "demo.read", map[string]any{"a": 1}); err != nil {
 		t.Fatal(err)
 	}
-	if _, exists := got["_meta"]; exists {
-		t.Fatalf("legacy CallTool must not send _meta: %v", got)
+	if len(got) != 2 {
+		t.Fatalf("expected 2 requests, got %d", len(got))
+	}
+	for i, req := range got {
+		if req.method != "tools/call" {
+			t.Fatalf("request %d method=%q", i, req.method)
+		}
+		if !strings.Contains(req.headers.Get("Accept"), "application/json") || !strings.Contains(req.headers.Get("Accept"), "text/event-stream") {
+			t.Fatalf("request %d Accept header mismatch: %q", i, req.headers.Get("Accept"))
+		}
+		if req.headers.Get("Content-Type") != "application/json" {
+			t.Fatalf("request %d Content-Type header mismatch: %q", i, req.headers.Get("Content-Type"))
+		}
+		if req.headers.Get("MCP-Protocol-Version") != MCPProtocolVersion {
+			t.Fatalf("request %d protocol header mismatch: %q", i, req.headers.Get("MCP-Protocol-Version"))
+		}
+		if req.headers.Get("Mcp-Method") != "tools/call" || req.headers.Get("Mcp-Name") != "demo.read" {
+			t.Fatalf("request %d mirror headers mismatch: method=%q name=%q", i, req.headers.Get("Mcp-Method"), req.headers.Get("Mcp-Name"))
+		}
+		meta, ok := req.params["_meta"].(map[string]any)
+		if !ok {
+			t.Fatalf("request %d standard meta missing: %v", i, req.params)
+		}
+		if meta["io.modelcontextprotocol/protocolVersion"] != MCPProtocolVersion {
+			t.Fatalf("request %d meta protocol version mismatch: %v", i, meta)
+		}
+		info, ok := meta["io.modelcontextprotocol/clientInfo"].(map[string]any)
+		if !ok || info["name"] != mcpClientName || info["version"] != mcpClientVersion {
+			t.Fatalf("request %d clientInfo mismatch: %v", i, meta)
+		}
+		if _, ok := meta["io.modelcontextprotocol/clientCapabilities"].(map[string]any); !ok {
+			t.Fatalf("request %d clientCapabilities mismatch: %v", i, meta)
+		}
+	}
+	firstMeta, _ := got[0].params["_meta"].(map[string]any)
+	agentos, _ := firstMeta["agentos"].(map[string]any)
+	if agentos["command_ref"] != "cmd-1" || agentos["approval_ref"] != "apr-1" {
+		t.Fatalf("agentos meta refs unexpected: %v", firstMeta)
+	}
+	secondMeta, _ := got[1].params["_meta"].(map[string]any)
+	if _, exists := secondMeta["agentos"]; exists {
+		t.Fatalf("agentos meta must be omitted without meta: %v", secondMeta)
 	}
 }
 

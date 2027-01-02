@@ -119,8 +119,8 @@ func TestBuildManifestRejectsDuplicateToolName(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = tp.Close() })
 	err = tp.BuildManifest(context.Background())
-	if err == nil || !strings.Contains(err.Error(), "conflict") {
-		t.Fatalf("duplicate tool names must reject manifest: %v", err)
+	if err == nil || !strings.Contains(err.Error(), "conflict") || !strings.Contains(err.Error(), "ERR-CFG-32") {
+		t.Fatalf("duplicate tool names must reject manifest with ERR-CFG-32: %v", err)
 	}
 	if tp.registryLoaded() {
 		t.Fatal("failed manifest build must not install registry")
@@ -198,8 +198,8 @@ func TestBuildManifestMultiUpstreamsUnionAndConflict(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = tp2.Close() })
-	if err := tp2.BuildManifest(context.Background()); err == nil || !strings.Contains(err.Error(), "conflict") {
-		t.Fatalf("cross upstream duplicate tool must conflict: %v", err)
+	if err := tp2.BuildManifest(context.Background()); err == nil || !strings.Contains(err.Error(), "conflict") || !strings.Contains(err.Error(), "ERR-CFG-32") {
+		t.Fatalf("cross upstream duplicate tool must conflict with ERR-CFG-32: %v", err)
 	}
 }
 

@@ -463,7 +463,7 @@ func (t *Touchpoint) pepExecute(ctx context.Context, cmd *pb.Command) *pb.Receip
 				r.ResultJson = truncate(string(raw), 2048)
 			}
 		}
-	} else if permit, berr := t.breaker.allow(cmd.ToolName, tool.SideEffect == pb.ToolContract_READ_ONLY && tool.Idempotent); berr != nil {
+	} else if permit, berr := t.breaker.allow(tool.McpServer+"/"+cmd.ToolName, tool.SideEffect == pb.ToolContract_READ_ONLY && tool.Idempotent); berr != nil {
 		r.Outcome = "failed"
 		r.Reason = "circuit_open: " + cmd.ToolName
 	} else {

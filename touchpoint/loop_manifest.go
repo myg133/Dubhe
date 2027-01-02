@@ -2,7 +2,6 @@ package touchpoint
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 
 	"agentos/shared/anchorloop"
@@ -155,11 +154,11 @@ func appendLoopContracts(manifests []SkillManifest, contracts map[string]*pb.Too
 	}
 	for _, c := range projection.contracts {
 		if _, exists := contracts[c.Name]; exists {
-			return nil, errors.New("bounded function tool conflicts with existing tool: " + c.Name)
+			return nil, toolSourceError("bounded function tool conflicts with existing tool: %s", c.Name)
 		}
 		src := tool.Source{Kind: tool.SourceBoundedLoop, Name: tool.SourceNameBoundedLoop}
 		if err := reg.Register(toolEntryFromContract(src, c, nil, 0)); err != nil {
-			return nil, fmt.Errorf("bounded function tool %s: %w", c.Name, err)
+			return nil, toolSourceError("bounded function tool %s: %v", c.Name, err)
 		}
 		contracts[c.Name] = c
 		*toolList = append(*toolList, c)

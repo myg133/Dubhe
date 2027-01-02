@@ -68,6 +68,13 @@ func toolSourceError(format string, args ...any) error {
 	return fmt.Errorf("touchpoint: ERR-CFG-32: "+format, args...)
 }
 
+func validHeadersRef(ref string) bool {
+	if !headersRefPattern.MatchString(ref) {
+		return false
+	}
+	return !strings.Contains(ref, "..")
+}
+
 func (c *Config) validateToolSources() error {
 	if err := c.validateMCPUpstreams(); err != nil {
 		return err
@@ -131,7 +138,7 @@ func validateMCPUpstream(i int, u MCPUpstreamConfig, seen map[string]bool) error
 	if u.TimeoutMs < 0 {
 		return toolSourceError("mcp_upstreams[%d].timeout_ms must be >= 0", i)
 	}
-	if u.HeadersRef != "" && !headersRefPattern.MatchString(u.HeadersRef) {
+	if u.HeadersRef != "" && !validHeadersRef(u.HeadersRef) {
 		return toolSourceError("mcp_upstreams[%d].headers_ref is invalid", i)
 	}
 	return nil

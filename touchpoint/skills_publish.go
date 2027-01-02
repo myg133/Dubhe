@@ -240,23 +240,8 @@ func (t *Touchpoint) BuildManifest(ctx context.Context) error {
 		return err
 	}
 	if len(t.upstreams) > 0 {
-		allTools, err := t.listUpstreamTools(ctx)
-		if err != nil {
+		if err := t.registerUpstreamTools(ctx, reg, contracts, &toolList, manifests); err != nil {
 			return err
-		}
-		filtered := filterUpstreamTools(allTools, internalExcludedTools(manifests))
-		for _, ut := range filtered {
-			c, cerr := t.buildUpstreamContract(ut)
-			if cerr != nil {
-				return cerr
-			}
-			src := tool.Source{Kind: tool.SourceUpstream, Name: ut.source.Name}
-			entry := toolEntryFromContract(src, c, t.upstreamHandler(ut.source), ut.source.TimeoutMs)
-			if rerr := reg.Register(entry); rerr != nil {
-				return fmt.Errorf("tool source %s: %w", ut.source.Name, rerr)
-			}
-			contracts[c.Name] = c
-			toolList = append(toolList, c)
 		}
 	}
 	scriptTools, err := t.appendScriptTools(reg, contracts, &toolList)
@@ -284,6 +269,50 @@ func (t *Touchpoint) BuildManifest(ctx context.Context) error {
 	return nil
 }
 
+func (t *Touchpoint) registerUpstreamTools(ctx context.Context, reg *tool.Registry, contracts map[string]*pb.ToolContract, toolList *[]*pb.ToolContract, manifests []SkillManifest) error {
+	allTools, err := t.listUpstreamTools(ctx)
+	if err != nil {
+		return err
+	}
+	for _, ut := range filterUpstreamTools(allTools, internalExcludedTools(manifests)) {
+		if err := t.registerUpstreamTool(reg, contracts, toolList, ut); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (t *Touchpoint) registerUpstreamTool(reg *tool.Registry, contracts map[string]*pb.ToolContract, toolList *[]*pb.ToolContract, ut mcpUpstreamTool) error {
+	if !toolNamePattern.MatchString(ut.tool.Name) || strings.TrimSpace(ut.tool.Name) != ut.tool.Name {
+		return toolSourceError("mcp upstream %s returned invalid tool name", ut.source.Name)
+	}
+	c, cerr := t.buildUpstreamContract(ut)
+	if cerr != nil {
+		if strings.Contains(cerr.Error(), "ERR-CFG-32") {
+			return cerr
+		}
+		return toolSourceError("mcp upstream %s tool %s: %v", ut.source.Name, ut.tool.Name, cerr)
+	}
+	src := tool.Source{Kind: tool.SourceUpstream, Name: ut.source.Name}
+	entry := toolEntryFromContract(src, c, t.upstreamHandler(ut.source), ut.source.TimeoutMs)
+	if rerr := reg.Register(entry); rerr != nil {
+		return toolSourceError("mcp upstream %s: %v", ut.source.Name, rerr)
+	}
+	contracts[c.Name] = c
+	*toolList = append(*toolList, c)
+	return nil
+}
+
+func classifyUpstreamStartupError(stage string, u upstreamSource, err error) error {
+	if strings.Contains(err.Error(), "ERR-CFG-32") {
+		return err
+	}
+	if isRetryableMCPError(err) {
+		return fmt.Errorf("%s (%s): %w", stage, u.Name, err)
+	}
+	return toolSourceError("%s (%s): %v", stage, u.Name, err)
+}
+
 func (t *Touchpoint) listUpstreamTools(ctx context.Context) ([]mcpUpstreamTool, error) {
 	if len(t.upstreams) == 0 {
 		return nil, errors.New("touchpoint: no enabled tool source")
@@ -292,20 +321,20 @@ func (t *Touchpoint) listUpstreamTools(ctx context.Context) ([]mcpUpstreamTool, 
 	for _, u := range t.upstreams {
 		client := u.mcpClient(t)
 		if client == nil {
-			return nil, fmt.Errorf("mcp tools/list (%s): client not configured", u.Name)
+			return nil, toolSourceError("mcp upstream %s client not configured", u.Name)
+		}
+		if _, err := client.Discover(ctx); err != nil {
+			return nil, classifyUpstreamStartupError("mcp discover", u, err)
 		}
 		tools, err := client.ListTools(ctx)
 		if err != nil {
-			if u.Legacy && len(t.upstreams) == 1 {
-				return nil, fmt.Errorf("mcp tools/list: %w", err)
-			}
-			return nil, fmt.Errorf("mcp tools/list (%s): %w", u.Name, err)
+			return nil, classifyUpstreamStartupError("mcp tools/list", u, err)
 		}
 		if len(tools) == 0 {
 			if u.Legacy && len(t.upstreams) == 1 {
 				return nil, errors.New("mcp server returned no tools")
 			}
-			return nil, fmt.Errorf("mcp server %s returned no tools", u.Name)
+			return nil, toolSourceError("mcp server %s returned no tools", u.Name)
 		}
 		for _, mt := range tools {
 			all = append(all, mcpUpstreamTool{source: u, tool: mt})
@@ -331,7 +360,207 @@ func filterUpstreamTools(in []mcpUpstreamTool, excluded map[string]bool) []mcpUp
 	return out
 }
 
-func (t *Touchpoint) buildUpstreamContract(ut mcpUpstreamTool) (*pb.ToolContract, error) {
+type upstreamBaseContract struct {
+	Sensitivity string
+	SideEffect  pb.ToolContract_SideEffect
+	Idempotent  bool
+	Rollback    string
+	Permissions []string
+	Tags        []string
+	ToolVersion string
+}
+
+func annotationString(ann map[string]any, key string) string {
+	if ann == nil {
+		return ""
+	}
+	s, _ := ann[key].(string)
+	return s
+}
+
+func annotationStringList(ann map[string]any, key string) ([]string, bool) {
+	if ann == nil {
+		return nil, true
+	}
+	v, exists := ann[key]
+	if !exists || v == nil {
+		return nil, true
+	}
+	out, ok := stringSliceFromAny(v)
+	if !ok {
+		return nil, false
+	}
+	return out, true
+}
+
+func upstreamSideEffect(ann map[string]any) pb.ToolContract_SideEffect {
+	destructive, hasDestructive := ann["destructiveHint"].(bool)
+	if !hasDestructive || destructive {
+		return pb.ToolContract_IRREVERSIBLE_WRITE
+	}
+	if readOnly, _ := ann["readOnlyHint"].(bool); readOnly {
+		return pb.ToolContract_READ_ONLY
+	}
+	return pb.ToolContract_REVERSIBLE_WRITE
+}
+
+func upstreamIdempotent(ann map[string]any) bool {
+	v, ok := ann["idempotentHint"].(bool)
+	return ok && v
+}
+
+func upstreamBaseContractFromTool(mt MCPTool) (upstreamBaseContract, error) {
+	base := upstreamBaseContract{
+		Sensitivity: defaultToolSensitivity,
+		SideEffect:  upstreamSideEffect(mt.Annotations),
+		Idempotent:  upstreamIdempotent(mt.Annotations),
+		Rollback:    defaultToolRollback,
+		ToolVersion: annotationString(mt.Annotations, "tool_version"),
+	}
+	if base.ToolVersion == "" {
+		base.ToolVersion = annotationString(mt.Annotations, "toolVersion")
+	}
+	if v := annotationString(mt.Annotations, "rollback"); v != "" {
+		base.Rollback = v
+	}
+	perms, ok := annotationStringList(mt.Annotations, "permissions")
+	if !ok {
+		return base, errors.New("invalid upstream permissions annotation")
+	}
+	tags, ok := annotationStringList(mt.Annotations, "tags")
+	if !ok {
+		return base, errors.New("invalid upstream tags annotation")
+	}
+	for _, p := range perms {
+		if !validIRPermissionToken(p) {
+			return base, errors.New("invalid upstream permission annotation")
+		}
+	}
+	for _, tag := range tags {
+		if !validMetadataToken(tag) {
+			return base, errors.New("invalid upstream tag annotation")
+		}
+	}
+	base.Permissions = append([]string(nil), perms...)
+	base.Tags = append([]string(nil), tags...)
+	return base, nil
+}
+
+func tightenUpstreamContract(base upstreamBaseContract, cc ToolContractConfig) (pb.ToolContract_SideEffect, string, error) {
+	se := base.SideEffect
+	if cc.SideEffect != "" {
+		override, err := parseSideEffectLabel(cc.SideEffect)
+		if err != nil {
+			return se, "", err
+		}
+		if sideEffectRank(override) < sideEffectRank(base.SideEffect) {
+			return se, "", fmt.Errorf("tool_contracts cannot relax side_effect below %s", sideEffectLabel(base.SideEffect))
+		}
+		se = override
+	}
+	sens := base.Sensitivity
+	if cc.Sensitivity != "" {
+		if !validSensitivityLabel(cc.Sensitivity) {
+			return se, "", fmt.Errorf("invalid sensitivity %q", cc.Sensitivity)
+		}
+		if sensitivityRank(cc.Sensitivity) < sensitivityRank(base.Sensitivity) {
+			return se, "", fmt.Errorf("tool_contracts cannot lower sensitivity below %s", base.Sensitivity)
+		}
+		sens = cc.Sensitivity
+	}
+	return se, sens, nil
+}
+
+func resolveUpstreamIdempotent(base upstreamBaseContract, cc ToolContractConfig) (bool, error) {
+	if cc.Idempotent == nil {
+		return base.Idempotent, nil
+	}
+	if !base.Idempotent && *cc.Idempotent {
+		return false, errors.New("tool_contracts cannot relax idempotent from false to true")
+	}
+	return *cc.Idempotent, nil
+}
+
+func resolveUpstreamRollback(base upstreamBaseContract, cc ToolContractConfig) (string, error) {
+	if cc.Rollback == "" {
+		return base.Rollback, nil
+	}
+	if strings.TrimSpace(cc.Rollback) == "" || (!rollbackIsNone(base.Rollback) && rollbackIsNone(cc.Rollback)) {
+		return "", errors.New("tool_contracts cannot weaken or clear rollback")
+	}
+	return cc.Rollback, nil
+}
+
+func resolveUpstreamPermissions(base upstreamBaseContract, cc ToolContractConfig) ([]string, error) {
+	out := append([]string(nil), base.Permissions...)
+	if len(cc.Permissions) == 0 {
+		return out, nil
+	}
+	seenConfig := map[string]bool{}
+	for _, p := range cc.Permissions {
+		if !validIRPermissionToken(p) || seenConfig[p] {
+			return nil, errors.New("tool_contracts permissions invalid")
+		}
+		seenConfig[p] = true
+	}
+	seenBase := map[string]bool{}
+	for _, p := range base.Permissions {
+		seenBase[p] = true
+		if !seenConfig[p] {
+			return nil, errors.New("tool_contracts permissions cannot drop upstream permission")
+		}
+	}
+	for _, p := range cc.Permissions {
+		if !seenBase[p] {
+			out = append(out, p)
+			seenBase[p] = true
+		}
+	}
+	return out, nil
+}
+
+func resolveUpstreamTags(base upstreamBaseContract, cc ToolContractConfig) ([]string, error) {
+	out := append([]string(nil), base.Tags...)
+	if len(cc.Tags) == 0 {
+		return out, nil
+	}
+	seenConfig := map[string]bool{}
+	for _, tag := range cc.Tags {
+		if !validMetadataToken(tag) || seenConfig[tag] {
+			return nil, errors.New("tool_contracts tags invalid")
+		}
+		seenConfig[tag] = true
+	}
+	seenBase := map[string]bool{}
+	for _, tag := range base.Tags {
+		seenBase[tag] = true
+		if !seenConfig[tag] {
+			return nil, errors.New("tool_contracts tags cannot remove upstream tag")
+		}
+	}
+	for _, tag := range cc.Tags {
+		if !seenBase[tag] {
+			out = append(out, tag)
+			seenBase[tag] = true
+		}
+	}
+	return out, nil
+}
+
+func resolveUpstreamToolVersion(base upstreamBaseContract, cc ToolContractConfig) (string, error) {
+	if base.ToolVersion != "" {
+		if cc.ToolVersion == "" {
+			return base.ToolVersion, nil
+		}
+		if cc.ToolVersion != base.ToolVersion {
+			return "", errors.New("tool_contracts cannot change tool_version for upstream")
+		}
+		return base.ToolVersion, nil
+	}
+	return cc.ToolVersion, nil
+}
+
+func (t *Touchpoint) buildLegacyUpstreamContract(ut mcpUpstreamTool) (*pb.ToolContract, error) {
 	mt := ut.tool
 	cc := t.cfg.ToolContracts[mt.Name]
 	se := sideEffectFromContract(cc.SideEffect, mt.Annotations)
@@ -367,6 +596,64 @@ func (t *Touchpoint) buildUpstreamContract(ut mcpUpstreamTool) (*pb.ToolContract
 		ToolVersion:      cc.ToolVersion,
 		Tags:             append([]string(nil), cc.Tags...),
 	}, nil
+}
+
+func (t *Touchpoint) buildStrictUpstreamContract(ut mcpUpstreamTool) (*pb.ToolContract, error) {
+	mt := ut.tool
+	cc := t.cfg.ToolContracts[mt.Name]
+	if err := validateToolMetadata(cc.ToolVersion, cc.Tags); err != nil {
+		return nil, fmt.Errorf("tool %s: %w", mt.Name, err)
+	}
+	base, err := upstreamBaseContractFromTool(mt)
+	if err != nil {
+		return nil, err
+	}
+	se, sens, err := tightenUpstreamContract(base, cc)
+	if err != nil {
+		return nil, err
+	}
+	idem, err := resolveUpstreamIdempotent(base, cc)
+	if err != nil {
+		return nil, err
+	}
+	rollback, err := resolveUpstreamRollback(base, cc)
+	if err != nil {
+		return nil, err
+	}
+	perms, err := resolveUpstreamPermissions(base, cc)
+	if err != nil {
+		return nil, err
+	}
+	tags, err := resolveUpstreamTags(base, cc)
+	if err != nil {
+		return nil, err
+	}
+	version, err := resolveUpstreamToolVersion(base, cc)
+	if err != nil {
+		return nil, err
+	}
+	return &pb.ToolContract{
+		Name:             mt.Name,
+		Description:      mt.Description,
+		InputSchema:      compactInputSchema(mt.InputSchema),
+		SideEffect:       se,
+		Permissions:      perms,
+		Sensitivity:      sens,
+		Idempotent:       idem,
+		Rollback:         rollback,
+		McpServer:        ut.source.Name,
+		McpToolName:      mt.Name,
+		CompensationTool: cc.CompensationTool,
+		ToolVersion:      version,
+		Tags:             tags,
+	}, nil
+}
+
+func (t *Touchpoint) buildUpstreamContract(ut mcpUpstreamTool) (*pb.ToolContract, error) {
+	if ut.source.Legacy {
+		return t.buildLegacyUpstreamContract(ut)
+	}
+	return t.buildStrictUpstreamContract(ut)
 }
 
 func (t *Touchpoint) builtinGroupConfig(g BuiltinToolGroupConfig) builtin.GroupConfig {
@@ -406,11 +693,11 @@ func (t *Touchpoint) buildBuiltinTools(reg *tool.Registry, contracts map[string]
 				return fmt.Errorf("builtin tool %s: %w", e.Name, cerr)
 			}
 			if _, exists := contracts[c.Name]; exists {
-				return fmt.Errorf("builtin tool %s conflicts with existing tool", c.Name)
+				return toolSourceError("builtin tool %s conflicts with existing tool", c.Name)
 			}
 			entry := toolEntryFromContract(e.Source, c, e.Handler, e.TimeoutMs)
 			if rerr := reg.Register(entry); rerr != nil {
-				return fmt.Errorf("tool source %s: %w", name, rerr)
+				return toolSourceError("builtin tool %s: %v", name, rerr)
 			}
 			contracts[c.Name] = c
 			*toolList = append(*toolList, c)
@@ -640,7 +927,7 @@ func (t *Touchpoint) appendScriptTools(reg *tool.Registry, contracts map[string]
 	scriptTools := map[string]ScriptPackage{}
 	for _, sp := range t.skills.Scripts() {
 		if _, exists := contracts[sp.ToolName]; exists {
-			return nil, fmt.Errorf("script tool %s conflicts with mcp tool", sp.ToolName)
+			return nil, toolSourceError("script tool %s conflicts with existing tool", sp.ToolName)
 		}
 		se := sideEffectFromContract(sp.SideEffect, map[string]any{})
 		sens := sp.Sensitivity
@@ -655,7 +942,7 @@ func (t *Touchpoint) appendScriptTools(reg *tool.Registry, contracts map[string]
 		}
 		src := tool.Source{Kind: tool.SourceWasmSandbox, Name: tool.SourceNameWasmSandbox}
 		if err := reg.Register(toolEntryFromContract(src, c, nil, 0)); err != nil {
-			return nil, fmt.Errorf("script tool %s: %w", sp.ToolName, err)
+			return nil, toolSourceError("script tool %s: %v", sp.ToolName, err)
 		}
 		contracts[c.Name] = c
 		*toolList = append(*toolList, c)

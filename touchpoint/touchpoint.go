@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -156,7 +157,6 @@ func New(cfg *Config) (*Touchpoint, error) {
 		kp:              kp,
 		store:           st,
 		mcp:             newLegacyMCPClient(cfg),
-		upstreams:       buildUpstreamSources(cfg),
 		skills:          sm,
 		sandbox:         sb,
 		now:             time.Now,
@@ -174,6 +174,7 @@ func New(cfg *Config) (*Touchpoint, error) {
 		registry:        tool.NewRegistry(),
 		loopBusy:        map[string]bool{},
 	}
+	t.upstreams = t.buildUpstreamSources()
 	t.ch.init()
 	if err := t.validateIRToolContracts(time.Now().UnixMilli()); err != nil {
 		_ = st.Close()
@@ -281,6 +282,8 @@ func (t *Touchpoint) Run(ctx context.Context) error {
 			break
 		} else if ctx.Err() != nil {
 			return ctx.Err()
+		} else if isManifestFatalError(err) {
+			return err
 		} else {
 			log.Printf("[touchpoint %s] build manifest failed (will retry): %v", t.cfg.TouchpointID, err)
 			select {
@@ -308,6 +311,10 @@ func (t *Touchpoint) Run(ctx context.Context) error {
 	}
 	t.runChannel(ctx)
 	return nil
+}
+
+func isManifestFatalError(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "ERR-CFG-32")
 }
 
 func (t *Touchpoint) runCleanupLoop(ctx context.Context, interval time.Duration) {
