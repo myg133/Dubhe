@@ -233,9 +233,11 @@ func TestRealHostJournalWindowSemantics(t *testing.T) {
 		t.Fatal(err)
 	}
 	quietBase := time.UnixMilli(int64(hdr.tailRealtimeUs / 1000)).Add(30 * time.Minute)
+	quietSys := *sys
+	quietSys.Now = func() time.Time { return quietBase }
 	quietSince := quietBase.Add(-15 * time.Minute).UnixMilli()
 	quietUntil := quietBase.UnixMilli()
-	quietRecs, err := sys.QueryJournal(ctx, JournalQuery{
+	quietRecs, err := quietSys.QueryJournal(ctx, JournalQuery{
 		Unit: "systemd-journald.service", SinceMs: quietSince, UntilMs: quietUntil,
 	})
 	if err != nil || len(quietRecs) != 0 {
@@ -265,7 +267,7 @@ func TestRealHostJournalWindowSemantics(t *testing.T) {
 		t.Fatalf("future window must return explicit error: %v", err)
 	}
 	activeTailGap := nowMs - int64(hdr.tailRealtimeUs/1000)
-	if activeTailGap >= 15*60*1000 {
+	if activeTailGap > 15*60*1000 {
 		defaultRecs, err := sys.QueryJournal(ctx, JournalQuery{Unit: "systemd-journald.service", SinceMs: nowMs - 15*60*1000, UntilMs: nowMs})
 		if err != nil || len(defaultRecs) != 0 {
 			t.Fatalf("idle default window must return empty nil: len=%d err=%v", len(defaultRecs), err)
