@@ -95,8 +95,8 @@ func TestVerifyProcGroupRejectsPidReuseAndBadMembers(t *testing.T) {
 		{pid: 780, ppid: root, pgrp: 9000, sid: root, start: "9200"},
 	}
 	verdict := verifyProcGroup(root, "9000", alive)
-	if !verdict.kill || len(verdict.members) != 1 || verdict.members[0].pid != 777 {
-		t.Fatalf("group filter mismatch: %+v", verdict)
+	if verdict.kill || verdict.skipped != 3 || len(verdict.members) != 1 || verdict.members[0].pid != 777 {
+		t.Fatalf("unverified members must forbid group kill: %+v", verdict)
 	}
 	notLeader := []procStat{{pid: root, ppid: 1, pgrp: 9000, sid: root, start: "9000"}}
 	if verdict := verifyProcGroup(root, "9000", notLeader); verdict.kill || len(verdict.members) != 0 {
@@ -105,5 +105,12 @@ func TestVerifyProcGroupRejectsPidReuseAndBadMembers(t *testing.T) {
 	orphan := []procStat{{pid: 777, ppid: 1, pgrp: root, sid: root, start: "9100"}}
 	if verdict := verifyProcGroup(root, "9000", orphan); !verdict.kill || len(verdict.members) != 1 || verdict.members[0].pid != 777 {
 		t.Fatalf("verified orphan group must remain killable: %+v", verdict)
+	}
+	orphanUnverified := []procStat{
+		{pid: 777, ppid: 1, pgrp: root, sid: root, start: "9100"},
+		{pid: 778, ppid: 1, pgrp: root, sid: 8000, start: "9200"},
+	}
+	if verdict := verifyProcGroup(root, "9000", orphanUnverified); verdict.kill || verdict.skipped != 1 || len(verdict.members) != 1 || verdict.members[0].pid != 777 {
+		t.Fatalf("orphan group with unverified member must not allow group kill: %+v", verdict)
 	}
 }

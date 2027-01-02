@@ -111,12 +111,12 @@ func TestBuiltinToolGroupManifestIntegration(t *testing.T) {
 		t.Fatalf("conflict config validate: %v", err)
 	}
 	tp2, err := touchpoint.New(conflictCfg)
-	if err != nil {
-		t.Fatal(err)
+	if err == nil {
+		t.Cleanup(func() { _ = tp2.Close() })
+		err = tp2.BuildManifest(context.Background())
 	}
-	t.Cleanup(func() { _ = tp2.Close() })
-	if err := tp2.BuildManifest(context.Background()); err == nil || !strings.Contains(err.Error(), "invalid sensitivity") {
-		t.Fatalf("relaxed sensitivity must be rejected: %v", err)
+	if err == nil || !strings.Contains(err.Error(), "invalid sensitivity") {
+		t.Fatalf("relaxed sensitivity must be rejected at startup or manifest build: %v", err)
 	}
 }
 

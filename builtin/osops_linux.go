@@ -11,6 +11,10 @@ var osopsDefaultSystem = osops.DefaultSystem
 
 func init() {
 	_ = Register(tool.SourceNameOSOps, validateOSOps, func(cfg GroupConfig) ([]tool.Entry, error) {
-		return buildOSOpsWith(cfg, osopsDefaultSystem(), time.Now)
+		sys := cfg.OSSystem
+		if sys == nil {
+			sys = osopsDefaultSystem()
+		}
+		return buildOSOpsFullWith(cfg, sys, cfg.Runner, cfg.KV, time.Now)
 	})
 }

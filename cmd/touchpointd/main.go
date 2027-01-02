@@ -8,6 +8,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	_ "agentos/builtin/simcloudgroup"
 	"agentos/desktop"
 	"agentos/shared/obs"
 	"agentos/touchpoint"

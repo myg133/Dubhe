@@ -56,6 +56,8 @@ func validateSourceConfig(s SourceConfig) error {
 		return validateDesktopSource(s)
 	case SourceKindArmPowerNet, SourceKindArmCron:
 		return validateArmSource(s)
+	case SourceKindSimcloudInventory:
+		return validateSimcloudSource(s)
 	default:
 		return nil
 	}

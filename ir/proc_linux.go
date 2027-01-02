@@ -190,7 +190,7 @@ func verifyProcGroup(root int, identity string, stats []procStat) procGroupVerdi
 		return procGroupVerdict{reason: reason}
 	}
 	members, skipped := collectGroupMembers(root, rootStart, stats)
-	return procGroupVerdict{members: members, skipped: skipped, kill: true}
+	return procGroupVerdict{members: members, skipped: skipped, kill: skipped == 0}
 }
 
 func procGroupMembers(root int, identity string, stats []procStat) []procStat {
@@ -220,10 +220,9 @@ func killProcessTree(p *os.Process, identity string) error {
 	desc := procDescendants(root, identity, stats)
 	verdict := verifyProcGroup(root, identity, stats)
 	if verdict.kill {
-		if verdict.skipped > 0 {
-			log.Printf("ir: process tree group for pid %d skipped %d unverified members", root, verdict.skipped)
-		}
 		_ = syscall.Kill(-root, syscall.SIGKILL)
+	} else if verdict.skipped > 0 {
+		log.Printf("ir: process tree group kill skipped for pid %d: %d unverified members", root, verdict.skipped)
 	} else {
 		log.Printf("ir: process tree group kill skipped for pid %d: %s", root, verdict.reason)
 	}

@@ -4,12 +4,21 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 
+	"agentos/desktop"
+	"agentos/osops"
 	"agentos/tool"
 )
 
+type KV interface {
+	GetKV(key string) (string, bool)
+	PutKV(key, value string) error
+}
+
 type GroupConfig struct {
+	Enabled             bool
 	ReadOnly            bool
 	WriteTools          []string
 	AllowedUnits        []string
@@ -19,6 +28,12 @@ type GroupConfig struct {
 	AllowedServices     []string
 	StateFile           string
 	TimeoutMs           int
+	Desktop             desktop.Config
+	DesktopService      *desktop.Service
+	OSSystem            osops.System
+	Runner              osops.Runner
+	KV                  KV
+	RuntimeKey          string
 }
 
 type Validator func(cfg GroupConfig) error
@@ -72,16 +87,44 @@ func Build(name string, cfg GroupConfig) ([]tool.Entry, error) {
 }
 
 func jsonResult(data map[string]any, err error) *tool.Result {
+	return ResultFromValue(data, err)
+}
+
+func ResultFromValue(v any, err error) *tool.Result {
 	if err != nil {
 		return &tool.Result{
 			Content: []map[string]any{{"type": "text", "text": err.Error()}},
 			IsError: true,
 		}
 	}
-	raw, _ := json.Marshal(data)
+	raw, merr := json.Marshal(v)
+	if merr != nil {
+		return &tool.Result{
+			Content: []map[string]any{{"type": "text", "text": "encode result: " + merr.Error()}},
+			IsError: true,
+		}
+	}
 	return &tool.Result{
 		Content:           []map[string]any{{"type": "text", "text": string(raw)}},
-		StructuredContent: data,
+		StructuredContent: v,
+	}
+}
+
+func ResultFromJSONValue(v any, err error) *tool.Result {
+	if err != nil {
+		return ResultFromValue(nil, err)
+	}
+	raw, merr := json.Marshal(v)
+	if merr != nil {
+		return ResultFromValue(nil, merr)
+	}
+	var decoded any
+	if uerr := json.Unmarshal(raw, &decoded); uerr != nil {
+		return ResultFromValue(nil, uerr)
+	}
+	return &tool.Result{
+		Content:           []map[string]any{{"type": "text", "text": string(raw)}},
+		StructuredContent: decoded,
 	}
 }
 
@@ -101,4 +144,40 @@ func readOnlyConfigError(cfg GroupConfig) error {
 		return errors.New("write tools are not supported by this read-only group")
 	}
 	return nil
+}
+
+func normalizeToolName(group, raw string) string {
+	raw = strings.TrimSpace(raw)
+	if !strings.Contains(raw, ".") {
+		return group + "." + raw
+	}
+	return raw
+}
+
+func SelectWriteTools(cfg GroupConfig, group string, supported map[string]bool) (map[string]bool, error) {
+	enabled := map[string]bool{}
+	if cfg.ReadOnly {
+		if len(cfg.WriteTools) > 0 {
+			return nil, errors.New("write_tools requires read_only=false")
+		}
+		return enabled, nil
+	}
+	if len(cfg.WriteTools) == 0 {
+		return nil, errors.New("read_only=false requires write_tools")
+	}
+	for _, raw := range cfg.WriteTools {
+		name := normalizeToolName(group, raw)
+		if !supported[name] {
+			return nil, fmt.Errorf("unsupported write tool %q", raw)
+		}
+		if enabled[name] {
+			return nil, fmt.Errorf("duplicate write tool %q", raw)
+		}
+		enabled[name] = true
+	}
+	return enabled, nil
+}
+
+func GroupEnabled(cfg GroupConfig) bool {
+	return cfg.Enabled
 }

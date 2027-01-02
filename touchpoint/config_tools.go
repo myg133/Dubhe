@@ -167,9 +167,26 @@ func (c *Config) validateBuiltinTools() error {
 	}
 	sort.Strings(names)
 	for _, name := range names {
-		if err := validateBuiltinToolGroup(name, c.BuiltinTools[name]); err != nil {
+		g := c.BuiltinTools[name]
+		if err := c.validateBuiltinGroupDependencies(name, g); err != nil {
 			return err
 		}
+		if err := validateBuiltinToolGroup(name, g); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (c *Config) validateBuiltinGroupDependencies(name string, g BuiltinToolGroupConfig) error {
+	if name != tool.SourceNameDesktop || !g.Enabled {
+		return nil
+	}
+	if !c.Desktop.Enabled {
+		return toolSourceError("builtin_tools.desktop requires desktop.enabled")
+	}
+	if _, err := c.Desktop.Normalize(); err != nil {
+		return toolSourceError("builtin_tools.desktop: %v", err)
 	}
 	return nil
 }
@@ -203,8 +220,11 @@ func validateBuiltinToolGroup(name string, g BuiltinToolGroupConfig) error {
 	if g.TimeoutMs < 0 {
 		return toolSourceError("builtin_tools.%s.timeout_ms must be >= 0", name)
 	}
-	if !g.EffectiveReadOnly() && len(g.WriteTools) == 0 {
+	if !g.runtimeReadOnly() && len(g.WriteTools) == 0 {
 		return toolSourceError("builtin_tools.%s.read_only=false requires write_tools", name)
+	}
+	if g.ReadOnly != nil && *g.ReadOnly && len(g.WriteTools) > 0 {
+		return toolSourceError("builtin_tools.%s.write_tools conflicts with read_only=true", name)
 	}
 	if err := validateBuiltinGroupLists(name, g); err != nil {
 		return err
@@ -229,9 +249,17 @@ func cloneStringSlice(in []string) []string {
 	return out
 }
 
+func (g BuiltinToolGroupConfig) runtimeReadOnly() bool {
+	if g.ReadOnly == nil && len(g.WriteTools) > 0 {
+		return false
+	}
+	return g.EffectiveReadOnly()
+}
+
 func toBuiltinGroupConfig(g BuiltinToolGroupConfig) builtin.GroupConfig {
 	return builtin.GroupConfig{
-		ReadOnly:            g.EffectiveReadOnly(),
+		Enabled:             g.Enabled,
+		ReadOnly:            g.runtimeReadOnly(),
 		WriteTools:          cloneStringSlice(g.WriteTools),
 		AllowedUnits:        cloneStringSlice(g.AllowedUnits),
 		AllowedRestartUnits: cloneStringSlice(g.AllowedRestartUnits),

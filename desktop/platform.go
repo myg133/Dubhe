@@ -7,6 +7,8 @@ import (
 	"image"
 	"io"
 	"os"
+	"path/filepath"
+	"strings"
 )
 
 type unsupportedPlatform struct{}
@@ -30,6 +32,13 @@ func (u unsupportedPlatform) DisplayIndex(Rect) int                     { return
 func (u unsupportedPlatform) VirtualScreen() Rect                       { return Rect{} }
 
 var platformFactory = func() Platform { return unsupportedPlatform{} }
+
+var platformValidateExePath = func(p string) error {
+	if !strings.EqualFold(filepath.Ext(p), ".exe") {
+		return errors.New("exe_path must end with .exe")
+	}
+	return nil
+}
 
 func NewPlatform() Platform {
 	return platformFactory()

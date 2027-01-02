@@ -73,6 +73,7 @@ type Touchpoint struct {
 	breaker   *toolCircuitBreaker
 	now       func() time.Time
 	osSystem  osops.System
+	osRunner  osops.Runner
 
 	credMu sync.RWMutex
 	creds  CredentialProvider
@@ -160,6 +161,7 @@ func New(cfg *Config) (*Touchpoint, error) {
 		sandbox:         sb,
 		now:             time.Now,
 		osSystem:        osops.DefaultSystem(),
+		osRunner:        osops.ExecRunner,
 		creds:           NewEnvCredentialProvider(cfg.Credentials.KeyPrefix, cfg.Credentials.EnvFile),
 		tools:           map[string]*pb.ToolContract{},
 		scriptTools:     map[string]ScriptPackage{},
@@ -185,6 +187,14 @@ func New(cfg *Config) (*Touchpoint, error) {
 		}
 		t.desktopGate = gate
 	}
+	if cfg.BuiltinTools[tool.SourceNameDesktop].Enabled && t.desktopGate == nil {
+		_ = st.Close()
+		return nil, errors.New("desktop gate unavailable for builtin_tools.desktop")
+	}
+	if err := t.validateBuiltinToolContracts(); err != nil {
+		_ = st.Close()
+		return nil, err
+	}
 	t.breaker = newToolCircuitBreaker(cfg.TouchpointID, cfg.Resilience.CircuitBreaker, func() time.Time { return t.now() })
 	obs.Default().Log("info", "touchpoint", "touchpoint_started", map[string]any{
 		"touchpoint_id": cfg.TouchpointID, "dept_id": cfg.OwnerDept,
@@ -193,6 +203,12 @@ func New(cfg *Config) (*Touchpoint, error) {
 }
 
 func (t *Touchpoint) SetClock(fn func() time.Time) { t.now = fn }
+
+func (t *Touchpoint) SetOSRunner(r osops.Runner) {
+	if r != nil {
+		t.osRunner = r
+	}
+}
 
 func (t *Touchpoint) SetLoopModel(m desktop.LoopModel) {
 	t.loopMu.Lock()
@@ -279,7 +295,7 @@ func (t *Touchpoint) Run(ctx context.Context) error {
 		case "alert-poll":
 			s := src
 			go t.runAlertPoller(ctx, s)
-		case SourceKindSystemdFailed, SourceKindJournalUnit, SourceKindHostMemory, SourceKindDesktopPresence, SourceKindArmPowerNet, SourceKindArmCron:
+		case SourceKindSystemdFailed, SourceKindJournalUnit, SourceKindHostMemory, SourceKindDesktopPresence, SourceKindArmPowerNet, SourceKindArmCron, SourceKindSimcloudInventory:
 			s := src
 			go t.runOSSourcePoller(ctx, s)
 		}

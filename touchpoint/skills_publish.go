@@ -369,6 +369,19 @@ func (t *Touchpoint) buildUpstreamContract(ut mcpUpstreamTool) (*pb.ToolContract
 	}, nil
 }
 
+func (t *Touchpoint) builtinGroupConfig(g BuiltinToolGroupConfig) builtin.GroupConfig {
+	gc := toBuiltinGroupConfig(g)
+	gc.Desktop = t.cfg.Desktop
+	if t.desktopGate != nil {
+		gc.DesktopService = t.desktopGate.service()
+	}
+	gc.OSSystem = t.osSystem
+	gc.Runner = t.osRunner
+	gc.KV = t.store
+	gc.RuntimeKey = builtinRuntimeKey(t.cfg)
+	return gc
+}
+
 func (t *Touchpoint) buildBuiltinTools(reg *tool.Registry, contracts map[string]*pb.ToolContract, toolList *[]*pb.ToolContract) error {
 	names := make([]string, 0, len(t.cfg.BuiltinTools))
 	for name, g := range t.cfg.BuiltinTools {
@@ -382,7 +395,8 @@ func (t *Touchpoint) buildBuiltinTools(reg *tool.Registry, contracts map[string]
 		if !tool.BuiltinGroupRegistered(name) || !builtin.Registered(name) {
 			return fmt.Errorf("builtin_tools.%s is not supported on this platform or build", name)
 		}
-		entries, err := builtin.Build(name, toBuiltinGroupConfig(g))
+		gc := t.builtinGroupConfig(g)
+		entries, err := builtin.Build(name, gc)
 		if err != nil {
 			return fmt.Errorf("builtin_tools.%s: %w", name, err)
 		}
@@ -440,54 +454,169 @@ func validSensitivityLabel(s string) bool {
 	}
 }
 
+func tightenBuiltinContract(e tool.Entry, cc ToolContractConfig, baseSE pb.ToolContract_SideEffect) (pb.ToolContract_SideEffect, string, error) {
+	se := baseSE
+	if cc.SideEffect != "" {
+		override, perr := parseSideEffectLabel(cc.SideEffect)
+		if perr != nil {
+			return se, "", perr
+		}
+		if sideEffectRank(override) < sideEffectRank(baseSE) {
+			return se, "", fmt.Errorf("tool_contracts cannot relax side_effect below %s", e.SideEffect)
+		}
+		se = override
+	}
+	sens := e.Sensitivity
+	if cc.Sensitivity != "" {
+		if cc.Sensitivity == "S0" {
+			if e.Sensitivity != "S0" {
+				return se, "", fmt.Errorf("invalid sensitivity %q", cc.Sensitivity)
+			}
+			sens = "S0"
+		} else {
+			if !validSensitivityLabel(cc.Sensitivity) {
+				return se, "", fmt.Errorf("invalid sensitivity %q", cc.Sensitivity)
+			}
+			if sensitivityRank(cc.Sensitivity) < sensitivityRank(e.Sensitivity) {
+				return se, "", fmt.Errorf("tool_contracts cannot lower sensitivity below %s", e.Sensitivity)
+			}
+			sens = cc.Sensitivity
+		}
+	}
+	return se, sens, nil
+}
+
+func resolveBuiltinIdempotent(e tool.Entry, cc ToolContractConfig) (bool, error) {
+	if cc.Idempotent == nil {
+		return e.Idempotent, nil
+	}
+	if !e.Idempotent && *cc.Idempotent {
+		return false, fmt.Errorf("tool_contracts cannot relax idempotent from false to true for %s", e.Name)
+	}
+	return *cc.Idempotent, nil
+}
+
+func resolveBuiltinRollback(e tool.Entry, cc ToolContractConfig) (string, error) {
+	base := e.Rollback
+	if base == "" {
+		base = defaultToolRollback
+	}
+	if cc.Rollback == "" {
+		return base, nil
+	}
+	if strings.TrimSpace(cc.Rollback) == "" || (!rollbackIsNone(base) && rollbackIsNone(cc.Rollback)) {
+		return "", fmt.Errorf("tool_contracts cannot weaken or clear rollback for %s", e.Name)
+	}
+	return cc.Rollback, nil
+}
+
+func resolveBuiltinPermissions(e tool.Entry, cc ToolContractConfig, group string) ([]string, error) {
+	base := append([]string(nil), e.Permissions...)
+	if len(cc.Permissions) == 0 {
+		return base, nil
+	}
+	seenConfig := map[string]bool{}
+	for _, p := range cc.Permissions {
+		if !validMetadataToken(p) || strings.ContainsAny(p, "*?") || seenConfig[p] {
+			return nil, fmt.Errorf("tool_contracts permissions invalid for %s", e.Name)
+		}
+		seenConfig[p] = true
+	}
+	seenBase := map[string]bool{}
+	for _, p := range base {
+		seenBase[p] = true
+		if !seenConfig[p] {
+			return nil, fmt.Errorf("tool_contracts permissions cannot drop %s permission for %s", group, e.Name)
+		}
+	}
+	out := append([]string(nil), base...)
+	for _, p := range cc.Permissions {
+		if !seenBase[p] {
+			out = append(out, p)
+			seenBase[p] = true
+		}
+	}
+	return out, nil
+}
+
+func resolveBuiltinTags(e tool.Entry, cc ToolContractConfig, group string) ([]string, error) {
+	base := append([]string(nil), e.Tags...)
+	if len(cc.Tags) == 0 {
+		return base, nil
+	}
+	seenConfig := map[string]bool{}
+	for _, tag := range cc.Tags {
+		if seenConfig[tag] {
+			return nil, fmt.Errorf("tool_contracts tags contain duplicate for %s", e.Name)
+		}
+		seenConfig[tag] = true
+	}
+	seenBase := map[string]bool{}
+	for _, tag := range base {
+		seenBase[tag] = true
+		if !seenConfig[tag] {
+			return nil, fmt.Errorf("tool_contracts tags cannot remove %s tag for %s", group, e.Name)
+		}
+	}
+	out := append([]string(nil), base...)
+	for _, tag := range cc.Tags {
+		if !seenBase[tag] {
+			out = append(out, tag)
+			seenBase[tag] = true
+		}
+	}
+	return out, nil
+}
+
+func resolveBuiltinToolVersion(e tool.Entry, cc ToolContractConfig) (string, error) {
+	if e.ToolVersion != "" {
+		if cc.ToolVersion == "" {
+			return e.ToolVersion, nil
+		}
+		if cc.ToolVersion != e.ToolVersion {
+			return "", fmt.Errorf("tool_contracts cannot change tool_version for %s", e.Name)
+		}
+		return e.ToolVersion, nil
+	}
+	return cc.ToolVersion, nil
+}
+
 func (t *Touchpoint) buildBuiltinContract(e tool.Entry) (*pb.ToolContract, error) {
 	cc := t.cfg.ToolContracts[e.Name]
 	if err := validateToolMetadata(cc.ToolVersion, cc.Tags); err != nil {
 		return nil, err
 	}
-	if !validSensitivityLabel(e.Sensitivity) {
+	if !validSensitivityLabel(e.Sensitivity) && e.Sensitivity != "S0" {
 		return nil, fmt.Errorf("invalid builtin sensitivity %q", e.Sensitivity)
 	}
 	baseSE, err := parseSideEffectLabel(e.SideEffect)
 	if err != nil {
 		return nil, err
 	}
-	se := baseSE
-	if cc.SideEffect != "" {
-		override, perr := parseSideEffectLabel(cc.SideEffect)
-		if perr != nil {
-			return nil, perr
-		}
-		if sideEffectRank(override) < sideEffectRank(baseSE) {
-			return nil, fmt.Errorf("tool_contracts cannot relax side_effect below %s", e.SideEffect)
-		}
-		se = override
+	se, sens, err := tightenBuiltinContract(e, cc, baseSE)
+	if err != nil {
+		return nil, err
 	}
-	sens := e.Sensitivity
-	if cc.Sensitivity != "" {
-		if !validSensitivityLabel(cc.Sensitivity) {
-			return nil, fmt.Errorf("invalid sensitivity %q", cc.Sensitivity)
-		}
-		if sensitivityRank(cc.Sensitivity) < sensitivityRank(e.Sensitivity) {
-			return nil, fmt.Errorf("tool_contracts cannot lower sensitivity below %s", e.Sensitivity)
-		}
-		sens = cc.Sensitivity
+	idem, err := resolveBuiltinIdempotent(e, cc)
+	if err != nil {
+		return nil, err
 	}
-	idem := e.Idempotent
-	if cc.Idempotent != nil {
-		idem = *cc.Idempotent
+	rollback, err := resolveBuiltinRollback(e, cc)
+	if err != nil {
+		return nil, err
 	}
-	rollback := e.Rollback
-	if cc.Rollback != "" {
-		rollback = cc.Rollback
+	group := e.Source.MCPServer()
+	perms, err := resolveBuiltinPermissions(e, cc, group)
+	if err != nil {
+		return nil, err
 	}
-	perms := append([]string(nil), e.Permissions...)
-	if len(cc.Permissions) > 0 {
-		perms = append([]string(nil), cc.Permissions...)
+	tags, err := resolveBuiltinTags(e, cc, group)
+	if err != nil {
+		return nil, err
 	}
-	tags := append([]string(nil), e.Tags...)
-	if len(cc.Tags) > 0 {
-		tags = append([]string(nil), cc.Tags...)
+	version, err := resolveBuiltinToolVersion(e, cc)
+	if err != nil {
+		return nil, err
 	}
 	return &pb.ToolContract{
 		Name:             e.Name,
@@ -499,10 +628,10 @@ func (t *Touchpoint) buildBuiltinContract(e tool.Entry) (*pb.ToolContract, error
 		Sensitivity:      sens,
 		Idempotent:       idem,
 		Rollback:         rollback,
-		McpServer:        e.Source.MCPServer(),
+		McpServer:        group,
 		McpToolName:      e.Name,
 		CompensationTool: cc.CompensationTool,
-		ToolVersion:      cc.ToolVersion,
+		ToolVersion:      version,
 		Tags:             tags,
 	}, nil
 }

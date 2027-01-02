@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -331,6 +332,13 @@ func (t *Touchpoint) replayIdempotent(cmd *pb.Command, argsDigest string, r *pb.
 		t.counters.DeniedCommands.Add(1)
 		return t.signOnly(r), true
 	}
+	if rec.Outcome == "in_progress" {
+		t.counters.IdempotencyHits.Add(1)
+		r.Decision = "allowed"
+		r.Outcome = "unknown"
+		r.Reason = "in_progress"
+		return t.signOnly(r), true
+	}
 	stored, err := rec.ReceiptPB()
 	if err != nil {
 		return nil, false
@@ -420,6 +428,9 @@ func (t *Touchpoint) pepExecute(ctx context.Context, cmd *pb.Command) *pb.Receip
 	if args == nil {
 		args = map[string]any{}
 	}
+	if why := t.beginWriteIntent(cmd, isWrite, argsDigest); why != "" {
+		return deny("denied", why)
+	}
 	r.Decision = "allowed"
 	callCtx, cancel := context.WithTimeout(ctx, time.Duration(t.toolTimeoutMs(cmd.ToolName))*time.Millisecond)
 	defer cancel()
@@ -461,11 +472,11 @@ func (t *Touchpoint) pepExecute(ctx context.Context, cmd *pb.Command) *pb.Receip
 		if callErr != nil {
 			permit.failure()
 			r.Outcome = "failed"
-			r.Reason = "mcp_error: " + truncate(callErr.Error(), 200)
+			r.Reason = toolCallErrorReason(callErr, callCtx)
 		} else if res.IsError {
 			permit.failure()
 			r.Outcome = "failed"
-			reason, sideEffect, desc := pepToolError(res.RawText())
+			reason, sideEffect, desc := classifyToolResultError(res.RawText(), callCtx)
 			r.Reason = reason
 			r.SideEffect = sideEffect
 			r.SideEffectDesc = desc
@@ -498,15 +509,55 @@ func (t *Touchpoint) pepExecute(ctx context.Context, cmd *pb.Command) *pb.Receip
 
 	r.FinishedAtMs = t.now().UnixMilli()
 	_ = sign.SignReceipt(t.kp, r)
-	if cmd.IdempotencyKey != "" {
-		if raw, err := tpMarshalProto(r); err == nil {
-			_ = t.store.SaveIdem(cmd.IdempotencyKey, &IdemRecord{
-				ArgsDigest: argsDigest, Outcome: r.Outcome, ReceiptID: r.ReceiptId,
-				ReceiptJSON: raw, CreatedAtMs: r.FinishedAtMs,
-			})
-		}
-	}
+	t.finalizeIdempotency(cmd, isWrite, argsDigest, r)
 	return r
+}
+
+func (t *Touchpoint) beginWriteIntent(cmd *pb.Command, isWrite bool, argsDigest string) string {
+	if !isWrite || cmd.IdempotencyKey == "" {
+		return ""
+	}
+	if t.store == nil {
+		return "idempotency_intent_failed"
+	}
+	if err := t.store.SaveIdem(cmd.IdempotencyKey, &IdemRecord{
+		ArgsDigest: argsDigest, Outcome: "in_progress", CreatedAtMs: t.now().UnixMilli(),
+	}); err != nil {
+		return "idempotency_intent_failed"
+	}
+	return ""
+}
+
+func (t *Touchpoint) finalizeIdempotency(cmd *pb.Command, isWrite bool, argsDigest string, r *pb.Receipt) {
+	if cmd.IdempotencyKey == "" {
+		return
+	}
+	if isWrite && (r.Reason == "tool_panic" || r.Reason == "tool_timeout") {
+		return
+	}
+	if raw, err := tpMarshalProto(r); err == nil {
+		_ = t.store.SaveIdem(cmd.IdempotencyKey, &IdemRecord{
+			ArgsDigest: argsDigest, Outcome: r.Outcome, ReceiptID: r.ReceiptId,
+			ReceiptJSON: raw, CreatedAtMs: r.FinishedAtMs,
+		})
+	}
+}
+
+func toolCallErrorReason(callErr error, callCtx context.Context) string {
+	if callErr != nil && strings.HasPrefix(callErr.Error(), "tool_panic") {
+		return "tool_panic"
+	}
+	if errors.Is(callErr, context.DeadlineExceeded) || (callCtx != nil && errors.Is(callCtx.Err(), context.DeadlineExceeded)) {
+		return "tool_timeout"
+	}
+	return "mcp_error: " + truncate(callErr.Error(), 200)
+}
+
+func classifyToolResultError(raw string, callCtx context.Context) (string, bool, string) {
+	if callCtx != nil && errors.Is(callCtx.Err(), context.DeadlineExceeded) {
+		return "tool_timeout", false, ""
+	}
+	return pepToolError(raw)
 }
 
 func pepToolError(raw string) (string, bool, string) {
@@ -613,6 +664,13 @@ func (t *Touchpoint) handleReconcile(cmd *pb.Command) *pb.Receipt {
 		r.Outcome = "failed"
 		r.ReconcileStatus = "not_executed"
 		r.Reason = "not_executed"
+		return t.signOnly(r)
+	}
+	if rec.Outcome == "in_progress" {
+		r.Outcome = "unknown"
+		r.ReconcileStatus = "in_progress"
+		r.Reason = "in_progress"
+		r.ArgsDigest = rec.ArgsDigest
 		return t.signOnly(r)
 	}
 	orig, err := rec.ReceiptPB()

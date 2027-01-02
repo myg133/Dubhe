@@ -139,7 +139,7 @@ func (t *Touchpoint) toolTimeoutMs(name string) int {
 func (t *Touchpoint) invokeTool(ctx context.Context, cmd *pb.Command, args map[string]any) (*tool.Result, error) {
 	meta := toolCallMeta(cmd)
 	if entry, ok := t.registryEntry(cmd.ToolName); ok && entry.Handler != nil {
-		return entry.Handler(ctx, tool.Request{ToolName: cmd.ToolName, Args: args, Meta: meta})
+		return invokeHandlerSafe(entry.Handler, ctx, tool.Request{ToolName: cmd.ToolName, Args: args, Meta: meta})
 	}
 	if t.mcp == nil {
 		return nil, errors.New("mcp client not configured")
@@ -149,6 +149,16 @@ func (t *Touchpoint) invokeTool(ctx context.Context, cmd *pb.Command, args map[s
 		return nil, err
 	}
 	return toolResultFromMCP(res), nil
+}
+
+func invokeHandlerSafe(handler tool.Handler, ctx context.Context, req tool.Request) (res *tool.Result, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			res = nil
+			err = errors.New("tool_panic: handler panic")
+		}
+	}()
+	return handler(ctx, req)
 }
 
 func (t *Touchpoint) probeUpstreams(ctx context.Context) error {

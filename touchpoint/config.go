@@ -340,6 +340,7 @@ func (c *Config) ApplyDefaults() {
 		applyHostMemoryDefaults(s)
 		applyDesktopSourceDefaults(s)
 		applyArmSourceDefaults(s)
+		applySimcloudSourceDefaults(s)
 	}
 }
 
@@ -368,6 +369,9 @@ func (c *Config) Validate() error {
 		}
 	}
 	if err := validateSourceConfigs(c.Sources); err != nil {
+		return err
+	}
+	if err := c.validateSimcloudSourceRequirement(); err != nil {
 		return err
 	}
 	if c.CommandSeqWindow <= 0 {

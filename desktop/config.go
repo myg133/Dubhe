@@ -202,10 +202,7 @@ func ValidateExePath(p string) error {
 	if strings.HasPrefix(p, `\\?\`) || strings.HasPrefix(p, `\\.\`) {
 		return errors.New("exe_path must not use device prefix")
 	}
-	if !strings.EqualFold(filepath.Ext(p), ".exe") {
-		return errors.New("exe_path must end with .exe")
-	}
-	return nil
+	return platformValidateExePath(p)
 }
 
 func NormalizeHash(h string) (string, error) {

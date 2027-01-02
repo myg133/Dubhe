@@ -33,6 +33,8 @@ func eventSourceDescription(s SourceConfig) string {
 		return fmt.Sprintf("journal unit state poller (interval_ms=%d, units=%s)", s.IntervalMs, strings.Join(s.Units, ","))
 	case SourceKindHostMemory:
 		return fmt.Sprintf("host memory watermark poller (interval_ms=%d, warn_pct=%d, critical_pct=%d)", s.IntervalMs, s.WarnPct, s.CriticalPct)
+	case SourceKindSimcloudInventory:
+		return fmt.Sprintf("simcloud in-anchor inventory poller (interval_ms=%d)", s.IntervalMs)
 	default:
 		return "alert-poll source (" + s.URL + ")"
 	}
@@ -46,6 +48,8 @@ func eventSourceLocalProcessing(s SourceConfig) string {
 		return "touchpoint-side journal unit state poller + normalization"
 	case SourceKindHostMemory:
 		return "touchpoint-side host memory watermark poller + normalization"
+	case SourceKindSimcloudInventory:
+		return "touchpoint-side simcloud inventory poller + normalization"
 	default:
 		return "touchpoint-side alert poller + normalization"
 	}
@@ -77,6 +81,8 @@ func (t *Touchpoint) runOSSourcePoller(ctx context.Context, src SourceConfig) {
 			t.pollArmPowerNetSource(ctx, src)
 		case SourceKindArmCron:
 			t.pollArmCronSource(ctx, src)
+		case SourceKindSimcloudInventory:
+			t.pollSimcloudInventorySource(ctx, src)
 		}
 		select {
 		case <-ctx.Done():
