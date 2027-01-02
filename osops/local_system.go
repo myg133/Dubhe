@@ -16,6 +16,7 @@ type LocalSystem struct {
 	StatFS      StatFSFunc
 	PacmanLocal string
 	PacmanSync  string
+	JournalDirs []string
 }
 
 func NewLocalSystem(fs FS, systemd SystemdClient, statfs StatFSFunc) *LocalSystem {
@@ -23,6 +24,13 @@ func NewLocalSystem(fs FS, systemd SystemdClient, statfs StatFSFunc) *LocalSyste
 		fs = OSFS{}
 	}
 	return &LocalSystem{FS: fs, Systemd: systemd, StatFS: statfs}
+}
+
+func (l *LocalSystem) journalDirs() []string {
+	if l != nil && len(l.JournalDirs) > 0 {
+		return l.JournalDirs
+	}
+	return []string{JournalRunDir, JournalVarDir}
 }
 
 func (l *LocalSystem) pacmanLocalDir() string {
@@ -208,7 +216,7 @@ func (l *LocalSystem) ServiceUnits(ctx context.Context) ([]ServiceUnit, error) {
 }
 
 func (l *LocalSystem) QueryJournal(ctx context.Context, q JournalQuery) ([]JournalRecord, error) {
-	return queryLocalJournal(l.fs(), q)
+	return queryLocalJournal(l.fs(), l.journalDirs(), q)
 }
 
 func (l *LocalSystem) PacmanInstalled(ctx context.Context) ([]PacmanPackage, error) {

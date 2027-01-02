@@ -2,14 +2,19 @@ package osops
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func requireRealSystem(t *testing.T) {
@@ -54,24 +59,109 @@ func TestRealHostDBusHelloListUnitsGetAll(t *testing.T) {
 	}
 }
 
-func journalctlJSONCount(t *testing.T, unit string, sinceMs, untilMs int64) int {
-	t.Helper()
-	cmd := exec.Command("/usr/sbin/journalctl",
-		"-u", unit,
-		"--since", "@"+strconv.FormatInt(sinceMs/1000, 10),
-		"--until", "@"+strconv.FormatInt((untilMs+999)/1000, 10),
-		"--no-pager", "-q", "--output", "json")
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("journalctl failed: %v: %s", err, out)
-	}
-	count := 0
-	for _, line := range strings.Split(string(out), "\n") {
-		if strings.TrimSpace(line) != "" {
-			count++
+type testJournalRecord struct {
+	TsMs    int64
+	Unit    string
+	Comm    string
+	PID     string
+	Message string
+}
+
+func jsonStringField(m map[string]any, keys ...string) string {
+	for _, key := range keys {
+		if v, ok := m[key].(string); ok && v != "" {
+			return v
 		}
 	}
-	return count
+	return ""
+}
+
+func decodeJournalMessageValue(v any) string {
+	switch t := v.(type) {
+	case string:
+		return t
+	case []any:
+		buf := make([]byte, 0, len(t))
+		for _, item := range t {
+			if f, ok := item.(float64); ok {
+				buf = append(buf, byte(f))
+			}
+		}
+		return string(buf)
+	default:
+		return ""
+	}
+}
+
+func truncateJournalMessage(s string, max int) string {
+	if max <= 0 || utf8.RuneCountInString(s) <= max {
+		return s
+	}
+	return string([]rune(s)[:max]) + "…"
+}
+
+func journalctlJSONRecords(t *testing.T, unit string, sinceMs, untilMs int64, windowed bool) []testJournalRecord {
+	t.Helper()
+	args := []string{"--no-pager", "-q", "--output", "json"}
+	if unit != "" {
+		args = append(args, "-u", unit)
+	}
+	if windowed {
+		args = append(args, "--since", "@"+strconv.FormatInt(sinceMs/1000, 10), "--until", "@"+strconv.FormatInt((untilMs+999)/1000, 10))
+	}
+	out, err := exec.Command("/usr/sbin/journalctl", args...).CombinedOutput()
+	if err != nil {
+		t.Fatalf("journalctl %v failed: %v: %s", args, err, out)
+	}
+	records := make([]testJournalRecord, 0)
+	for _, line := range strings.Split(string(out), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		var obj map[string]any
+		if err := json.Unmarshal([]byte(line), &obj); err != nil {
+			t.Fatalf("journalctl json parse: %v line=%s", err, line)
+		}
+		ts, _ := strconv.ParseInt(jsonStringField(obj, "__REALTIME_TIMESTAMP"), 10, 64)
+		record := testJournalRecord{
+			TsMs: ts / 1000,
+			Unit: jsonStringField(obj, "UNIT", "_SYSTEMD_UNIT"),
+			Comm: jsonStringField(obj, "_COMM"),
+			PID:  jsonStringField(obj, "_PID"),
+		}
+		if v, ok := obj["MESSAGE"]; ok {
+			record.Message = truncateJournalMessage(decodeJournalMessageValue(v), MaxJournalMessageRunes)
+		}
+		records = append(records, record)
+	}
+	return records
+}
+
+func recordsKey(tsMs int64, unit, comm, pid, message string) string {
+	return fmt.Sprintf("%d|%s|%s|%s|%s", tsMs, unit, comm, pid, message)
+}
+
+func compareJournalRecords(t *testing.T, label string, got []JournalRecord, want []testJournalRecord) {
+	t.Helper()
+	if len(got) != len(want) {
+		t.Fatalf("%s count mismatch: parsed=%d journalctl=%d", label, len(got), len(want))
+	}
+	gotKeys := make([]string, 0, len(got))
+	for _, rec := range got {
+		gotKeys = append(gotKeys, recordsKey(rec.TimestampMs, rec.Unit, rec.Comm, rec.PID, rec.Message))
+	}
+	wantKeys := make([]string, 0, len(want))
+	for _, rec := range want {
+		wantKeys = append(wantKeys, recordsKey(rec.TsMs, rec.Unit, rec.Comm, rec.PID, rec.Message))
+	}
+	sort.Strings(gotKeys)
+	sort.Strings(wantKeys)
+	for i := range gotKeys {
+		if gotKeys[i] != wantKeys[i] {
+			t.Fatalf("%s key field mismatch at %d:\nparsed:   %s\njournalctl: %s", label, i, gotKeys[i], wantKeys[i])
+		}
+	}
 }
 
 func TestRealHostJournalMatchesJournalctl(t *testing.T) {
@@ -85,19 +175,83 @@ func TestRealHostJournalMatchesJournalctl(t *testing.T) {
 	if err != nil {
 		t.Fatalf("real journal query failed: %v", err)
 	}
-	expected := journalctlJSONCount(t, "systemd-journald.service", sinceMs, untilMs)
-	if len(recs) != expected {
-		t.Fatalf("real journal count mismatch: parsed=%d journalctl=%d", len(recs), expected)
-	}
-	if expected == 0 {
+	compareJournalRecords(t, "last-6h systemd-journald", recs, journalctlJSONRecords(t, "systemd-journald.service", sinceMs, untilMs, true))
+	if len(recs) == 0 {
 		t.Fatal("expected systemd-journald entries in the last 6h on real host")
 	}
-	all, err := sys.QueryJournal(ctx, JournalQuery{Unit: "systemd-journald.service"})
-	if err != nil || len(all) < len(recs) {
-		t.Fatalf("real all-window journal query failed: len=%d err=%v", len(all), err)
+	dayStart := time.Date(2026, 12, 27, 0, 0, 0, 0, time.Local)
+	histSince := dayStart.UnixMilli()
+	histUntil := dayStart.Add(24 * time.Hour).UnixMilli()
+	histRecs, err := sys.QueryJournal(ctx, JournalQuery{Unit: "systemd-journald.service", SinceMs: histSince, UntilMs: histUntil})
+	if err != nil {
+		t.Fatalf("real historical archive window query failed: %v", err)
 	}
+	histWant := journalctlJSONRecords(t, "systemd-journald.service", histSince, histUntil, true)
+	if len(histWant) == 0 {
+		t.Fatal("expected historical archive entries for systemd-journald.service on 2026-12-27")
+	}
+	compareJournalRecords(t, "archive-day systemd-journald", histRecs, histWant)
+	allRecs, err := sys.QueryJournal(ctx, JournalQuery{Unit: "systemd-journald.service"})
+	if err != nil {
+		t.Fatalf("real full unit journal query failed: %v", err)
+	}
+	allWant := journalctlJSONRecords(t, "systemd-journald.service", 0, 0, false)
+	if len(allRecs) <= len(recs) {
+		t.Fatalf("full unit query must include archived entries: full=%d recent=%d", len(allRecs), len(recs))
+	}
+	compareJournalRecords(t, "full-history systemd-journald", allRecs, allWant)
 	if _, err := sys.QueryJournal(ctx, JournalQuery{Unit: "systemd-resolved.service"}); err == nil || !strings.Contains(err.Error(), "compressed") {
 		t.Fatalf("real compressed journal object must return explicit error: %v", err)
+	}
+	if _, err := sys.QueryJournal(ctx, JournalQuery{
+		Unit: "systemd-journald.service", SinceMs: 4_000_000_000_000, UntilMs: 4_000_000_001_000,
+	}); err == nil || !strings.Contains(err.Error(), "no files covering") {
+		t.Fatalf("uncovered historical window must return explicit error: %v", err)
+	}
+}
+
+func TestRealHostJournalRotationKeepsUnread(t *testing.T) {
+	requireRealSystem(t)
+	matches, err := filepath.Glob("/var/log/journal/*/system.journal")
+	if err != nil || len(matches) == 0 {
+		t.Skip("active system journal unavailable")
+	}
+	src, err := os.Open(matches[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer src.Close()
+	tmp := t.TempDir()
+	dstPath := filepath.Join(tmp, "system.journal")
+	dst, err := os.Create(dstPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.Copy(dst, src); err != nil {
+		_ = dst.Close()
+		t.Fatal(err)
+	}
+	if err := dst.Close(); err != nil {
+		t.Fatal(err)
+	}
+	sys := &LocalSystem{FS: OSFS{}, Systemd: &DBusSystemd{}, JournalDirs: []string{tmp}}
+	ctx := context.Background()
+	before, err := sys.QueryJournal(ctx, JournalQuery{Unit: "systemd-journald.service"})
+	if err != nil || len(before) < 2 {
+		t.Fatalf("active journal query mismatch: len=%d err=%v", len(before), err)
+	}
+	cursor := before[0].Cursor
+	unread := len(before) - 1
+	if err := os.Rename(dstPath, dstPath+"~"); err != nil {
+		t.Fatal(err)
+	}
+	after, err := sys.QueryJournal(ctx, JournalQuery{Unit: "systemd-journald.service", AfterCursor: cursor})
+	if err != nil || len(after) != unread {
+		t.Fatalf("rotation lost unread entries: want=%d got=%d err=%v", unread, len(after), err)
+	}
+	all, err := sys.QueryJournal(ctx, JournalQuery{Unit: "systemd-journald.service"})
+	if err != nil || len(all) != len(before) {
+		t.Fatalf("rotated archive not fully included: before=%d after=%d err=%v", len(before), len(all), err)
 	}
 }
 

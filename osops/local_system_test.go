@@ -129,7 +129,7 @@ func (f *fakeSystemd) UnitProperties(ctx context.Context, unitPath string) (map[
 	return props, nil
 }
 
-const archivedJournalName = "system@3a80676faf5143d298e890808dddf4ab-000000000000a81e-00065f1a3963cfc5.journal"
+const archivedJournalName = "system@3a80676faf5143d298e890808dddf4ab-000000000000a81e-00065f1a3963cfc5.journal~"
 
 func loadJournalFixture(t *testing.T, name string) string {
 	t.Helper()
@@ -191,6 +191,30 @@ func TestLocalSystemJournalQueries(t *testing.T) {
 	if err != nil || len(byUnits) != len(recs) {
 		t.Fatalf("journal units filter mismatch: len=%d err=%v", len(byUnits), err)
 	}
+	archiveSince := recs[0].TimestampMs - 1000
+	archiveUntil := recs[0].TimestampMs + 1000
+	archiveRecs, err := sys.QueryJournal(context.Background(), JournalQuery{
+		Unit: "systemd-journald.service", SinceMs: archiveSince, UntilMs: archiveUntil,
+	})
+	if err != nil || len(archiveRecs) == 0 {
+		t.Fatalf("archived journal window query must match archived records: len=%d err=%v", len(archiveRecs), err)
+	}
+	if _, err := sys.QueryJournal(context.Background(), JournalQuery{
+		Unit: "nonexistent.service", SinceMs: recs[len(recs)-1].TimestampMs - 60000, UntilMs: recs[len(recs)-1].TimestampMs + 1000,
+	}); err != nil {
+		t.Fatalf("covered window with no matching unit must not error: %v", err)
+	}
+	emptyRecs, err := sys.QueryJournal(context.Background(), JournalQuery{
+		Unit: "nonexistent.service", SinceMs: recs[len(recs)-1].TimestampMs - 60000, UntilMs: recs[len(recs)-1].TimestampMs + 1000,
+	})
+	if err != nil || len(emptyRecs) != 0 {
+		t.Fatalf("covered window with no matching unit must return empty: len=%d err=%v", len(emptyRecs), err)
+	}
+	if _, err := sys.QueryJournal(context.Background(), JournalQuery{
+		Unit: "systemd-journald.service", SinceMs: 4_000_000_000_000, UntilMs: 4_000_000_001_000,
+	}); err == nil || !strings.Contains(err.Error(), "no files covering") {
+		t.Fatalf("uncovered window must return explicit error: %v", err)
+	}
 	if _, err := sys.QueryJournal(context.Background(), JournalQuery{Unit: "systemd-resolved.service"}); err == nil || !strings.Contains(err.Error(), "compressed") {
 		t.Fatalf("compressed real journal data must return explicit error: %v", err)
 	}
@@ -205,18 +229,28 @@ func TestLocalSystemJournalQueries(t *testing.T) {
 	if _, err := NewLocalSystem(bad, &fakeSystemd{}, nil).QueryJournal(context.Background(), JournalQuery{Unit: "systemd-journald.service"}); err == nil {
 		t.Fatal("corrupt journal file must error")
 	}
+	badArchive := journalFixtureFS(t)
+	badArchive.files["/var/log/journal/machine/system@bad.journal~"] = "garbage"
+	badArchive.addDir("/var/log/journal/machine",
+		fakeOSEntry{name: "system.journal", dir: false},
+		fakeOSEntry{name: archivedJournalName, dir: false},
+		fakeOSEntry{name: "system@bad.journal~", dir: false},
+	)
+	if _, err := NewLocalSystem(badArchive, &fakeSystemd{}, nil).QueryJournal(context.Background(), JournalQuery{Unit: "systemd-journald.service"}); err == nil {
+		t.Fatal("corrupt archived journal file must error explicitly")
+	}
 }
 
 func TestListJournalFilesKeepsActiveWithManyFiles(t *testing.T) {
 	f := newFakeOSFS()
 	entries := []os.DirEntry{fakeOSEntry{name: "system.journal", dir: false}}
 	for i := 0; i < 40; i++ {
-		entries = append(entries, fakeOSEntry{name: fmt.Sprintf("system@%02d.journal", i), dir: false})
+		entries = append(entries, fakeOSEntry{name: fmt.Sprintf("system@%02d.journal~", i), dir: false})
 	}
 	f.addDir("/var/log/journal", fakeOSEntry{name: "machine", dir: true})
 	f.addDir("/var/log/journal/machine", entries...)
 	files, ok := listJournalFiles(f, []string{"/var/log/journal"})
-	if !ok || len(files) != journalMaxFiles {
+	if !ok || len(files) != 41 {
 		t.Fatalf("journal file selection mismatch: ok=%v len=%d", ok, len(files))
 	}
 	active := false
@@ -226,7 +260,7 @@ func TestListJournalFilesKeepsActiveWithManyFiles(t *testing.T) {
 		}
 	}
 	if !active {
-		t.Fatal("active system.journal must be kept when file count exceeds limit")
+		t.Fatal("active system.journal must be kept when many archive files exist")
 	}
 }
 

@@ -35,6 +35,8 @@ type journalHeader struct {
 	compact          bool
 	tailObjectOffset int64
 	nEntries         uint64
+	headRealtimeUs   uint64
+	tailRealtimeUs   uint64
 }
 
 type journalFileInfo struct {
@@ -42,6 +44,11 @@ type journalFileInfo struct {
 	name    string
 	active  bool
 	modTime time.Time
+}
+
+type journalCandidate struct {
+	info   journalFileInfo
+	header journalHeader
 }
 
 type journalFileEntry struct {
@@ -88,7 +95,7 @@ func parseJournalCursor(cursor string) (ts uint64, x uint64, hasT bool, hasX boo
 }
 
 func isJournalFile(name string) bool {
-	return strings.HasSuffix(name, ".journal")
+	return strings.HasSuffix(name, ".journal") || strings.HasSuffix(name, ".journal~")
 }
 
 func journalFileFromEntry(dir string, e os.DirEntry) journalFileInfo {
@@ -153,18 +160,6 @@ func listJournalFiles(fs FS, dirs []string) ([]journalFileInfo, bool) {
 		}
 		return files[i].name > files[j].name
 	})
-	if len(files) > journalMaxFiles {
-		files = files[:journalMaxFiles]
-	}
-	sort.SliceStable(files, func(i, j int) bool {
-		if !files[i].modTime.Equal(files[j].modTime) {
-			return files[i].modTime.Before(files[j].modTime)
-		}
-		if files[i].active != files[j].active {
-			return !files[i].active
-		}
-		return files[i].name < files[j].name
-	})
 	return files, foundDir
 }
 
@@ -215,6 +210,8 @@ func parseJournalHeader(buf []byte, size int64) (journalHeader, error) {
 	}
 	hdr.tailObjectOffset = int64(binary.LittleEndian.Uint64(buf[136:144]))
 	hdr.nEntries = binary.LittleEndian.Uint64(buf[152:160])
+	hdr.headRealtimeUs = binary.LittleEndian.Uint64(buf[184:192])
+	hdr.tailRealtimeUs = binary.LittleEndian.Uint64(buf[192:200])
 	if err := validateHeaderOffsets(hdr, size); err != nil {
 		return journalHeader{}, err
 	}
@@ -398,7 +395,12 @@ func readJournalObject(f File, path string, size, offset int64, hdr journalHeade
 	return entry, objSize, true, nil
 }
 
-func scanJournalFile(fs FS, info journalFileInfo, fileOrder int, out *[]journalFileEntry) error {
+func scanJournalFile(fs FS, cand journalCandidate, fileOrder int, out *[]journalFileEntry) error {
+	info := cand.info
+	hdr := cand.header
+	if hdr.nEntries == 0 {
+		return nil
+	}
 	f, err := fs.Open(info.path)
 	if err != nil {
 		return fmt.Errorf("journal %s: %w", info.path, err)
@@ -409,13 +411,6 @@ func scanJournalFile(fs FS, info journalFileInfo, fileOrder int, out *[]journalF
 		return fmt.Errorf("journal %s: %w", info.path, err)
 	}
 	size := st.Size()
-	hdr, err := readJournalHeader(f, size)
-	if err != nil {
-		return fmt.Errorf("journal %s: %w", info.path, err)
-	}
-	if hdr.nEntries == 0 {
-		return nil
-	}
 	var parsed uint64
 	offset := hdr.headerSize
 	for offset <= hdr.tailObjectOffset {
@@ -442,14 +437,103 @@ func scanJournalFile(fs FS, info journalFileInfo, fileOrder int, out *[]journalF
 	return nil
 }
 
-func collectJournalEntries(fs FS) ([]journalFileEntry, error) {
-	files, foundDir := listJournalFiles(fs, []string{JournalRunDir, JournalVarDir})
+func readJournalCandidate(fs FS, info journalFileInfo) (journalCandidate, error) {
+	f, err := fs.Open(info.path)
+	if err != nil {
+		return journalCandidate{}, fmt.Errorf("journal %s: %w", info.path, err)
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return journalCandidate{}, fmt.Errorf("journal %s: %w", info.path, err)
+	}
+	hdr, err := readJournalHeader(f, st.Size())
+	if err != nil {
+		return journalCandidate{}, fmt.Errorf("journal %s: %w", info.path, err)
+	}
+	return journalCandidate{info: info, header: hdr}, nil
+}
+
+func journalWindowBounds(q JournalQuery) (bool, uint64, uint64) {
+	if q.SinceMs <= 0 && q.UntilMs <= 0 {
+		return false, 0, 0
+	}
+	sinceUs := uint64(0)
+	if q.SinceMs > 0 {
+		sinceUs = uint64(q.SinceMs) * 1000
+	}
+	untilUs := ^uint64(0)
+	if q.UntilMs > 0 {
+		untilUs = uint64(q.UntilMs) * 1000
+	}
+	return true, sinceUs, untilUs
+}
+
+func headerIntersectsWindow(hdr journalHeader, sinceUs, untilUs uint64) bool {
+	if hdr.nEntries == 0 {
+		return false
+	}
+	if hdr.tailRealtimeUs < sinceUs || hdr.headRealtimeUs > untilUs {
+		return false
+	}
+	return true
+}
+
+func selectJournalCandidates(fs FS, dirs []string, q JournalQuery) ([]journalCandidate, error) {
+	files, foundDir := listJournalFiles(fs, dirs)
 	if !foundDir || len(files) == 0 {
 		return nil, errors.New("journal files unavailable: no journal directory or files")
 	}
+	candidates := make([]journalCandidate, 0, len(files))
+	for _, info := range files {
+		cand, err := readJournalCandidate(fs, info)
+		if err != nil {
+			return nil, err
+		}
+		candidates = append(candidates, cand)
+	}
+	windowed, sinceUs, untilUs := journalWindowBounds(q)
+	if !windowed {
+		sort.SliceStable(candidates, func(i, j int) bool {
+			if candidates[i].header.headRealtimeUs != candidates[j].header.headRealtimeUs {
+				return candidates[i].header.headRealtimeUs < candidates[j].header.headRealtimeUs
+			}
+			if candidates[i].info.active != candidates[j].info.active {
+				return !candidates[i].info.active
+			}
+			return candidates[i].info.name < candidates[j].info.name
+		})
+		return candidates, nil
+	}
+	selected := make([]journalCandidate, 0, len(candidates))
+	for _, cand := range candidates {
+		if headerIntersectsWindow(cand.header, sinceUs, untilUs) {
+			selected = append(selected, cand)
+		}
+	}
+	if len(selected) == 0 {
+		return nil, fmt.Errorf("journal has no files covering requested window since_ms=%d until_ms=%d", q.SinceMs, q.UntilMs)
+	}
+	sort.SliceStable(selected, func(i, j int) bool {
+		if selected[i].header.headRealtimeUs != selected[j].header.headRealtimeUs {
+			return selected[i].header.headRealtimeUs < selected[j].header.headRealtimeUs
+		}
+		if selected[i].info.active != selected[j].info.active {
+			return !selected[i].info.active
+		}
+		return selected[i].info.name < selected[j].info.name
+	})
+	return selected, nil
+}
+
+func collectJournalEntries(fs FS, dirs []string, q JournalQuery) ([]journalFileEntry, error) {
+	selected, err := selectJournalCandidates(fs, dirs, q)
+	if err != nil {
+		return nil, err
+	}
 	var out []journalFileEntry
-	for i, info := range files {
-		if err := scanJournalFile(fs, info, i, &out); err != nil {
+	for i, cand := range selected {
+		if err := scanJournalFile(fs, cand, i, &out); err != nil {
 			return nil, err
 		}
 	}
@@ -507,8 +591,8 @@ func entryMatchesQuery(e journalFileEntry, q JournalQuery, hasCursor bool, curso
 	return journalUnitMatches(e, q) && journalTimeMatches(e, q) && journalCursorMatches(e, hasCursor, cursorTs, cursorX, hasCursorX)
 }
 
-func queryLocalJournal(fs FS, q JournalQuery) ([]JournalRecord, error) {
-	entries, err := collectJournalEntries(fs)
+func queryLocalJournal(fs FS, dirs []string, q JournalQuery) ([]JournalRecord, error) {
+	entries, err := collectJournalEntries(fs, dirs, q)
 	if err != nil {
 		return nil, err
 	}

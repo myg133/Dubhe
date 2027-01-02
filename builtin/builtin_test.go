@@ -7,12 +7,15 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"agentos/armops"
+	armopsmcpserver "agentos/armops/mcpserver"
 	"agentos/osops"
+	osopsmcpserver "agentos/osops/mcpserver"
 	"agentos/tool"
 )
 
@@ -28,6 +31,52 @@ type fakeSys struct {
 	info     map[string]string
 	upgrades []osops.PacmanUpgrade
 	denyErr  error
+}
+
+type failingOSSystem struct{}
+
+func (failingOSSystem) QueryJournal(ctx context.Context, q osops.JournalQuery) ([]osops.JournalRecord, error) {
+	return nil, errors.New("read failed")
+}
+
+func (failingOSSystem) UnitStatus(ctx context.Context, unit string) (osops.UnitDetail, error) {
+	return osops.UnitDetail{}, errors.New("read failed")
+}
+
+func (failingOSSystem) FailedUnits(ctx context.Context) ([]osops.FailedUnit, error) {
+	return nil, errors.New("read failed")
+}
+
+func (failingOSSystem) ServiceUnits(ctx context.Context) ([]osops.ServiceUnit, error) {
+	return nil, errors.New("read failed")
+}
+
+func (failingOSSystem) HostDisk(ctx context.Context) (map[string]string, error) {
+	return nil, errors.New("read failed")
+}
+
+func (failingOSSystem) HostMemory(ctx context.Context) (osops.MemoryInfo, error) {
+	return osops.MemoryInfo{}, errors.New("read failed")
+}
+
+func (failingOSSystem) TopProcesses(ctx context.Context, limit int) ([]osops.ProcessRSS, error) {
+	return nil, errors.New("read failed")
+}
+
+func (failingOSSystem) PacmanInstalled(ctx context.Context) ([]osops.PacmanPackage, error) {
+	return nil, errors.New("read failed")
+}
+
+func (failingOSSystem) PacmanInfo(ctx context.Context, pkg string) (map[string]string, error) {
+	return nil, errors.New("read failed")
+}
+
+func (failingOSSystem) PacmanSearch(ctx context.Context, query string) ([]osops.PacmanPackage, error) {
+	return nil, errors.New("read failed")
+}
+
+func (failingOSSystem) PacmanUpgrades(ctx context.Context) ([]osops.PacmanUpgrade, error) {
+	return nil, errors.New("read failed")
 }
 
 func (f *fakeSys) QueryJournal(ctx context.Context, q osops.JournalQuery) ([]osops.JournalRecord, error) {
@@ -401,5 +450,99 @@ func TestBuildArmOpsWithFakeFSWhitelistAndStatfs(t *testing.T) {
 func TestRegisterRejectsUnknownGroup(t *testing.T) {
 	if err := Register("bogus", nil, func(GroupConfig) ([]tool.Entry, error) { return nil, nil }); err == nil {
 		t.Fatal("unknown builtin group must fail registration")
+	}
+}
+
+func TestBuiltinOSOpsFailingSystemAllToolsReturnError(t *testing.T) {
+	entries, err := buildOSOpsWith(GroupConfig{ReadOnly: true, AllowedUnits: []string{"cron.service"}}, failingOSSystem{}, time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	argsByTool := map[string]map[string]any{
+		"osops.query_journal":   {"unit": "cron.service"},
+		"osops.unit_status":     {"unit": "cron.service"},
+		"osops.failed_units":    {},
+		"osops.host_status":     {},
+		"osops.service_list":    {},
+		"osops.disk_mem_status": {},
+		"osops.pacman_query":    {"action": "installed"},
+	}
+	for _, entry := range entries {
+		_, isErr, text := invokeEntry(t, entry, argsByTool[entry.Name])
+		if !isErr || !strings.Contains(text, "read failed") {
+			t.Fatalf("%s must return tool error on failing system: isErr=%v text=%s", entry.Name, isErr, text)
+		}
+	}
+}
+
+func normalizedJSON(t *testing.T, v any) any {
+	t.Helper()
+	raw, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out any
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func compareBuiltinSchema(t *testing.T, name, raw string, want map[string]any) {
+	t.Helper()
+	var got any
+	if err := json.Unmarshal([]byte(raw), &got); err != nil {
+		t.Fatalf("builtin %s schema invalid: %v", name, err)
+	}
+	if !reflect.DeepEqual(got, normalizedJSON(t, want)) {
+		t.Fatalf("builtin %s input schema differs from legacy MCP server", name)
+	}
+}
+
+func TestBuiltinToolListsMatchLegacyMCPServers(t *testing.T) {
+	osEntries, err := buildOSOpsWith(GroupConfig{ReadOnly: true, AllowedUnits: []string{"cron.service"}}, testFakeSys(), time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyOS := osopsmcpserver.NewReadOnly(nil).Tools()
+	if len(osEntries) != len(legacyOS) || len(legacyOS) != 7 {
+		t.Fatalf("osops tool count mismatch: builtin=%d legacy=%d", len(osEntries), len(legacyOS))
+	}
+	for i, legacy := range legacyOS {
+		entry := osEntries[i]
+		if entry.Name != legacy.Name || entry.Description != legacy.Description {
+			t.Fatalf("osops tool %d mismatch: builtin=%+v legacy=%+v", i, entry, legacy)
+		}
+		compareBuiltinSchema(t, entry.Name, entry.InputSchema, legacy.InputSchema)
+		if entry.SideEffect != tool.SideEffectReadOnly || entry.Sensitivity != "S1" || !entry.Idempotent {
+			t.Fatalf("osops tool %s metadata mismatch: %+v", entry.Name, entry)
+		}
+		if ro, _ := legacy.Annotations["readOnlyHint"].(bool); !ro {
+			t.Fatalf("legacy osops tool %s must be readOnlyHint", legacy.Name)
+		}
+	}
+	statfs := func(string) (armops.FSStat, error) {
+		return armops.FSStat{Bsize: 1024, Blocks: 1000, Bfree: 780, Bavail: 780}, nil
+	}
+	armEntries, err := buildArmOpsWith(GroupConfig{ReadOnly: true}, armTestFS(), statfs, time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyArm := armopsmcpserver.New(nil, nil).Tools()
+	if len(armEntries) != len(legacyArm) || len(legacyArm) != 6 {
+		t.Fatalf("armops tool count mismatch: builtin=%d legacy=%d", len(armEntries), len(legacyArm))
+	}
+	for i, legacy := range legacyArm {
+		entry := armEntries[i]
+		if entry.Name != legacy.Name || entry.Description != legacy.Description {
+			t.Fatalf("armops tool %d mismatch: builtin=%+v legacy=%+v", i, entry, legacy)
+		}
+		compareBuiltinSchema(t, entry.Name, entry.InputSchema, legacy.InputSchema)
+		if entry.SideEffect != tool.SideEffectReadOnly || entry.Sensitivity != "S1" || !entry.Idempotent {
+			t.Fatalf("armops tool %s metadata mismatch: %+v", entry.Name, entry)
+		}
+		if ro, _ := legacy.Annotations["readOnlyHint"].(bool); !ro {
+			t.Fatalf("legacy armops tool %s must be readOnlyHint", legacy.Name)
+		}
 	}
 }
