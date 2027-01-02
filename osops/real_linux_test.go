@@ -210,6 +210,94 @@ func TestRealHostJournalMatchesJournalctl(t *testing.T) {
 	}
 }
 
+func TestRealHostJournalWindowSemantics(t *testing.T) {
+	requireRealSystem(t)
+	ctx := context.Background()
+	sys := NewLocalSystem(OSFS{}, &DBusSystemd{}, nil)
+	matches, err := filepath.Glob("/var/log/journal/*/system.journal")
+	if err != nil || len(matches) == 0 {
+		t.Skip("active system journal unavailable")
+	}
+	f, err := OSFS{}.Open(matches[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		t.Fatal(err)
+	}
+	hdr, err := readJournalHeader(f, st.Size())
+	_ = f.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	quietBase := time.UnixMilli(int64(hdr.tailRealtimeUs / 1000)).Add(30 * time.Minute)
+	quietSince := quietBase.Add(-15 * time.Minute).UnixMilli()
+	quietUntil := quietBase.UnixMilli()
+	quietRecs, err := sys.QueryJournal(ctx, JournalQuery{
+		Unit: "systemd-journald.service", SinceMs: quietSince, UntilMs: quietUntil,
+	})
+	if err != nil || len(quietRecs) != 0 {
+		t.Fatalf("quiet window after active tail must return empty nil: len=%d err=%v", len(quietRecs), err)
+	}
+	dayStart := time.Date(2026, 12, 27, 0, 0, 0, 0, time.Local)
+	gapSince := dayStart.Add(5 * time.Hour).UnixMilli()
+	gapUntil := dayStart.Add(6 * time.Hour).UnixMilli()
+	if wantGap := journalctlJSONRecords(t, "", gapSince, gapUntil, true); len(wantGap) != 0 {
+		t.Fatalf("expected historical gap window to have 0 journalctl entries, got %d", len(wantGap))
+	}
+	gapRecs, err := sys.QueryJournal(ctx, JournalQuery{SinceMs: gapSince, UntilMs: gapUntil})
+	if err != nil || len(gapRecs) != 0 {
+		t.Fatalf("historical gap window must return empty nil: len=%d err=%v", len(gapRecs), err)
+	}
+	earlySince := time.Date(2000, 1, 1, 0, 0, 0, 0, time.Local).UnixMilli()
+	earlyUntil := earlySince + 3600*1000
+	if wantEarly := journalctlJSONRecords(t, "", earlySince, earlyUntil, true); len(wantEarly) != 0 {
+		t.Fatalf("expected pre-history window to have 0 journalctl entries, got %d", len(wantEarly))
+	}
+	earlyRecs, err := sys.QueryJournal(ctx, JournalQuery{SinceMs: earlySince, UntilMs: earlyUntil})
+	if err != nil || len(earlyRecs) != 0 {
+		t.Fatalf("window before earliest journal must return empty nil: len=%d err=%v", len(earlyRecs), err)
+	}
+	nowMs := time.Now().UnixMilli()
+	if _, err := sys.QueryJournal(ctx, JournalQuery{SinceMs: nowMs + 3600*1000, UntilMs: nowMs + 7200*1000}); err == nil || !strings.Contains(err.Error(), "no files covering") {
+		t.Fatalf("future window must return explicit error: %v", err)
+	}
+	activeTailGap := nowMs - int64(hdr.tailRealtimeUs/1000)
+	if activeTailGap >= 15*60*1000 {
+		defaultRecs, err := sys.QueryJournal(ctx, JournalQuery{Unit: "systemd-journald.service", SinceMs: nowMs - 15*60*1000, UntilMs: nowMs})
+		if err != nil || len(defaultRecs) != 0 {
+			t.Fatalf("idle default window must return empty nil: len=%d err=%v", len(defaultRecs), err)
+		}
+		if idleWant := journalctlJSONRecords(t, "systemd-journald.service", nowMs-15*60*1000, nowMs, true); len(idleWant) != 0 {
+			t.Fatalf("expected idle default window 0 journalctl entries, got %d", len(idleWant))
+		}
+	}
+	firstTs := histFirstTs(t, sys)
+	boundaryRecs, err := sys.QueryJournal(ctx, JournalQuery{Unit: "systemd-journald.service", SinceMs: firstTs, UntilMs: firstTs})
+	if err != nil || len(boundaryRecs) == 0 {
+		t.Fatalf("single-ms boundary query must include matching record: len=%d err=%v", len(boundaryRecs), err)
+	}
+	for _, rec := range boundaryRecs {
+		if rec.TimestampMs != firstTs {
+			t.Fatalf("boundary query returned out-of-window record: %+v", rec)
+		}
+	}
+}
+
+func histFirstTs(t *testing.T, sys *LocalSystem) int64 {
+	t.Helper()
+	dayStart := time.Date(2026, 12, 27, 0, 0, 0, 0, time.Local)
+	recs, err := sys.QueryJournal(context.Background(), JournalQuery{
+		Unit: "systemd-journald.service", SinceMs: dayStart.UnixMilli(), UntilMs: dayStart.Add(24 * time.Hour).UnixMilli(),
+	})
+	if err != nil || len(recs) == 0 {
+		t.Fatalf("historical window query failed: len=%d err=%v", len(recs), err)
+	}
+	return recs[0].TimestampMs
+}
+
 func TestRealHostJournalRotationKeepsUnread(t *testing.T) {
 	requireRealSystem(t)
 	matches, err := filepath.Glob("/var/log/journal/*/system.journal")

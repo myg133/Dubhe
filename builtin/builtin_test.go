@@ -520,6 +520,12 @@ func TestBuiltinToolListsMatchLegacyMCPServers(t *testing.T) {
 		if ro, _ := legacy.Annotations["readOnlyHint"].(bool); !ro {
 			t.Fatalf("legacy osops tool %s must be readOnlyHint", legacy.Name)
 		}
+		if destructive, ok := legacy.Annotations["destructiveHint"].(bool); !ok || destructive {
+			t.Fatalf("legacy osops tool %s destructiveHint mismatch: %v", legacy.Name, legacy.Annotations)
+		}
+		if idempotent, ok := legacy.Annotations["idempotentHint"].(bool); !ok || !idempotent {
+			t.Fatalf("legacy osops tool %s idempotentHint mismatch: %v", legacy.Name, legacy.Annotations)
+		}
 	}
 	statfs := func(string) (armops.FSStat, error) {
 		return armops.FSStat{Bsize: 1024, Blocks: 1000, Bfree: 780, Bavail: 780}, nil
@@ -543,6 +549,12 @@ func TestBuiltinToolListsMatchLegacyMCPServers(t *testing.T) {
 		}
 		if ro, _ := legacy.Annotations["readOnlyHint"].(bool); !ro {
 			t.Fatalf("legacy armops tool %s must be readOnlyHint", legacy.Name)
+		}
+		if destructive, ok := legacy.Annotations["destructiveHint"].(bool); !ok || destructive {
+			t.Fatalf("legacy armops tool %s destructiveHint mismatch: %v", legacy.Name, legacy.Annotations)
+		}
+		if idempotent, ok := legacy.Annotations["idempotentHint"].(bool); !ok || !idempotent {
+			t.Fatalf("legacy armops tool %s idempotentHint mismatch: %v", legacy.Name, legacy.Annotations)
 		}
 	}
 }

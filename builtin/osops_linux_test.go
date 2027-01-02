@@ -3,6 +3,7 @@ package builtin
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -17,8 +18,20 @@ func TestRegisteredOSOpsBuilderInjectedFailingSystemNoSubprocess(t *testing.T) {
 	t.Cleanup(func() { osopsDefaultSystem = orig })
 	trapDir := t.TempDir()
 	marker := filepath.Join(trapDir, "executed")
+	sanityDir := t.TempDir()
+	sanityMarker := filepath.Join(sanityDir, "executed")
+	sanityScript := "#!/bin/sh\necho x > \"" + sanityMarker + "\"\n"
+	if err := os.WriteFile(filepath.Join(sanityDir, "systemctl"), []byte(sanityScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command(filepath.Join(sanityDir, "systemctl")).CombinedOutput(); err != nil {
+		t.Fatalf("trap sanity script failed: %v: %s", err, out)
+	}
+	if _, err := os.Stat(sanityMarker); err != nil {
+		t.Fatalf("trap sanity script did not create marker: %v", err)
+	}
 	for _, name := range []string{"systemctl", "journalctl", "df", "free", "ps", "pacman"} {
-		script := "#!/bin/sh\ntouch \"" + marker + "\"\n"
+		script := "#!/bin/sh\necho x > \"" + marker + "\"\n"
 		if err := os.WriteFile(filepath.Join(trapDir, name), []byte(script), 0o755); err != nil {
 			t.Fatal(err)
 		}

@@ -210,10 +210,58 @@ func TestLocalSystemJournalQueries(t *testing.T) {
 	if err != nil || len(emptyRecs) != 0 {
 		t.Fatalf("covered window with no matching unit must return empty: len=%d err=%v", len(emptyRecs), err)
 	}
+	if earlyRecs, err := sys.QueryJournal(context.Background(), JournalQuery{
+		Unit: "systemd-journald.service", SinceMs: 946_684_800_000, UntilMs: 949_190_400_000,
+	}); err != nil || len(earlyRecs) != 0 {
+		t.Fatalf("window before earliest file must return empty nil: len=%d err=%v", len(earlyRecs), err)
+	}
+	gapSince := time.Date(2026, 12, 29, 0, 0, 0, 0, time.Local).UnixMilli()
+	if gapRecs, err := sys.QueryJournal(context.Background(), JournalQuery{
+		Unit: "systemd-journald.service", SinceMs: gapSince, UntilMs: gapSince + 24*3600*1000,
+	}); err != nil || len(gapRecs) != 0 {
+		t.Fatalf("archive gap window must return empty nil: len=%d err=%v", len(gapRecs), err)
+	}
+	activeCand, err := readJournalCandidate(sys.fs(), journalFileInfo{path: "/var/log/journal/machine/system.journal"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	activeTailMs := int64(activeCand.header.tailRealtimeUs / 1000)
+	quietUntil := activeTailMs + 600_000
+	quietSince := activeTailMs + 60_000
+	quietSys := *sys
+	quietSys.Now = func() time.Time { return time.UnixMilli(quietUntil + 1000) }
+	if quietRecs, err := quietSys.QueryJournal(context.Background(), JournalQuery{
+		Unit: "systemd-journald.service", SinceMs: quietSince, UntilMs: quietUntil,
+	}); err != nil || len(quietRecs) != 0 {
+		t.Fatalf("quiet window after active tail must return empty nil: len=%d err=%v", len(quietRecs), err)
+	}
+	windowed, sinceUs, untilUs := journalWindowBounds(JournalQuery{SinceMs: 1, UntilMs: 1000})
+	if !windowed || sinceUs != 1000 || untilUs != 1_000_999 {
+		t.Fatalf("journal window bounds mismatch: since=%d until=%d", sinceUs, untilUs)
+	}
+	if !headerIntersectsWindow(journalHeader{nEntries: 1, headRealtimeUs: 1_000_500, tailRealtimeUs: 1_000_900}, sinceUs, untilUs) {
+		t.Fatal("sub-millisecond header range at until boundary must intersect")
+	}
 	if _, err := sys.QueryJournal(context.Background(), JournalQuery{
 		Unit: "systemd-journald.service", SinceMs: 4_000_000_000_000, UntilMs: 4_000_000_001_000,
 	}); err == nil || !strings.Contains(err.Error(), "no files covering") {
-		t.Fatalf("uncovered window must return explicit error: %v", err)
+		t.Fatalf("future window must return explicit error: %v", err)
+	}
+	zeroRange := newFakeOSFS()
+	rawCurrent := []byte(loadJournalFixture(t, "journal-current.journal.gz"))
+	for i := 184; i < 200; i++ {
+		rawCurrent[i] = 0
+	}
+	zeroRange.files["/var/log/journal/machine/system.journal"] = string(rawCurrent)
+	zeroRange.addDir("/var/log/journal", fakeOSEntry{name: "machine", dir: true})
+	zeroRange.addDir("/var/log/journal/machine", fakeOSEntry{name: "system.journal", dir: false})
+	zeroSys := NewLocalSystem(zeroRange, &fakeSystemd{}, nil)
+	boundaryMs := recs[len(recs)-1].TimestampMs
+	zeroRecs, err := zeroSys.QueryJournal(context.Background(), JournalQuery{
+		Unit: "systemd-journald.service", SinceMs: boundaryMs, UntilMs: boundaryMs,
+	})
+	if err != nil || len(zeroRecs) == 0 {
+		t.Fatalf("zero head/tail realtime archive must still be scanned: len=%d err=%v", len(zeroRecs), err)
 	}
 	if _, err := sys.QueryJournal(context.Background(), JournalQuery{Unit: "systemd-resolved.service"}); err == nil || !strings.Contains(err.Error(), "compressed") {
 		t.Fatalf("compressed real journal data must return explicit error: %v", err)

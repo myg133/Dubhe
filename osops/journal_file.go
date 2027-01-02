@@ -17,7 +17,6 @@ const (
 	journalHeaderMinSize       = 208
 	journalHeaderReadSize      = 280
 	journalHeaderMaxSize       = 4096
-	journalMaxFiles            = 32
 	journalIncompatCompact     = 1 << 4
 	journalIncompatKnownMask   = 0x1f
 	journalDataHeaderRegular   = 64
@@ -464,14 +463,21 @@ func journalWindowBounds(q JournalQuery) (bool, uint64, uint64) {
 	}
 	untilUs := ^uint64(0)
 	if q.UntilMs > 0 {
-		untilUs = uint64(q.UntilMs) * 1000
+		untilUs = uint64(q.UntilMs)*1000 + 999
 	}
 	return true, sinceUs, untilUs
+}
+
+func headerHasNoRealtimeRange(hdr journalHeader) bool {
+	return hdr.headRealtimeUs == 0 || hdr.tailRealtimeUs == 0
 }
 
 func headerIntersectsWindow(hdr journalHeader, sinceUs, untilUs uint64) bool {
 	if hdr.nEntries == 0 {
 		return false
+	}
+	if headerHasNoRealtimeRange(hdr) {
+		return true
 	}
 	if hdr.tailRealtimeUs < sinceUs || hdr.headRealtimeUs > untilUs {
 		return false
@@ -479,7 +485,22 @@ func headerIntersectsWindow(hdr journalHeader, sinceUs, untilUs uint64) bool {
 	return true
 }
 
-func selectJournalCandidates(fs FS, dirs []string, q JournalQuery) ([]journalCandidate, error) {
+func sortJournalCandidates(candidates []journalCandidate) {
+	sort.SliceStable(candidates, func(i, j int) bool {
+		if candidates[i].header.headRealtimeUs != candidates[j].header.headRealtimeUs {
+			return candidates[i].header.headRealtimeUs < candidates[j].header.headRealtimeUs
+		}
+		if candidates[i].info.active != candidates[j].info.active {
+			return !candidates[i].info.active
+		}
+		return candidates[i].info.name < candidates[j].info.name
+	})
+}
+
+func selectJournalCandidates(fs FS, dirs []string, q JournalQuery, nowMs int64) ([]journalCandidate, error) {
+	if q.SinceMs > nowMs {
+		return nil, fmt.Errorf("journal has no files covering requested window since_ms=%d until_ms=%d", q.SinceMs, q.UntilMs)
+	}
 	files, foundDir := listJournalFiles(fs, dirs)
 	if !foundDir || len(files) == 0 {
 		return nil, errors.New("journal files unavailable: no journal directory or files")
@@ -494,15 +515,7 @@ func selectJournalCandidates(fs FS, dirs []string, q JournalQuery) ([]journalCan
 	}
 	windowed, sinceUs, untilUs := journalWindowBounds(q)
 	if !windowed {
-		sort.SliceStable(candidates, func(i, j int) bool {
-			if candidates[i].header.headRealtimeUs != candidates[j].header.headRealtimeUs {
-				return candidates[i].header.headRealtimeUs < candidates[j].header.headRealtimeUs
-			}
-			if candidates[i].info.active != candidates[j].info.active {
-				return !candidates[i].info.active
-			}
-			return candidates[i].info.name < candidates[j].info.name
-		})
+		sortJournalCandidates(candidates)
 		return candidates, nil
 	}
 	selected := make([]journalCandidate, 0, len(candidates))
@@ -512,24 +525,19 @@ func selectJournalCandidates(fs FS, dirs []string, q JournalQuery) ([]journalCan
 		}
 	}
 	if len(selected) == 0 {
-		return nil, fmt.Errorf("journal has no files covering requested window since_ms=%d until_ms=%d", q.SinceMs, q.UntilMs)
+		return nil, nil
 	}
-	sort.SliceStable(selected, func(i, j int) bool {
-		if selected[i].header.headRealtimeUs != selected[j].header.headRealtimeUs {
-			return selected[i].header.headRealtimeUs < selected[j].header.headRealtimeUs
-		}
-		if selected[i].info.active != selected[j].info.active {
-			return !selected[i].info.active
-		}
-		return selected[i].info.name < selected[j].info.name
-	})
+	sortJournalCandidates(selected)
 	return selected, nil
 }
 
-func collectJournalEntries(fs FS, dirs []string, q JournalQuery) ([]journalFileEntry, error) {
-	selected, err := selectJournalCandidates(fs, dirs, q)
+func collectJournalEntries(fs FS, dirs []string, q JournalQuery, nowMs int64) ([]journalFileEntry, error) {
+	selected, err := selectJournalCandidates(fs, dirs, q, nowMs)
 	if err != nil {
 		return nil, err
+	}
+	if len(selected) == 0 {
+		return nil, nil
 	}
 	var out []journalFileEntry
 	for i, cand := range selected {
@@ -537,7 +545,11 @@ func collectJournalEntries(fs FS, dirs []string, q JournalQuery) ([]journalFileE
 			return nil, err
 		}
 	}
+	windowed, _, _ := journalWindowBounds(q)
 	if len(out) == 0 {
+		if windowed {
+			return nil, nil
+		}
 		return nil, errors.New("journal contains no entries")
 	}
 	sort.SliceStable(out, func(i, j int) bool {
@@ -591,8 +603,8 @@ func entryMatchesQuery(e journalFileEntry, q JournalQuery, hasCursor bool, curso
 	return journalUnitMatches(e, q) && journalTimeMatches(e, q) && journalCursorMatches(e, hasCursor, cursorTs, cursorX, hasCursorX)
 }
 
-func queryLocalJournal(fs FS, dirs []string, q JournalQuery) ([]JournalRecord, error) {
-	entries, err := collectJournalEntries(fs, dirs, q)
+func queryLocalJournal(fs FS, dirs []string, q JournalQuery, nowMs int64) ([]JournalRecord, error) {
+	entries, err := collectJournalEntries(fs, dirs, q, nowMs)
 	if err != nil {
 		return nil, err
 	}

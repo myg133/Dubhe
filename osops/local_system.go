@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 type LocalSystem struct {
@@ -17,6 +18,7 @@ type LocalSystem struct {
 	PacmanLocal string
 	PacmanSync  string
 	JournalDirs []string
+	Now         func() time.Time
 }
 
 func NewLocalSystem(fs FS, systemd SystemdClient, statfs StatFSFunc) *LocalSystem {
@@ -31,6 +33,13 @@ func (l *LocalSystem) journalDirs() []string {
 		return l.JournalDirs
 	}
 	return []string{JournalRunDir, JournalVarDir}
+}
+
+func (l *LocalSystem) nowTime() time.Time {
+	if l != nil && l.Now != nil {
+		return l.Now()
+	}
+	return time.Now()
 }
 
 func (l *LocalSystem) pacmanLocalDir() string {
@@ -216,7 +225,7 @@ func (l *LocalSystem) ServiceUnits(ctx context.Context) ([]ServiceUnit, error) {
 }
 
 func (l *LocalSystem) QueryJournal(ctx context.Context, q JournalQuery) ([]JournalRecord, error) {
-	return queryLocalJournal(l.fs(), l.journalDirs(), q)
+	return queryLocalJournal(l.fs(), l.journalDirs(), q, l.nowTime().UnixMilli())
 }
 
 func (l *LocalSystem) PacmanInstalled(ctx context.Context) ([]PacmanPackage, error) {
